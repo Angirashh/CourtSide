@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { motion } from 'framer-motion'
 import { LogOut, PlusCircle, Trophy, User as UserIcon } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useScrollToTop } from '@/hooks/use-scroll-to-top'
@@ -41,15 +42,24 @@ export function AppShell() {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition-colors',
-                    isActive
-                      ? 'bg-ember-500 text-ink shadow-sm'
-                      : 'text-cream-200/80 hover:bg-white/10 hover:text-cream-50'
+                    'relative flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition-colors',
+                    isActive ? 'text-ink' : 'text-cream-200/80 hover:bg-white/10 hover:text-cream-50'
                   )
                 }
               >
-                <item.icon className="size-6" />
-                {item.label}
+                {({ isActive }) => (
+                  <>
+                    {isActive && (
+                      <motion.span
+                        layoutId="organiser-sidebar-pill"
+                        className="absolute inset-0 rounded-full bg-ember-500 shadow-sm"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      />
+                    )}
+                    <item.icon className="relative z-10 size-6" />
+                    <span className="relative z-10">{item.label}</span>
+                  </>
+                )}
               </NavLink>
             ))}
           </nav>
@@ -91,13 +101,24 @@ export function AppShell() {
             end={item.end}
             className={({ isActive }) =>
               cn(
-                'flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
+                'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
                 isActive ? 'text-ember-600' : 'text-court-cream/45'
               )
             }
           >
-            <item.icon className="size-5" />
-            {item.label}
+            {({ isActive }) => (
+              <>
+                {isActive && (
+                  <motion.span
+                    layoutId="organiser-bottom-nav-pill"
+                    className="absolute inset-0 rounded-full bg-ember-500/15"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  />
+                )}
+                <item.icon className="relative z-10 size-5" />
+                <span className="relative z-10">{item.label}</span>
+              </>
+            )}
           </NavLink>
         ))}
       </nav>

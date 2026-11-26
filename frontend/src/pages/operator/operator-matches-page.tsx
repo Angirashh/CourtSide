@@ -200,11 +200,11 @@ export function OperatorMatchesPage() {
       {tournament.courts.length > 1 && (
         <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
           <div className="flex w-max gap-2">
-            <CourtChip active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>
+            <CourtChip layoutId="operator-singles-court-pill" active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>
               All courts
             </CourtChip>
             {tournament.courts.map((c) => (
-              <CourtChip key={c.id} active={courtFilter === c.id} onClick={() => setCourtFilter(c.id)}>
+              <CourtChip layoutId="operator-singles-court-pill" key={c.id} active={courtFilter === c.id} onClick={() => setCourtFilter(c.id)}>
                 <MapPin className="size-3.5" aria-hidden="true" />
                 {c.name}
                 <span className="opacity-60">{openCountByCourt.get(c.id) ?? 0}</span>
@@ -266,9 +266,9 @@ export function OperatorMatchesPage() {
         aria-label="Match lists"
       >
         <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
         </div>
       </nav>
 
@@ -373,9 +373,9 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
       {tournament.courts.length > 1 && (
         <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
           <div className="flex w-max gap-2">
-            <CourtChip active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>All courts</CourtChip>
+            <CourtChip layoutId="operator-team-court-pill" active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>All courts</CourtChip>
             {tournament.courts.map((court) => (
-              <CourtChip key={court.id} active={courtFilter === court.id} onClick={() => setCourtFilter(court.id)}>
+              <CourtChip layoutId="operator-team-court-pill" key={court.id} active={courtFilter === court.id} onClick={() => setCourtFilter(court.id)}>
                 <MapPin className="size-3.5" />{court.name}<span className="opacity-60">{openCountByCourt.get(court.id) ?? 0}</span>
               </CourtChip>
             ))}
@@ -410,9 +410,9 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
         aria-label="Match lists"
       >
         <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          <TabButton layoutId="operator-team-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+          <TabButton layoutId="operator-team-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+          <TabButton layoutId="operator-team-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
         </div>
       </nav>
       {scoring && selectedTie && (
@@ -430,16 +430,33 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
   )
 }
 
-function CourtChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function CourtChip({
+  active,
+  onClick,
+  children,
+  layoutId = 'operator-court-pill',
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+  layoutId?: string
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        'inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition-colors active:scale-[0.97]',
-        active ? 'border-navy-900 bg-navy-900 text-cream-50' : 'border-white/20 bg-ink-card text-court-cream/60'
+        'relative isolate inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-ink-card px-4 text-sm font-semibold transition-colors active:scale-[0.97]',
+        active ? 'border-transparent text-ember-500' : 'border-white/20 text-court-cream/60'
       )}
     >
+      {active && (
+        <motion.span
+          layoutId={layoutId}
+          className="absolute inset-0 rounded-full shadow-[0_0_0_1.5px_var(--color-ember-500),0_0_6px_rgba(255,101,56,0.25)]"
+          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+        />
+      )}
       {children}
     </button>
   )
@@ -452,6 +469,7 @@ function TabButton({
   label,
   count,
   pulse,
+  layoutId = 'operator-tab-pill',
 }: {
   active: boolean
   onClick: () => void
@@ -459,6 +477,7 @@ function TabButton({
   label: string
   count: number
   pulse?: boolean
+  layoutId?: string
 }) {
   return (
     <button
@@ -470,7 +489,13 @@ function TabButton({
         active ? 'text-court-cream' : 'text-court-cream/45'
       )}
     >
-      {active && <span className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-ember-500" />}
+      {active && (
+        <motion.span
+          layoutId={layoutId}
+          className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-ember-500"
+          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+        />
+      )}
       <span className="relative">
         <Icon className={cn('size-5', active && 'text-ember-600')} />
         {count > 0 && (
