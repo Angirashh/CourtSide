@@ -6,6 +6,7 @@ import axios from 'axios'
 import { useLiveTournamentEvents, usePublicStandings, usePublicTournament } from '@/hooks/use-public'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useMyRegistrations } from '@/hooks/use-player-auth'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useSelfRegister } from '@/hooks/use-players'
 import { useAuthStore } from '@/stores/auth-store'
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton'
@@ -529,6 +530,7 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
   const selfRegister = useSelfRegister(tournament.id)
   const realPlayersCount = tournament.players.filter((p) => !p.is_placeholder).length
   const isFull = tournament.max_players != null && realPlayersCount >= tournament.max_players
+  const online = useOnlineStatus()
 
   return (
     <div className="mt-5 border-t border-court-cream/10 pt-5">
@@ -554,17 +556,21 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
             {isFull ? 'Registrations are closed — tournament full' : 'Registrations are closed'}
           </span>
         ) : isPlayer ? (
-          <Button
-            loading={selfRegister.isPending}
-            onClick={() =>
-              selfRegister.mutate(undefined, {
-                onSuccess: () => toast.success('Registered! See you on court.'),
-                onError: (err) => toast.error(extractErrorMessage(err)),
-              })
-            }
-          >
-            Register for this tournament
-          </Button>
+          <>
+            <Button
+              loading={selfRegister.isPending}
+              disabled={!online}
+              onClick={() =>
+                selfRegister.mutate(undefined, {
+                  onSuccess: () => toast.success('Registered! See you on court.'),
+                  onError: (err) => toast.error(extractErrorMessage(err)),
+                })
+              }
+            >
+              {online ? 'Register for this tournament' : "Offline — can't register"}
+            </Button>
+            {!online && <p className="mt-2 text-xs font-semibold text-warning">Reconnect to register.</p>}
+          </>
         ) : (
           <Button asChild>
             <Link to="/players">Sign in as a player to register</Link>

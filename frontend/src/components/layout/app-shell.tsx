@@ -7,6 +7,7 @@ import { BrandMark, BrandWordmark } from '@/components/brand/logo'
 import { cn, initials } from '@/lib/utils'
 import { OrganiserApprovalsBell } from './organiser-approvals-bell'
 import { SkipToContent } from '@/components/ui/skip-to-content'
+import { OfflineBanner } from '@/components/ui/offline-banner'
 
 const organiserNav = [
   { to: '/organiser', label: 'Tournaments', icon: Trophy, end: true },
@@ -89,39 +90,42 @@ export function AppShell() {
       </main>
 
       {/* Mobile bottom nav */}
-      <nav
-        aria-label="Main navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-white/10 bg-ink/95 py-2 backdrop-blur-md lg:hidden"
-        style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
-      >
-        {organiserNav.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={({ isActive }) =>
-              cn(
-                'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
-                isActive ? 'text-ember-600' : 'text-court-cream/45'
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                {isActive && (
-                  <motion.span
-                    layoutId="organiser-bottom-nav-pill"
-                    className="absolute inset-0 rounded-full bg-ember-500/15"
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  />
-                )}
-                <item.icon className="relative z-10 size-5" />
-                <span className="relative z-10">{item.label}</span>
-              </>
-            )}
-          </NavLink>
-        ))}
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col lg:hidden">
+        <OfflineBanner />
+        <nav
+          aria-label="Main navigation"
+          className="flex items-center justify-around border-t border-white/10 bg-ink/95 py-2 backdrop-blur-md"
+          style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+        >
+          {organiserNav.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                cn(
+                  'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
+                  isActive ? 'text-ember-600' : 'text-court-cream/45'
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId="organiser-bottom-nav-pill"
+                      className="absolute inset-0 rounded-full bg-ember-500/15"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <item.icon className="relative z-10 size-5" />
+                  <span className="relative z-10">{item.label}</span>
+                </>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+      </div>
     </div>
   )
 }

@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Minus, Plus, Trophy } from 'lucide-react'
+import { Check, Minus, Plus, Trophy, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useCorrectScore, useSubmitScore } from '@/hooks/use-matches'
 import { useSubmitTeamGameScore } from '@/hooks/use-team-ties'
 import { extractErrorMessage } from '@/lib/api/client'
@@ -54,6 +55,7 @@ export function ScoreDialog({
   const submit = useSubmitScore(tournamentId)
   const correct = useCorrectScore(tournamentId)
   const submitTeam = useSubmitTeamGameScore(tournamentId)
+  const online = useOnlineStatus()
 
   const p1Id = match?.player1_id ?? teamIds?.[0] ?? ''
   const p2Id = match?.player2_id ?? teamIds?.[1] ?? ''
@@ -84,6 +86,10 @@ export function ScoreDialog({
   }
 
   function handleSubmit() {
+    if (!online) {
+      toast.error("You're offline — reconnect to submit this score.")
+      return
+    }
     if (!winnerId) {
       toast.error('Enter the score or tap the winner first.')
       return
@@ -176,6 +182,13 @@ export function ScoreDialog({
           </div>
         </div>
 
+        {!online && (
+          <p className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-warning">
+            <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+            You&apos;re offline — reconnect to submit this score.
+          </p>
+        )}
+
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" size="lg" className="sm:h-10 sm:text-sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -184,7 +197,7 @@ export function ScoreDialog({
             size="lg"
             className="sm:h-10 sm:text-sm"
             loading={submit.isPending || submitTeam.isPending || correct.isPending}
-            disabled={!winnerId}
+            disabled={!winnerId || !online}
             onClick={handleSubmit}
           >
             <Check className="size-4" />

@@ -18,6 +18,7 @@ import { ProfileSummary } from '@/components/player/profile-summary'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMyAthleteProfile } from '@/hooks/use-athletes'
 import { useCompleteSignup, useGoogleAuth, useMyRegistrations } from '@/hooks/use-player-auth'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useSelfRegister } from '@/hooks/use-players'
 import { usePublicTournaments } from '@/hooks/use-public'
 import { useAuthStore } from '@/stores/auth-store'
@@ -281,6 +282,7 @@ function TournamentCardSkeleton() {
 
 function JoinableTournamentCard({ tournament }: { tournament: PublicTournamentSummary }) {
   const selfRegister = useSelfRegister(tournament.id)
+  const online = useOnlineStatus()
 
   return (
     <Card className="p-4">
@@ -300,6 +302,7 @@ function JoinableTournamentCard({ tournament }: { tournament: PublicTournamentSu
           className="mt-3 w-full"
           size="sm"
           loading={selfRegister.isPending}
+          disabled={!online}
           onClick={() =>
             selfRegister.mutate(undefined, {
               onSuccess: () => toast.success('Registered! See you on court.'),
@@ -307,7 +310,7 @@ function JoinableTournamentCard({ tournament }: { tournament: PublicTournamentSu
             })
           }
         >
-          Register <ArrowRight className="size-3.5" />
+          {online ? <>Register <ArrowRight className="size-3.5" /></> : "Offline — can't register"}
         </Button>
       ) : (
         <Badge variant="neutral" className="mt-3 w-full justify-center py-2">

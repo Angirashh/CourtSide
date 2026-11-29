@@ -6,6 +6,7 @@ import { usePublicTournaments } from '@/hooks/use-public'
 import { useScrollToTop } from '@/hooks/use-scroll-to-top'
 import { BrandMark, BrandWatermark, BrandWordmark } from '@/components/brand/logo'
 import { StickyNextMatchBar } from '@/components/public/sticky-next-match-bar'
+import { OfflineBanner } from '@/components/ui/offline-banner'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
@@ -50,52 +51,55 @@ function BottomNav() {
   const isPlayer = useAuthStore((s) => s.user?.role === 'PLAYER')
 
   return (
-    <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-ink/96 backdrop-blur-sm lg:hidden"
-      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      aria-label="Main navigation"
-    >
-      <div className="mx-auto grid max-w-3xl grid-cols-4">
-        {publicNav.map((item) => {
-          const showSignedOut = item.isProfile && !isPlayer
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                cn(
-                  'flex h-[68px] flex-col items-center justify-center gap-1 font-sans text-[9px] font-bold uppercase tracking-wider transition-colors active:scale-[0.98]',
-                  isActive ? 'text-ember-500' : showSignedOut ? 'text-court-cream' : 'text-court-cream/45'
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {/* Pill behind the icon on the active tab, sliding between tabs via a shared
-                      layoutId instead of popping in/out -- same active-state language as the
-                      sidebar nav above and the organiser shell. */}
-                  <span className="relative flex size-8 items-center justify-center rounded-full">
-                    {isActive && (
-                      <motion.span
-                        layoutId="public-bottom-nav-pill"
-                        className="absolute inset-0 rounded-full bg-ember-500/15"
-                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      />
-                    )}
-                    <item.icon className="relative z-10 size-5" />
-                    {showSignedOut && (
-                      <span className="absolute -right-0.5 -top-0.5 z-10 size-2.5 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
-                    )}
-                  </span>
-                  {showSignedOut ? 'Sign in' : item.label}
-                </>
-              )}
-            </NavLink>
-          )
-        })}
-      </div>
-    </nav>
+    <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col lg:hidden">
+      <OfflineBanner />
+      <nav
+        className="border-t border-white/10 bg-ink/96 backdrop-blur-sm"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        aria-label="Main navigation"
+      >
+        <div className="mx-auto grid max-w-3xl grid-cols-4">
+          {publicNav.map((item) => {
+            const showSignedOut = item.isProfile && !isPlayer
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  cn(
+                    'flex h-[68px] flex-col items-center justify-center gap-1 font-sans text-[9px] font-bold uppercase tracking-wider transition-colors active:scale-[0.98]',
+                    isActive ? 'text-ember-500' : showSignedOut ? 'text-court-cream' : 'text-court-cream/45'
+                  )
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    {/* Pill behind the icon on the active tab, sliding between tabs via a shared
+                        layoutId instead of popping in/out -- same active-state language as the
+                        sidebar nav above and the organiser shell. */}
+                    <span className="relative flex size-8 items-center justify-center rounded-full">
+                      {isActive && (
+                        <motion.span
+                          layoutId="public-bottom-nav-pill"
+                          className="absolute inset-0 rounded-full bg-ember-500/15"
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        />
+                      )}
+                      <item.icon className="relative z-10 size-5" />
+                      {showSignedOut && (
+                        <span className="absolute -right-0.5 -top-0.5 z-10 size-2.5 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
+                      )}
+                    </span>
+                    {showSignedOut ? 'Sign in' : item.label}
+                  </>
+                )}
+              </NavLink>
+            )
+          })}
+        </div>
+      </nav>
+    </div>
   )
 }
 
