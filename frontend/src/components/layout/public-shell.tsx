@@ -7,6 +7,7 @@ import { useScrollToTop } from '@/hooks/use-scroll-to-top'
 import { BrandMark, BrandWatermark, BrandWordmark } from '@/components/brand/logo'
 import { StickyNextMatchBar } from '@/components/public/sticky-next-match-bar'
 import { OfflineBanner } from '@/components/ui/offline-banner'
+import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
@@ -163,7 +164,10 @@ function Sidebar() {
 
   return (
     <aside className="fixed inset-y-0 left-0 z-nav hidden w-64 flex-col bg-navy-900 px-5 py-6 text-cream-50 lg:flex">
-      <Brand />
+      <div className="flex items-center justify-between gap-2">
+        <Brand />
+        <HighContrastToggle />
+      </div>
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
         <p className="mb-3 px-3 font-mono text-[10px] uppercase tracking-[.18em] text-cream-200/40">Navigate</p>
@@ -233,6 +237,7 @@ function Topbar() {
       </div>
 
       <div className="flex items-center gap-3">
+        <HighContrastToggle />
         {liveCount > 0 && (
           <div className="flex items-center gap-1.5 text-xs font-bold text-signal">
             <span className="relative flex size-2">

@@ -8,6 +8,7 @@ import { cn, initials } from '@/lib/utils'
 import { OrganiserApprovalsBell } from './organiser-approvals-bell'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 import { OfflineBanner } from '@/components/ui/offline-banner'
+import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 
 const organiserNav = [
   { to: '/organiser', label: 'Tournaments', icon: Trophy, end: true },
@@ -33,7 +34,10 @@ export function AppShell() {
         <div className="flex grow flex-col gap-y-6 bg-atmosphere px-6 py-8">
           <div className="flex items-center justify-between gap-2">
             <Brand />
-            <OrganiserApprovalsBell />
+            <div className="flex items-center gap-1.5">
+              <HighContrastToggle />
+              <OrganiserApprovalsBell />
+            </div>
           </div>
           <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-1">
             {organiserNav.map((item) => (
@@ -72,6 +76,7 @@ export function AppShell() {
       <header className="sticky top-0 z-nav flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
         <Brand compact />
         <div className="flex items-center gap-2">
+          <HighContrastToggle />
           <OrganiserApprovalsBell compact />
           <button
             onClick={handleLogout}

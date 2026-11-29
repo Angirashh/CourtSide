@@ -380,6 +380,30 @@
   }
 }
 
+/* High-contrast outdoor mode (see hooks/use-high-contrast.ts) -- toggled by the person, not a
+   theme. Sports-hall skylights and direct sun wash out exactly the faint secondary text/borders
+   the rest of this file deliberately keeps subtle, so rather than fight that balance with a
+   second full palette, this just forces every already-translucent text/border utility actually
+   in use to near-solid while this attribute is set. Attribute-contains selectors (not an
+   exhaustive class list) so it keeps working as new faint-opacity call sites are added --
+   nothing here needs updating when that happens. */
+:root[data-contrast='high'] [class*='text-court-cream/'] {
+  color: var(--color-court-cream) !important;
+}
+:root[data-contrast='high'] [class*='text-cream-200/'],
+:root[data-contrast='high'] [class*='text-cream-100/'] {
+  color: var(--color-cream-50) !important;
+}
+:root[data-contrast='high'] [class*='text-white/'] {
+  color: #fff !important;
+}
+:root[data-contrast='high'] [class*='border-white/'] {
+  border-color: rgba(255, 255, 255, 0.6) !important;
+}
+:root[data-contrast='high'] [class*='divide-white/'] > * {
+  border-color: rgba(255, 255, 255, 0.6) !important;
+}
+
 /* phone.email Sign in with Phone widget paints its button with inline styles (including on
    hover, re-applied via its own JS) -- only !important in a stylesheet reliably wins over that,
    so this cannot live in @layer utilities (Tailwind layers are deliberately low-specificity

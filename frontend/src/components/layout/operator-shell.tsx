@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useScrollToTop } from '@/hooks/use-scroll-to-top'
 import { BrandMark, BrandWordmark } from '@/components/brand/logo'
 import { OfflineBanner } from '@/components/ui/offline-banner'
+import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 
 export function OperatorShell() {
@@ -27,16 +28,19 @@ export function OperatorShell() {
             </div>
             <p className="mt-0.5 text-[11px] text-cream-200/50">{user?.name}</p>
           </div>
-          <button
-            onClick={() => {
-              clearSession()
-              navigate('/login', { replace: true })
-            }}
-            className="flex size-9 items-center justify-center rounded-full bg-white/10 text-cream-100 active:scale-95"
-            aria-label="Log out"
-          >
-            <LogOut className="size-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <HighContrastToggle />
+            <button
+              onClick={() => {
+                clearSession()
+                navigate('/login', { replace: true })
+              }}
+              className="flex size-9 items-center justify-center rounded-full bg-white/10 text-cream-100 active:scale-95"
+              aria-label="Log out"
+            >
+              <LogOut className="size-4" />
+            </button>
+          </div>
         </header>
         <OfflineBanner className="border-t-0 border-b" />
       </div>
