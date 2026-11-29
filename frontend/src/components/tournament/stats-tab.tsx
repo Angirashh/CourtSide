@@ -66,9 +66,9 @@ export function StatsTab({ tournament }: { tournament: TournamentDetail }) {
             <p className="text-sm leading-relaxed text-court-cream/70">
               De-ramping each court as its rounds finish costs{' '}
               <span className="font-bold text-court-cream">{formatCurrency(summary.total_estimated_cost)}</span>, versus{' '}
-              <span className="text-court-cream/45 line-through">{formatCurrency(summary.flat_booking_cost)}</span> for renting every
+              <span className="text-court-cream/60 line-through">{formatCurrency(summary.flat_booking_cost)}</span> for renting every
               court for the full {formatDuration(summary.makespan_minutes)} — a saving of{' '}
-              <span className="font-bold text-ember-600">
+              <span className="font-bold text-ember-500">
                 {formatCurrency(summary.savings)}
                 {savingsPct > 0 && ` (${savingsPct}%)`}
               </span>
@@ -101,11 +101,11 @@ function StatTile({
           <Icon className="size-4" />
         </div>
         <div className="min-w-0">
-          <p className={cn('truncate font-display text-xl leading-none', accent ? 'text-ember-600' : 'text-court-cream')}>{value}</p>
-          <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-court-cream/45">{label}</p>
+          <p className={cn('truncate font-display text-xl leading-none', accent ? 'text-ember-500' : 'text-court-cream')}>{value}</p>
+          <p className="mt-0.5 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">{label}</p>
         </div>
       </div>
-      {sub && <p className="mt-1.5 text-xs text-court-cream/45 sm:mt-2">{sub}</p>}
+      {sub && <p className="mt-1.5 text-xs text-court-cream/60 sm:mt-2">{sub}</p>}
     </Card>
   )
 }

@@ -139,12 +139,12 @@ export function ScoreDialog({
             {sets.map((set, idx) => (
               <div key={idx} className="rounded-xl border border-white/10 bg-white/5 p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/45">Set {idx + 1}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Set {idx + 1}</span>
                   {sets.length > 1 && (
                     <button
                       type="button"
                       onClick={() => setSets((prev) => prev.filter((_, i) => i !== idx))}
-                      className="flex size-8 items-center justify-center rounded-full text-court-cream/45 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+                      className="flex size-11 items-center justify-center rounded-full text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
                       aria-label={`Remove set ${idx + 1}`}
                     >
                       <Minus className="size-4" aria-hidden="true" />
@@ -166,7 +166,7 @@ export function ScoreDialog({
           </div>
 
           <div className={cn(correcting && 'pointer-events-none opacity-60')}>
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-court-cream/45">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
               Winner{correcting && ' (locked)'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
@@ -242,7 +242,7 @@ function WinnerOption({ label, active, onClick }: { label: string; active: boole
         active ? 'border-ember-500 bg-ember-500/15 shadow-sm' : 'border-white/20'
       )}
     >
-      <Trophy className={cn('size-5', active ? 'text-ember-600' : 'text-court-cream/35')} aria-hidden="true" />
+      <Trophy className={cn('size-5', active ? 'text-ember-500' : 'text-court-cream/60')} aria-hidden="true" />
       <span className={cn('max-w-full truncate text-sm font-bold', active ? 'text-court-cream' : 'text-court-cream/60')}>{label}</span>
     </button>
   )

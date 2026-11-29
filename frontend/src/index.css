@@ -60,8 +60,8 @@
 
   --color-success: #4ade80;
   --color-success-bg: #16301f;
-  --color-danger: #e2685c;
-  --color-danger-bg: rgba(226, 104, 92, 0.16);
+  --color-danger: #f0857a;
+  --color-danger-bg: rgba(240, 133, 122, 0.12);
   --color-warning: #d9a53f;
   --color-warning-bg: rgba(217, 165, 63, 0.16);
 
@@ -71,7 +71,7 @@
      call site app-wide reads as bold without touching component markup. */
   --font-display: 'Hanken Grotesk', 'system-ui', sans-serif;
   --font-sans: 'Hanken Grotesk', 'system-ui', sans-serif;
-  /* The existing eyebrow-label convention used across this app (font-mono text-[10px]
+  /* The existing eyebrow-label convention used across this app (font-mono text-[11px]
      uppercase tracking-[...]) is reused below instead of inventing a parallel class. */
   --font-mono: 'Hanken Grotesk', 'system-ui', sans-serif;
 

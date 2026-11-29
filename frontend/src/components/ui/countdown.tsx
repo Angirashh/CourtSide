@@ -34,8 +34,8 @@ export function Countdown({
     <div>
       <p
         className={cn(
-          'mb-1.5 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[.16em]',
-          variant === 'dark' ? 'text-ember-400' : 'text-ember-600'
+          'mb-1.5 flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[.16em]',
+          variant === 'dark' ? 'text-ember-400' : 'text-ember-500'
         )}
       >
         <Timer className="size-3" aria-hidden="true" /> {label}
@@ -66,7 +66,7 @@ function CountdownUnit({ value, label, variant }: { value: number; label: string
       >
         {String(value).padStart(2, '0')}
       </p>
-      <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wide text-court-cream/45">{label}</p>
+      <p className="mt-0.5 text-[11px] font-bold uppercase tracking-wide text-court-cream/60">{label}</p>
     </div>
   )
 }

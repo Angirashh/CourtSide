@@ -68,13 +68,13 @@ export function PublicTournamentCard({ tournament, delayMs = 0 }: { tournament: 
                 {format.label}
               </span>
               {category && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-ember-100 px-2 py-1 text-[11px] font-bold leading-none text-ember-600">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-ember-100 px-2 py-1 text-[11px] font-bold leading-none text-ember-500">
                   <category.icon className="size-3" aria-hidden="true" />
                   {category.label}
                 </span>
               )}
             </div>
-            <h3 className="min-w-0 font-display text-xl leading-snug text-court-cream group-hover:text-ember-600 transition-colors line-clamp-2">
+            <h3 className="min-w-0 font-display text-xl leading-snug text-court-cream group-hover:text-ember-500 transition-colors line-clamp-2">
               {tournament.name}
             </h3>
             <span className="self-start">
@@ -104,9 +104,9 @@ export function PublicTournamentCard({ tournament, delayMs = 0 }: { tournament: 
                   >
                     <theme.icon className={cn('size-4 shrink-0', theme.iconClassName)} aria-hidden="true" />
                     <div className="min-w-0">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-court-cream/45">{theme.label}</p>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">{theme.label}</p>
                       <p className="truncate text-sm font-bold text-court-cream">{entry.name}</p>
-                      {entry.sub && <p className="truncate text-xs font-medium text-court-cream/50">{entry.sub}</p>}
+                      {entry.sub && <p className="truncate text-xs font-medium text-court-cream/60">{entry.sub}</p>}
                     </div>
                   </div>
                 )

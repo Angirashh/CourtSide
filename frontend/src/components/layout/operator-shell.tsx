@@ -37,7 +37,7 @@ export function OperatorShell() {
         </button>
       </header>
       {user?.role === 'ORGANISER' && (
-        <div className="border-b border-ember-200 bg-ember-100 px-4 py-2 text-center text-xs font-semibold text-ember-600">
+        <div className="border-b border-ember-200 bg-ember-100 px-4 py-2 text-center text-xs font-semibold text-ember-500">
           Operating as organiser.
         </div>
       )}

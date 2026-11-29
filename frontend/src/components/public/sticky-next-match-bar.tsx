@@ -107,5 +107,5 @@ function NextMatchBarContent({ nextMatch, className }: { nextMatch: NextMatch; c
 }
 
 function Separator() {
-  return <span className="shrink-0 text-court-cream/25">&middot;</span>
+  return <span className="shrink-0 text-court-cream/60">&middot;</span>
 }

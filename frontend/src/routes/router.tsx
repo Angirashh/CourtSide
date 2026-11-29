@@ -4,7 +4,7 @@ import { AppShell } from '@/components/layout/app-shell'
 import { OperatorShell } from '@/components/layout/operator-shell'
 import { PublicShell } from '@/components/layout/public-shell'
 import { ProtectedRoute } from './protected-route'
-import { FullPageSpinner } from '@/components/ui/spinner'
+import { FullPageBrandLoader } from '@/components/brand/brand-loader'
 
 const AuthPage = lazy(() => import('@/pages/auth/auth-page').then((m) => ({ default: m.AuthPage })))
 const DashboardPage = lazy(() => import('@/pages/organiser/dashboard-page').then((m) => ({ default: m.DashboardPage })))
@@ -32,7 +32,7 @@ const PublicPlayerProfilePage = lazy(() =>
   import('@/pages/player/public-player-profile-page').then((m) => ({ default: m.PublicPlayerProfilePage }))
 )
 function suspended(element: React.ReactNode) {
-  return <Suspense fallback={<FullPageSpinner />}>{element}</Suspense>
+  return <Suspense fallback={<FullPageBrandLoader />}>{element}</Suspense>
 }
 
 export const router = createBrowserRouter([

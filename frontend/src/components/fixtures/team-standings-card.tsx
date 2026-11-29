@@ -30,9 +30,9 @@ export function TeamStandingsCard({ rows }: { rows: TeamStandingRow[] }) {
         <TeamScoreBlock label="Team A" row={a} highlighted={leader === 'A'} align="right" />
         <div className="text-center">
           <span className="font-display text-3xl font-bold tabular-nums text-court-cream">{a.matchesWon}</span>
-          <span className="px-2 text-court-cream/35">–</span>
+          <span className="px-2 text-court-cream/60">–</span>
           <span className="font-display text-3xl font-bold tabular-nums text-court-cream">{b.matchesWon}</span>
-          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-court-cream/45">matches won</p>
+          <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">matches won</p>
         </div>
         <TeamScoreBlock label="Team B" row={b} highlighted={leader === 'B'} align="left" />
       </motion.div>
@@ -56,7 +56,7 @@ function TeamScoreBlock({
       <span className={cn('font-display text-base ', highlighted ? 'text-ember-500' : 'text-court-cream')}>
         {label}
       </span>
-      <span className="text-xs text-court-cream/45">{row.playerCount} players</span>
+      <span className="text-xs text-court-cream/60">{row.playerCount} players</span>
       <DiffIndicator value={row.pointDiff} />
     </div>
   )

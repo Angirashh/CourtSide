@@ -17,7 +17,7 @@ export function PublicStandingsTable({
       <div className="flex items-center justify-between bg-ink px-4 py-2.5">
         <h4 className="font-display text-xl leading-none text-court-cream">{title.replace(/_/g, ' ')}</h4>
         {qualifySlots > 0 && (
-          <span className="flex items-center gap-1 font-sans text-[10px] font-bold uppercase tracking-wide text-ember-500">
+          <span className="flex items-center gap-1 font-sans text-[11px] font-bold uppercase tracking-wide text-ember-500">
             Top {qualifySlots} advance <ArrowRight className="size-3" aria-hidden="true" />
           </span>
         )}
@@ -25,7 +25,7 @@ export function PublicStandingsTable({
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/55">
+            <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/60">
               <th className="py-2 pl-3 pr-1 font-semibold sm:pl-4">#</th>
               <th className="px-2 py-2 font-semibold">Player</th>
               <th className="px-2 py-2 text-center font-semibold">P</th>
@@ -51,7 +51,7 @@ export function PublicStandingsTable({
                 <td
                   className={cn(
                     'py-2.5 pl-3 pr-1 font-sans font-bold sm:pl-4',
-                    qualifySlots > 0 && row.rank <= qualifySlots ? 'text-ember-600' : 'text-court-cream/45'
+                    qualifySlots > 0 && row.rank <= qualifySlots ? 'text-ember-500' : 'text-court-cream/60'
                   )}
                 >
                   {String(row.rank).padStart(2, '0')}
@@ -59,8 +59,8 @@ export function PublicStandingsTable({
                 <td className="w-full max-w-[40vw] truncate px-2 py-2.5 font-sans text-[13px] font-semibold text-court-cream">
                   {row.player_name}
                 </td>
-                <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/55">{row.matches_played}</td>
-                <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/55">
+                <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/60">{row.matches_played}</td>
+                <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/60">
                   {row.matches_won}-{row.matches_lost}
                 </td>
                 <td className="px-2 py-2.5 text-center font-sans font-bold tabular-nums text-court-cream">{row.match_points}</td>
@@ -92,7 +92,7 @@ function DiffIndicator({ value }: { value: number }) {
       </span>
     )
   return (
-    <span className="inline-flex items-center gap-0.5 tabular-nums text-court-cream/45">
+    <span className="inline-flex items-center gap-0.5 tabular-nums text-court-cream/60">
       <Minus className="size-3" aria-hidden="true" />
       0
     </span>

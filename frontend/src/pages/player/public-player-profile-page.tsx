@@ -56,7 +56,7 @@ export function PublicPlayerProfilePage() {
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-2xl tracking-tight text-court-cream">{profile.name}</h1>
             {profile.club_or_city && (
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-court-cream/55">
+              <p className="mt-1 flex items-center gap-1.5 text-sm text-court-cream/60">
                 <MapPin className="size-3.5" /> {profile.club_or_city}
               </p>
             )}

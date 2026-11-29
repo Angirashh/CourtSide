@@ -123,7 +123,7 @@ export function EditCourtsDialog({ tournamentId, courts, matches, teamGames = []
       <DialogTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-court-cream/45 transition-colors hover:bg-white/10 hover:text-court-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
           title="Edit courts"
           aria-label="Edit courts"
         >
@@ -147,7 +147,7 @@ export function EditCourtsDialog({ tournamentId, courts, matches, teamGames = []
               return (
                 <div key={field.id} className="rounded-lg border border-white/10 p-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-court-cream/55">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-court-cream/60">
                       <MapPin className="size-4" aria-hidden="true" />
                     </div>
                     <Input placeholder="Court name" className="flex-1" {...register(`courts.${idx}.name` as const)} />
@@ -157,18 +157,18 @@ export function EditCourtsDialog({ tournamentId, courts, matches, teamGames = []
                       disabled={fields.length === 1 || isBusy}
                       title={isBusy ? 'Can’t remove — has a match on it right now' : 'Remove court'}
                       aria-label={isBusy ? 'Can’t remove — has a match on it right now' : 'Remove court'}
-                      className="flex size-9 shrink-0 items-center justify-center rounded-lg text-court-cream/45 transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 disabled:opacity-30"
+                      className="flex size-9 shrink-0 items-center justify-center rounded-lg text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 disabled:opacity-30"
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
                     </button>
                   </div>
                   <div className="mt-2.5 grid grid-cols-2 gap-2.5 pl-11">
                     <div className="space-y-1">
-                      <Label className="text-xs font-normal text-court-cream/55">Rate (₹/hr)</Label>
+                      <Label className="text-xs font-normal text-court-cream/60">Rate (₹/hr)</Label>
                       <Input type="number" min={0} {...register(`courts.${idx}.hourly_rate` as const)} />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-xs font-normal text-court-cream/55">Opens late by (min)</Label>
+                      <Label className="text-xs font-normal text-court-cream/60">Opens late by (min)</Label>
                       <Input
                         type="number"
                         min={0}

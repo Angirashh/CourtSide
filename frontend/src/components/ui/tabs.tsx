@@ -48,7 +48,7 @@ export const TabsTrigger = React.forwardRef<
         else if (forwardedRef) (forwardedRef as React.MutableRefObject<HTMLButtonElement | null>).current = node
       }}
       className={cn(
-        'relative isolate whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-semibold text-court-cream/55 transition-colors',
+        'relative isolate whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-semibold text-court-cream/60 transition-colors',
         'hover:text-court-cream/85',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
         'data-[state=active]:text-cream-50',

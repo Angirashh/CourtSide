@@ -53,7 +53,7 @@ export function RescheduleCourtDialog({
       <DialogTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-court-cream/45 transition-colors hover:bg-white/10 hover:text-court-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
           title={`Edit ${courtName}’s start time`}
           aria-label={`Edit ${courtName}’s start time`}
         >

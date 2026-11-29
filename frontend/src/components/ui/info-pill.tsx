@@ -18,7 +18,7 @@ export function InfoPill({
         <Icon className="size-4" aria-hidden="true" />
       </div>
       <div className="min-w-0">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-court-cream/45">{label}</p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">{label}</p>
         <p className="truncate text-sm font-bold text-court-cream">{value}</p>
       </div>
     </div>

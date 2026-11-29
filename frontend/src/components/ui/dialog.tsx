@@ -36,7 +36,7 @@ export function DialogContent({
         {children}
         <DialogPrimitive.Close
           aria-label="Close"
-          className="absolute right-4 top-4 rounded-full p-1.5 text-court-cream/45 transition-colors hover:bg-white/10 hover:text-court-cream/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
         >
           <X className="size-4" aria-hidden="true" />
         </DialogPrimitive.Close>
@@ -57,7 +57,7 @@ export function DialogDescription({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
-  return <DialogPrimitive.Description className={cn('text-sm text-court-cream/55', className)} {...props} />
+  return <DialogPrimitive.Description className={cn('text-sm text-court-cream/60', className)} {...props} />
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

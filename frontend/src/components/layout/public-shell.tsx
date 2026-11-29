@@ -65,8 +65,8 @@ function BottomNav() {
               end={item.end}
               className={({ isActive }) =>
                 cn(
-                  'flex h-[68px] flex-col items-center justify-center gap-1 font-sans text-[9px] font-bold uppercase tracking-wider transition-colors active:scale-[0.98]',
-                  isActive ? 'text-ember-500' : showSignedOut ? 'text-court-cream' : 'text-court-cream/45'
+                  'flex h-[68px] flex-col items-center justify-center gap-1 font-sans text-[11px] font-bold uppercase tracking-wider transition-colors active:scale-[0.98]',
+                  isActive ? 'text-ember-500' : showSignedOut ? 'text-court-cream' : 'text-court-cream/60'
                 )
               }
             >
@@ -123,7 +123,7 @@ function Footer() {
         <div className="relative max-w-sm">
           <BrandWatermark size={140} className="-left-6 -top-10" />
           <BrandWordmark size={30} className="-ml-1.5" />
-          <p className="mt-4 text-sm leading-relaxed text-court-cream/35">
+          <p className="mt-4 text-sm leading-relaxed text-court-cream/60">
             The home for tournaments across corporates, colleges and juniors. Every bracket, every route, one place
             to run it from.
           </p>
@@ -136,7 +136,7 @@ function Footer() {
               <ul className="mt-3 space-y-2.5">
                 {col.links.map((link) => (
                   <li key={link.label}>
-                    <Link to={link.to} className="text-sm text-court-cream/35 underline transition-colors hover:text-cream-50">
+                    <Link to={link.to} className="text-sm text-court-cream/60 underline transition-colors hover:text-cream-50">
                       {link.label}
                     </Link>
                   </li>
@@ -148,7 +148,7 @@ function Footer() {
       </div>
 
       <div className="mt-9 border-t border-white/10 pt-6">
-        <p className="text-xs text-court-cream/45">© {new Date().getFullYear()} Courtside. All rights reserved.</p>
+        <p className="text-xs text-court-cream/60">© {new Date().getFullYear()} Courtside. All rights reserved.</p>
       </div>
     </footer>
   )
@@ -162,7 +162,7 @@ function Sidebar() {
       <Brand />
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
-        <p className="mb-3 px-3 font-mono text-[10px] uppercase tracking-[.18em] text-cream-200/40">Navigate</p>
+        <p className="mb-3 px-3 font-mono text-[11px] uppercase tracking-[.18em] text-cream-200/40">Navigate</p>
         {publicNav.map((item) => {
           const showSignedOut = item.isProfile && !isPlayer
           return (

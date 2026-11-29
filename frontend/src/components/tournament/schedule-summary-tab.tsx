@@ -159,11 +159,11 @@ function StatCard({
           <Icon className="size-4" aria-hidden="true" />
         </div>
         <div className="min-w-0">
-          <p className={cn('font-display text-base leading-tight sm:truncate sm:text-lg sm:leading-none', accent ? 'text-ember-600' : 'text-court-cream')}>{value}</p>
-          <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-court-cream/45">{label}</p>
+          <p className={cn('font-display text-base leading-tight sm:truncate sm:text-lg sm:leading-none', accent ? 'text-ember-500' : 'text-court-cream')}>{value}</p>
+          <p className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">{label}</p>
         </div>
       </div>
-      {sub && <p className="mt-2 text-xs text-court-cream/45">{sub}</p>}
+      {sub && <p className="mt-2 text-xs text-court-cream/60">{sub}</p>}
     </Card>
   )
 }
@@ -201,13 +201,13 @@ function CourtScheduleCard({
       </div>
 
       {matches.length === 0 ? (
-        <p className="px-4 py-5 text-center text-sm text-court-cream/45">No matches assigned to this court.</p>
+        <p className="px-4 py-5 text-center text-sm text-court-cream/60">No matches assigned to this court.</p>
       ) : (
         <ul className="divide-y divide-white/10">
           {matches.map((m) => (
             <li key={m.id} className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:gap-3 sm:py-2.5">
               <div className="flex flex-wrap items-center gap-2 sm:contents">
-                <div className="whitespace-nowrap text-xs font-semibold text-court-cream/55 sm:w-[92px] sm:shrink-0 sm:whitespace-normal">
+                <div className="whitespace-nowrap text-xs font-semibold text-court-cream/60 sm:w-[92px] sm:shrink-0 sm:whitespace-normal">
                   {formatTime(m.scheduled_start_time)} – {formatTime(m.scheduled_end_time)}
                 </div>
                 <Badge variant="outline" className="shrink-0">

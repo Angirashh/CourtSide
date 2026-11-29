@@ -37,7 +37,7 @@ export function TeamStandingsView({ tournamentId, format }: { tournamentId: stri
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
-                <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/55">
+                <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/60">
                   {['#', 'Team', 'Ties', 'W', 'D', 'L', 'Game diff', 'Point diff', 'Points'].map((label) => <th key={label} className="px-3 py-2 font-semibold">{label}</th>)}
                 </tr>
               </thead>

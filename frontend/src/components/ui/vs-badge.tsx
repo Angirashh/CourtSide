@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
 const sizeClasses = {
-  sm: { badge: 'px-1.5 py-0.5', text: 'text-[10px]' },
+  sm: { badge: 'px-1.5 py-0.5', text: 'text-[11px]' },
   md: { badge: 'px-2 py-0.5', text: 'text-xs' },
 }
 

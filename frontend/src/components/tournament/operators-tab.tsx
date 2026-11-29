@@ -77,7 +77,7 @@ export function OperatorsTab({ tournamentId }: { tournamentId: string }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-court-cream/55">Invite court operators with a one-time PIN scoped to this tournament.</p>
+        <p className="text-sm text-court-cream/60">Invite court operators with a one-time PIN scoped to this tournament.</p>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button size="sm">
@@ -177,10 +177,10 @@ const OperatorRow = memo(
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="break-words text-sm font-semibold text-court-cream">{operator.name}</p>
-            {operator.email && <p className="break-all text-xs text-court-cream/55">{operator.email}</p>}
-            {operator.phone && <p className="break-words text-xs text-court-cream/55">{operator.phone}</p>}
-            {!operator.email && !operator.phone && <p className="text-xs text-court-cream/45">—</p>}
-            <p className="text-[11px] text-court-cream/45">Invited {formatDate(operator.invited_at)}</p>
+            {operator.email && <p className="break-all text-xs text-court-cream/60">{operator.email}</p>}
+            {operator.phone && <p className="break-words text-xs text-court-cream/60">{operator.phone}</p>}
+            {!operator.email && !operator.phone && <p className="text-xs text-court-cream/60">—</p>}
+            <p className="text-[11px] text-court-cream/60">Invited {formatDate(operator.invited_at)}</p>
           </div>
         </div>
 
@@ -205,7 +205,7 @@ const OperatorRow = memo(
               aria-label="Issue a new code"
               onClick={() => onIssueCode(operator)}
             >
-              <RefreshCw className="size-4 text-court-cream/45" aria-hidden="true" />
+              <RefreshCw className="size-4 text-court-cream/60" aria-hidden="true" />
               <span className="sm:hidden">New code</span>
             </Button>
             <ConfirmDialog
@@ -220,7 +220,7 @@ const OperatorRow = memo(
                   aria-label="Revoke access"
                   disabled={operator.is_revoked}
                 >
-                  <ShieldOff className="size-4 text-court-cream/45" aria-hidden="true" />
+                  <ShieldOff className="size-4 text-court-cream/60" aria-hidden="true" />
                   <span className="sm:hidden">Revoke</span>
                 </Button>
               }

@@ -50,7 +50,7 @@ export function AboutPage() {
           </div>
 
           <div className="pointer-events-auto absolute bottom-4 right-4 flex items-center gap-2 sm:bottom-6 sm:right-6">
-            <p className="text-[11px] text-court-cream/40">
+            <p className="text-[11px] text-court-cream/60">
               <span className="sm:hidden">{spinning ? 'Auto-rotating' : 'Rotation paused'}</span>
               <span className="hidden sm:inline">Drag to rotate · scroll to zoom</span>
             </p>
@@ -80,7 +80,7 @@ export function AboutPage() {
         ) : (
           stats && (
             <div className="relative mx-4 mb-4 rounded-lg border border-ember-500/40 bg-ink-card px-4 py-7 sm:mx-6 sm:mb-6 sm:px-6 sm:py-8 lg:mx-10 lg:mb-8 lg:px-10">
-              <p className="mb-5 font-mono text-[10px] uppercase tracking-[.2em] text-ember-600">
+              <p className="mb-5 font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">
                 One community. Countless rallies.
               </p>
               <div className="grid grid-cols-3 divide-x divide-white/10">
@@ -96,14 +96,14 @@ export function AboutPage() {
       <section>
         <div className="flex items-end gap-5">
           <div>
-            <p className="mb-1 font-mono text-[10px] uppercase tracking-[.2em] text-ember-500">Your game. Your people.</p>
+            <p className="mb-1 font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">Your game. Your people.</p>
             <h2 className="font-display text-3xl leading-tight tracking-tight text-court-cream md:text-4xl">
               There&apos;s a court for you.
             </h2>
           </div>
           <div className="mb-2 hidden h-px flex-1 bg-navy-950/15 sm:block" />
         </div>
-        <p className="mt-3 max-w-md font-sans text-sm text-court-cream/55">Different journeys. The same love for the game.</p>
+        <p className="mt-3 max-w-md font-sans text-sm text-court-cream/60">Different journeys. The same love for the game.</p>
 
         <div className="mt-6 grid grid-cols-2 gap-3 sm:mt-8 sm:gap-4">
           <CompetitorTrackCard
@@ -135,11 +135,11 @@ export function AboutPage() {
 
       <section id="how-it-works" className="grid scroll-mt-20 gap-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-start">
         <div>
-          <p className="mb-1 font-mono text-[10px] uppercase tracking-[.2em] text-ember-500">How it works</p>
+          <p className="mb-1 font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">How it works</p>
           <h2 className="font-display text-3xl leading-tight tracking-tight text-court-cream md:text-4xl">
             From first serve to final whistle
           </h2>
-          <p className="mt-4 max-w-sm font-sans text-sm leading-relaxed text-court-cream/55">
+          <p className="mt-4 max-w-sm font-sans text-sm leading-relaxed text-court-cream/60">
             Courtside keeps players, organisers and supporters on the same page — no spreadsheets, no group-chat chaos.
           </p>
         </div>
@@ -188,7 +188,7 @@ function CompetitorTrackCard({
         <Icon className="size-5" />
       </div>
       <h3 className="relative mt-5 font-display text-2xl leading-none text-court-cream">{title}</h3>
-      <p className="relative mt-2 font-sans text-sm leading-relaxed text-court-cream/55">{description}</p>
+      <p className="relative mt-2 font-sans text-sm leading-relaxed text-court-cream/60">{description}</p>
       <p className="relative mt-auto pt-6 font-sans text-xs font-bold uppercase tracking-wide text-ember-500">
         {count} tournament{count === 1 ? '' : 's'}
       </p>
@@ -214,10 +214,10 @@ function HowItWorksStep({
       </div>
       <div>
         <p className="flex items-center gap-2">
-          <span className="font-mono text-xs font-bold text-court-cream/45">{number}</span>
+          <span className="font-mono text-xs font-bold text-court-cream/60">{number}</span>
           <span className="font-display text-lg leading-none text-court-cream">{title}</span>
         </p>
-        <p className="mt-1.5 font-sans text-sm leading-relaxed text-court-cream/55">{description}</p>
+        <p className="mt-1.5 font-sans text-sm leading-relaxed text-court-cream/60">{description}</p>
       </div>
     </Card>
   )
@@ -227,7 +227,7 @@ function HeroStat({ value, label }: { value: number; label: string }) {
   return (
     <div className="px-3 first:pl-0 sm:px-4">
       <p className="font-display text-4xl leading-none tracking-tight text-court-cream sm:text-5xl">{value}</p>
-      <p className="mt-2 font-sans text-[13px] leading-tight text-court-cream/55">{label}</p>
+      <p className="mt-2 font-sans text-[13px] leading-tight text-court-cream/60">{label}</p>
     </div>
   )
 }

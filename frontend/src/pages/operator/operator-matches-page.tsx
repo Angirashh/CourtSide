@@ -58,7 +58,7 @@ function OperatorMatchCardSkeleton({ label }: { label?: string }) {
         </div>
       </div>
       {label ? (
-        <div className="mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-white/5 text-xs font-semibold text-court-cream/50">
+        <div className="mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-white/5 text-xs font-semibold text-court-cream/60">
           <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
           {label}
         </div>
@@ -192,7 +192,7 @@ export function OperatorMatchesPage() {
     <div className="space-y-4 pb-24">
       <div>
         <h1 className="font-display text-xl leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
-        <p className="mt-0.5 text-sm text-court-cream/55">
+        <p className="mt-0.5 text-sm text-court-cream/60">
           {live.length} on court · {upcoming.length} up next
         </p>
       </div>
@@ -329,6 +329,12 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
   const [rawCourtFilter, setCourtFilter] = useUrlParam('court', 'all')
   const courtFilter = rawCourtFilter === 'all' || tournament.courts.some((c) => c.id === rawCourtFilter) ? rawCourtFilter : 'all'
   const [scoring, setScoring] = useState<{ tieId: string; game: import('@/types/api').TeamTieGame } | null>(null)
+  // Same round-trip lag as the singles flow above (see pendingStartId/pendingScoreId there): a
+  // start or score mutation invalidates the tournament query, but the refetch that actually
+  // moves this game between tabs still has to land. One id covers both, since a given game is
+  // never started and scored in the same instant -- it just flags the acting button busy until
+  // the game shows up where it should.
+  const [pendingGameId, setPendingGameId] = useState<string | null>(null)
   const teamsById = new Map(tournament.teams.map((team) => [team.id, team]))
   const allGames = tournament.team_ties.flatMap((tie) => tie.games.map((game) => ({ tie, game })))
   const playAll = tournament.team_config?.completion_mode === 'PLAY_ALL'
@@ -339,6 +345,14 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     (playAll || tie.games.filter((row) => row.order_num < game.order_num).every((row) => row.is_completed))
   )
   const completed = scopedGames.filter(({ game }) => game.is_completed)
+
+  if (pendingGameId && live.some(({ game }) => game.id === pendingGameId)) {
+    setPendingGameId(null)
+  }
+  if (pendingGameId && completed.some(({ game }) => game.id === pendingGameId)) {
+    setPendingGameId(null)
+  }
+
   const tab: Tab = pickedTab ?? (live.length ? 'live' : 'upcoming')
   const rows = tab === 'live' ? live : tab === 'completed' ? completed : upcoming
   const tiesToShow = Array.from(new Map(rows.map(({ tie }) => [tie.id, tie])).values())
@@ -351,13 +365,19 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     setRawTab(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-  const start = (game: import('@/types/api').TeamTieGame) => startGame.mutate(game.id, {
-    onError: (err) => toast.error(extractErrorMessage(err)),
-    onSuccess: () => {
-      toast.success('Game started.')
-      goTo('live')
-    },
-  })
+  const start = (game: import('@/types/api').TeamTieGame) => {
+    setPendingGameId(game.id)
+    startGame.mutate(game.id, {
+      onError: (err) => {
+        setPendingGameId(null)
+        toast.error(extractErrorMessage(err))
+      },
+      onSuccess: () => {
+        toast.success('Game started.')
+        goTo('live')
+      },
+    })
+  }
   const selectedTie = tournament.team_ties.find((tie) => tie.id === scoring?.tieId)
   const selectedNames: [string, string] = [
     selectedTie ? teamsById.get(selectedTie.team1_id ?? '')?.name ?? 'Team 1' : 'Team 1',
@@ -368,7 +388,7 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     <div className="space-y-4 pb-24">
       <div>
         <h1 className="font-display text-xl font-medium leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
-        <p className="mt-0.5 text-sm text-court-cream/55">{live.length} on court · {upcoming.length} ready to start</p>
+        <p className="mt-0.5 text-sm text-court-cream/60">{live.length} on court · {upcoming.length} ready to start</p>
       </div>
       {tournament.courts.length > 1 && (
         <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
@@ -400,7 +420,7 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
             completionMode={playAll ? 'PLAY_ALL' : 'MAJORITY'}
             onStart={tab === 'upcoming' ? start : undefined}
             onScore={tab === 'live' ? (tie, game) => setScoring({ tieId: tie.id, game }) : undefined}
-            busyId={startGame.isPending ? startGame.variables : undefined}
+            busyId={pendingGameId ?? (startGame.isPending ? startGame.variables : undefined)}
           />
         )}
       </div>
@@ -424,6 +444,8 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
           playersById={new Map(tournament.players.map((player) => [player.id, player]))}
           open
           onOpenChange={(open) => !open && setScoring(null)}
+          onSubmitStart={() => setPendingGameId(scoring.game.id)}
+          onSubmitError={() => setPendingGameId(null)}
         />
       )}
     </div>
@@ -486,7 +508,7 @@ function TabButton({
       aria-current={active ? 'page' : undefined}
       className={cn(
         'relative flex h-16 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors active:bg-white/10',
-        active ? 'text-court-cream' : 'text-court-cream/45'
+        active ? 'text-court-cream' : 'text-court-cream/60'
       )}
     >
       {active && (
@@ -497,11 +519,11 @@ function TabButton({
         />
       )}
       <span className="relative">
-        <Icon className={cn('size-5', active && 'text-ember-600')} />
+        <Icon className={cn('size-5', active && 'text-ember-500')} />
         {count > 0 && (
           <span
             className={cn(
-              'absolute -right-3.5 -top-2 flex min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-4',
+              'absolute -right-3.5 -top-2 flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-4',
               pulse ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
             )}
           >
@@ -568,7 +590,7 @@ function OperatorMatchCard({
   return (
     <Card className={cn('p-3', isLive && 'border-ember-500/30 bg-ember-500/5')}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-court-cream/55">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-court-cream/60">
           <MapPin className="size-3.5 shrink-0" />
           <span className="truncate">
             {court ? court.name : 'No court'}
@@ -620,7 +642,7 @@ function OperatorMatchCard({
       ) : (
         <div className="mt-2.5 flex items-center gap-2">
           <MatchupSide playerId={match.player1_id} label={playerLabel(match.player1_id, playersById)} isWithdrawn={!!p1?.is_withdrawn} />
-          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-court-cream/40">
+          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">
             vs
           </span>
           <MatchupSide playerId={match.player2_id} label={playerLabel(match.player2_id, playersById)} isWithdrawn={!!p2?.is_withdrawn} align="right" />
@@ -630,7 +652,7 @@ function OperatorMatchCard({
       {readOnly && canEditScore && (
         <button
           type="button"
-          className="mt-2.5 w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+          className="mt-2.5 w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
           onClick={onEditScore}
         >
           Wrong score? <span className="underline underline-offset-2">Edit result</span>
@@ -648,7 +670,7 @@ function OperatorMatchCard({
               {canMarkNoResult && (
                 <button
                   type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
                   onClick={onNoResult}
                 >
                   Neither player showed up? <span className="underline underline-offset-2">No result</span>
@@ -663,7 +685,7 @@ function OperatorMatchCard({
               </Button>
               <button
                 type="button"
-                className="w-full text-center text-xs font-medium text-court-cream/55 transition-colors hover:text-court-cream/80"
+                className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/80"
                 onClick={onScore}
               >
                 Already played? <span className="underline underline-offset-2">Enter result</span>
@@ -671,7 +693,7 @@ function OperatorMatchCard({
               {canMarkNoResult && (
                 <button
                   type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
                   onClick={onNoResult}
                 >
                   Neither player showed up? <span className="underline underline-offset-2">No result</span>
@@ -736,7 +758,7 @@ function PlayerLine({
               key={i}
               className={cn(
                 'flex h-5 min-w-5 items-center justify-center rounded px-1 font-display text-xs',
-                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/55'
+                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
               )}
             >
               {s}

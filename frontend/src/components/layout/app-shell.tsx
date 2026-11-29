@@ -74,7 +74,7 @@ export function AppShell() {
           <OrganiserApprovalsBell compact />
           <button
             onClick={handleLogout}
-            className="flex size-9 items-center justify-center rounded-full bg-white/10 text-court-cream/60 active:scale-95"
+            className="flex size-11 items-center justify-center rounded-full bg-white/10 text-court-cream/60 active:scale-95"
             aria-label="Log out"
           >
             <LogOut className="size-4" />
@@ -102,7 +102,7 @@ export function AppShell() {
             className={({ isActive }) =>
               cn(
                 'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
-                isActive ? 'text-ember-600' : 'text-court-cream/45'
+                isActive ? 'text-ember-500' : 'text-court-cream/60'
               )
             }
           >
@@ -133,7 +133,7 @@ function Brand({ compact }: { compact?: boolean }) {
         <BrandMark size={compact ? 32 : 36} />
         <BrandWordmark size={compact ? 23 : 26} className="-ml-2.5" />
       </div>
-      {!compact && <p className="mt-1 text-[11px] tracking-wide text-cream-200/60">Tournament Organiser</p>}
+      {!compact && <p className="mt-1 text-[11px] tracking-wide text-cream-200/70">Tournament Organiser</p>}
     </div>
   )
 }
@@ -150,7 +150,7 @@ function UserFooter({ name, role, onLogout }: { name?: string; role?: string; on
       </div>
       <button
         onClick={onLogout}
-        className="flex size-8 items-center justify-center rounded-full text-cream-200/60 transition-colors hover:bg-white/10 hover:text-cream-50"
+        className="flex size-11 items-center justify-center rounded-full text-cream-200/70 transition-colors hover:bg-white/10 hover:text-cream-50"
         aria-label="Log out"
       >
         <LogOut className="size-4" />

@@ -274,8 +274,8 @@ function WinRateTrendChart({ history }: { history: AthleteTournamentHistoryEntry
                 {Math.round(hovered.win_rate_percentage)}%
                 {hovered.final_placement === 1 && <Trophy className="size-3 text-ember-500" aria-hidden="true" />}
               </p>
-              <p className="truncate text-court-cream/55">{hovered.tournament_name}</p>
-              <p className="text-court-cream/40">{hovered.matches_won}/{hovered.matches_played} won</p>
+              <p className="truncate text-court-cream/60">{hovered.tournament_name}</p>
+              <p className="text-court-cream/60">{hovered.matches_won}/{hovered.matches_played} won</p>
             </div>
           )}
         </div>
@@ -288,7 +288,7 @@ function StatTile({ value, label }: { value: number | string; label: string }) {
   return (
     <Card className="p-3 text-center sm:p-4">
       <p className="font-display text-2xl tracking-tight text-court-cream sm:text-3xl">{value}</p>
-      <p className="mt-1 text-[11px] font-semibold text-court-cream/55 sm:text-xs">{label}</p>
+      <p className="mt-1 text-[11px] font-semibold text-court-cream/60 sm:text-xs">{label}</p>
     </Card>
   )
 }
@@ -319,7 +319,7 @@ function WinRateDonut({ winRate }: { winRate: number }) {
       </svg>
       <div className="absolute flex flex-col items-center">
         <span className="font-display text-2xl tabular-nums text-court-cream">{Math.round(animatedWinRate)}%</span>
-        <span className="text-[10px] font-semibold text-court-cream/55">win rate</span>
+        <span className="text-[11px] font-semibold text-court-cream/60">win rate</span>
       </div>
     </div>
   )
@@ -329,7 +329,7 @@ function LegendRow({ colorClassName, label, value }: { colorClassName: string; l
   return (
     <div className="flex items-center gap-2 text-sm">
       <span className={cn('size-2.5 rounded-full', colorClassName)} />
-      <span className="text-court-cream/55">{label}</span>
+      <span className="text-court-cream/60">{label}</span>
       <span className="font-semibold text-court-cream">{value}</span>
     </div>
   )
@@ -375,7 +375,7 @@ function LegendRow({ colorClassName, label, value }: { colorClassName: string; l
 //     <div className="flex items-center gap-3 p-4">
 //       <div className="w-24 shrink-0 sm:w-40">
 //         <p className="line-clamp-2 text-sm font-medium leading-tight text-court-cream">{entry.tournament_name}</p>
-//         <p className="mt-0.5 text-xs text-court-cream/55">{formatHistoryDate(entry.tournament_date)}</p>
+//         <p className="mt-0.5 text-xs text-court-cream/60">{formatHistoryDate(entry.tournament_date)}</p>
 //       </div>
 //       <div
 //         className="h-2 flex-1 overflow-hidden rounded-full bg-white/10"
@@ -393,7 +393,7 @@ function LegendRow({ colorClassName, label, value }: { colorClassName: string; l
 //       <div className="flex w-16 shrink-0 items-center justify-end gap-1.5 text-xs font-semibold text-court-cream/70">
 //         {entry.final_placement === 1 && <Trophy className="size-3.5 text-ember-500" aria-hidden="true" />}
 //         {entry.final_placement !== null && entry.final_placement > 1 && entry.final_placement <= 3 && (
-//           <Medal className="size-3.5 text-court-cream/45" aria-hidden="true" />
+//           <Medal className="size-3.5 text-court-cream/60" aria-hidden="true" />
 //         )}
 //         {entry.points_earned} pts
 //       </div>
@@ -453,9 +453,9 @@ function FormatBreakdownChart({ history }: { history: AthleteTournamentHistoryEn
                 className={cn('flex items-center gap-1.5 text-xs transition-opacity duration-200', hoverFormat && hoverFormat !== format && 'opacity-40')}
               >
                 <span className={cn('size-2.5 shrink-0 rounded-full', meta.barClassName)} aria-hidden="true" />
-                <Icon className="size-3.5 shrink-0 text-court-cream/55" aria-hidden="true" />
+                <Icon className="size-3.5 shrink-0 text-court-cream/60" aria-hidden="true" />
                 <span className="font-medium text-court-cream">{meta.label}</span>
-                <span className="tabular-nums text-court-cream/45">
+                <span className="tabular-nums text-court-cream/60">
                   {pct}% ({count})
                 </span>
               </div>

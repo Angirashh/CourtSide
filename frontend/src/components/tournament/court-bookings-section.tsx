@@ -50,7 +50,7 @@ export function CourtBookingsSection({
         </div>
         <div>
           <h2 className="font-display text-base leading-none text-court-cream">Court bookings</h2>
-          <p className="mt-1 text-xs text-court-cream/45">When each court needs to be booked, and what it costs.</p>
+          <p className="mt-1 text-xs text-court-cream/60">When each court needs to be booked, and what it costs.</p>
         </div>
       </div>
 
@@ -78,9 +78,9 @@ export function CourtBookingsSection({
                 <p className="text-sm font-semibold text-court-cream">
                   {formatTime(booking.booked_from)} – {formatTime(booking.booked_until)}
                 </p>
-                <p className="text-xs text-court-cream/45">
+                <p className="text-xs text-court-cream/60">
                   {formatDuration(booking.duration_minutes)} · {booking.billed_hours}h billed ·{' '}
-                  <span className="font-semibold text-ember-600">{formatCurrency(booking.court_cost)}</span>
+                  <span className="font-semibold text-ember-500">{formatCurrency(booking.court_cost)}</span>
                 </p>
               </div>
             </li>

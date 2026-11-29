@@ -61,7 +61,7 @@ export function IconToggleGroup<T extends string>(props: IconToggleGroupProps<T>
               'flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
               active
                 ? 'border-ember-500 bg-ember-500/15 text-ember-400'
-                : 'border-white/20 bg-transparent text-court-cream/70 hover:bg-white/5'
+                : 'border-white/35 bg-transparent text-court-cream/70 hover:bg-white/5'
             )}
           >
             <opt.icon className={cn('size-4', opt.iconClassName)} aria-hidden="true" />

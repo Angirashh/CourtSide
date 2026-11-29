@@ -101,9 +101,9 @@ export function FixtureMatchRow({
           {isCompleted && hasScores && (
             <span className="flex shrink-0 gap-1.5">
               {match.scores!.map((game, i) => (
-                <span key={i} className="rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-court-cream/55">
+                <span key={i} className="rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-court-cream/60">
                   <span className={cn(game.p1 > game.p2 && 'font-bold text-court-cream')}>{game.p1}</span>
-                  <span className="mx-0.5 text-court-cream/35">–</span>
+                  <span className="mx-0.5 text-court-cream/60">–</span>
                   <span className={cn(game.p2 > game.p1 && 'font-bold text-court-cream')}>{game.p2}</span>
                 </span>
               ))}
@@ -111,15 +111,15 @@ export function FixtureMatchRow({
           )}
 
           {isCompleted && match.is_walkover && (
-            <span className="shrink-0 font-sans text-[10px] font-bold uppercase tracking-wide text-court-cream/45">Walkover</span>
+            <span className="shrink-0 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Walkover</span>
           )}
 
           {isCompleted && match.is_no_result && (
-            <span className="shrink-0 font-sans text-[10px] font-bold uppercase tracking-wide text-court-cream/45">No result</span>
+            <span className="shrink-0 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">No result</span>
           )}
 
           {isCompleted && durationMinutes !== null && (
-            <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/55">
+            <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/60">
               <Clock className="size-3" aria-hidden="true" />
               {formatDuration(durationMinutes)}
             </span>
@@ -147,21 +147,21 @@ export function FixtureMatchRow({
     >
       <div className="flex flex-wrap items-center gap-2">
         {index !== undefined && (
-          <span className="shrink-0 font-sans text-[8px] font-bold uppercase tracking-wide text-court-cream/45">
+          <span className="shrink-0 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
             Match {String(index).padStart(2, '0')}
           </span>
         )}
         {match.status === 'SCHEDULED' && isNextUp ? (
-          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 font-sans text-[8px] font-bold uppercase tracking-wide text-court-cream/80">
+          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/80">
             <span className="size-1.5 shrink-0 rounded-full bg-warning" />
             Next up
           </span>
         ) : (
-          <MatchStatusBadge status={match.status} className="shrink-0 px-1.5 py-0.5 text-[8px] tracking-wide" />
+          <MatchStatusBadge status={match.status} className="shrink-0 px-1.5 py-0.5 text-[11px] tracking-wide" />
         )}
 
         {!match.is_completed && match.scheduled_start_time && (
-          <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/55">
+          <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/60">
             <Clock className="size-3" aria-hidden="true" />
             {formatTime(match.scheduled_start_time)}
           </span>
@@ -170,9 +170,9 @@ export function FixtureMatchRow({
         {hasScores && (
           <span className="flex shrink-0 gap-1.5">
             {match.scores!.map((game, i) => (
-              <span key={i} className="rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-court-cream/55">
+              <span key={i} className="rounded-md bg-white/10 px-1.5 py-0.5 font-sans text-[11px] tabular-nums text-court-cream/60">
                 <span className={cn(game.p1 > game.p2 && 'font-bold text-court-cream')}>{game.p1}</span>
-                <span className="mx-0.5 text-court-cream/35">–</span>
+                <span className="mx-0.5 text-court-cream/60">–</span>
                 <span className={cn(game.p2 > game.p1 && 'font-bold text-court-cream')}>{game.p2}</span>
               </span>
             ))}
@@ -180,22 +180,22 @@ export function FixtureMatchRow({
         )}
 
         {match.is_walkover && (
-          <span className="shrink-0 font-sans text-[10px] font-bold uppercase tracking-wide text-court-cream/45">Walkover</span>
+          <span className="shrink-0 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Walkover</span>
         )}
 
         {match.is_no_result && (
-          <span className="shrink-0 font-sans text-[10px] font-bold uppercase tracking-wide text-court-cream/45">No result</span>
+          <span className="shrink-0 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">No result</span>
         )}
 
         {durationMinutes !== null && (
-          <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/55">
+          <span className="inline-flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/60">
             <Clock className="size-3" aria-hidden="true" />
             {formatDuration(durationMinutes)}
           </span>
         )}
 
         {courtName && (
-          <span className="ml-auto inline-flex min-w-0 shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/55">
+          <span className="ml-auto inline-flex min-w-0 shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-court-cream/60">
             <MapPin className="size-3" aria-hidden="true" />
             {courtName}
           </span>
@@ -228,7 +228,7 @@ function Name({
         className={cn(
           'flex w-full min-w-0 items-center gap-1 font-display text-base leading-none',
           align === 'right' ? 'justify-end' : 'justify-start',
-          isPlaceholder ? 'italic text-court-cream/45' : isWinner ? 'text-ember-600' : 'text-court-cream'
+          isPlaceholder ? 'italic text-court-cream/60' : isWinner ? 'text-ember-500' : 'text-court-cream'
         )}
       >
         {isWinner && align === 'left' && <Check className="size-3.5 shrink-0" strokeWidth={3} aria-hidden="true" />}
@@ -242,7 +242,7 @@ function Name({
         {isWinner && align === 'right' && <Check className="size-3.5 shrink-0" strokeWidth={3} aria-hidden="true" />}
       </span>
       {team && (
-        <span className="font-sans text-[9px] font-bold uppercase tracking-wide text-court-cream/45">Team {team}</span>
+        <span className="font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Team {team}</span>
       )}
     </span>
   )

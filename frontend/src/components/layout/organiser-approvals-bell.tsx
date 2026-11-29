@@ -29,13 +29,13 @@ export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
         onClick={() => setOpen(true)}
         className={cn(
           'relative flex items-center justify-center rounded-full transition-colors',
-          compact ? 'size-9 bg-white/10 text-court-cream/60' : 'size-9 text-cream-200/70 hover:bg-white/10 hover:text-cream-50'
+          compact ? 'size-11 bg-white/10 text-court-cream/60' : 'size-11 text-cream-200/70 hover:bg-white/10 hover:text-cream-50'
         )}
         aria-label="Pending organiser requests"
       >
         <Bell className="size-4" />
         {count > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-ember-500 text-[9px] font-bold text-ink">
+          <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-ember-500 text-[11px] font-bold text-ink">
             {count > 9 ? '9+' : count}
           </span>
         )}
@@ -91,7 +91,7 @@ function PendingOrganiserRow({
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-court-cream">{name}</p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-court-cream/45">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-court-cream/60">
           {email && (
             <span className="flex items-center gap-1">
               <Mail className="size-3" /> {email}
@@ -103,7 +103,7 @@ function PendingOrganiserRow({
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-[11px] text-court-cream/35">Requested {formatDateTime(requestedAt)}</p>
+        <p className="mt-0.5 text-[11px] text-court-cream/60">Requested {formatDateTime(requestedAt)}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <ConfirmDialog
@@ -113,7 +113,7 @@ function PendingOrganiserRow({
             <Button
               size="icon"
               variant="outline"
-              className="size-8 border-danger/30 text-danger hover:bg-danger-bg"
+              className="size-11 border-danger/30 text-danger hover:bg-danger-bg"
               disabled={busy}
               aria-label={`Decline ${name}`}
             >
@@ -129,7 +129,7 @@ function PendingOrganiserRow({
         <Button
           size="icon"
           variant="primary"
-          className="size-8"
+          className="size-11"
           disabled={busy}
           loading={approve.isPending}
           onClick={() =>

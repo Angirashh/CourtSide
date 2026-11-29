@@ -24,7 +24,7 @@ export function CaptainLineupPanel({
   return (
     <section className="mb-5 space-y-4">
       <div>
-        <p className="text-[10px] font-bold uppercase tracking-[.18em] text-ember-400">Captain</p>
+        <p className="text-[11px] font-bold uppercase tracking-[.18em] text-ember-400">Captain</p>
         <h2 className="font-display text-xl text-court-cream">Submit your team lineups</h2>
       </div>
       {activeTies.map((tie) => <CaptainTieCard key={tie.id} tournamentId={tournamentId} tie={tie} teams={teams} players={players} />)}
@@ -71,8 +71,8 @@ function CaptainTieCard({ tournamentId, tie, teams, players }: { tournamentId: s
     <Card className="overflow-hidden">
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-4">
         <div className="min-w-0">
-          <CardTitle className="leading-tight">{team.name} <span className="text-court-cream/35">vs</span> {teamId === tie.team1_id ? team2?.name : team1?.name}</CardTitle>
-          <p className="mt-1 text-xs capitalize text-court-cream/45">{tie.group_id?.replaceAll('_', ' ') ?? tie.stage} · Round {tie.round_num}</p>
+          <CardTitle className="leading-tight">{team.name} <span className="text-court-cream/60">vs</span> {teamId === tie.team1_id ? team2?.name : team1?.name}</CardTitle>
+          <p className="mt-1 text-xs capitalize text-court-cream/60">{tie.group_id?.replaceAll('_', ' ') ?? tie.stage} · Round {tie.round_num}</p>
         </div>
         <Badge variant={tie.lineups_locked ? 'success' : 'outline'} className="shrink-0">{tie.lineups_locked ? 'Locked' : 'Submission open'}</Badge>
       </CardHeader>
@@ -95,7 +95,7 @@ function CaptainTieCard({ tournamentId, tie, teams, players }: { tournamentId: s
               </div>
             </div>
           )
-        }) : <p className="flex items-center gap-2 text-sm text-court-cream/55"><ClipboardList className="size-4" />Your lineup is locked. Game lineups appear to both teams when each game begins.</p>}
+        }) : <p className="flex items-center gap-2 text-sm text-court-cream/60"><ClipboardList className="size-4" />Your lineup is locked. Game lineups appear to both teams when each game begins.</p>}
         {!tie.lineups_locked && <Button size="sm" className="w-full sm:w-auto" loading={submit.isPending} onClick={handleSubmit}><Send className="size-3.5" />Submit lineup</Button>}
       </CardContent>
     </Card>

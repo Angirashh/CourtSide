@@ -73,7 +73,7 @@ export function RosterTab({
       )}
       {(status === 'SCHEDULING' || pendingTeamAssignments.length > 0) && (
         <div className="flex items-start gap-2 rounded-lg border border-ember-300/60 bg-ember-500/10 px-3.5 py-2.5 text-xs font-medium text-court-cream/70">
-          <Info className="mt-0.5 size-3.5 shrink-0 text-ember-600" />
+          <Info className="mt-0.5 size-3.5 shrink-0 text-ember-500" />
           {pendingTeamAssignments.length > 0
             ? status === 'SCHEDULING'
               ? 'Save team assignments, then regenerate the schedule so fixtures use the updated roster.'
@@ -123,7 +123,7 @@ export function RosterTab({
             )}
           </>
         )}
-        <span className="ml-auto text-xs font-semibold text-court-cream/45">{realPlayers.length} registered</span>
+        <span className="ml-auto text-xs font-semibold text-court-cream/60">{realPlayers.length} registered</span>
       </div>
 
       {format === 'TEAM_FRIENDLY' && realPlayers.length > 0 && (
@@ -259,10 +259,10 @@ function TeamFriendlyPanel({
           <TeamGroup label="Team B" players={teamB} />
         </div>
         {unassigned.length > 0 && (
-          <p className="text-xs font-medium text-ember-600">{unassigned.length} player(s) not yet assigned to a team.</p>
+          <p className="text-xs font-medium text-ember-500">{unassigned.length} player(s) not yet assigned to a team.</p>
         )}
         {tooSmall && (
-          <p className="text-xs font-medium text-ember-600">Each team needs at least 2 players to generate the schedule.</p>
+          <p className="text-xs font-medium text-ember-500">Each team needs at least 2 players to generate the schedule.</p>
         )}
       </Card>
     )
@@ -277,7 +277,7 @@ function TeamFriendlyPanel({
     <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-court-cream">Edit team assignments</h3>
-        <span className={cn('text-xs font-semibold', draftTooSmall ? 'text-ember-600' : 'text-court-cream/45')}>
+        <span className={cn('text-xs font-semibold', draftTooSmall ? 'text-ember-500' : 'text-court-cream/60')}>
           Team A: {draftTeamA.length} · Team B: {draftTeamB.length}
           {draftTooSmall && ' — needs at least 2 per team'}
         </span>
@@ -297,7 +297,7 @@ function TeamFriendlyPanel({
                   onClick={() => setDraftTeam(p.id, t)}
                   className={cn(
                     'rounded-full px-2 py-1 text-[11px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
-                    draft[p.id]?.team === t ? 'bg-navy-900 text-cream-50' : 'text-court-cream/45 hover:text-court-cream/70'
+                    draft[p.id]?.team === t ? 'bg-navy-900 text-cream-50' : 'text-court-cream/60 hover:text-court-cream/70'
                   )}
                 >
                   {t}
@@ -328,11 +328,11 @@ function TeamFriendlyPanel({
 function TeamGroup({ label, players }: { label: string; players: Player[] }) {
   return (
     <div className="rounded-lg border border-white/10 p-3">
-      <p className="mb-2 text-xs font-bold uppercase tracking-wide text-court-cream/45">
+      <p className="mb-2 text-xs font-bold uppercase tracking-wide text-court-cream/60">
         {label} · {players.length}
       </p>
       {players.length === 0 ? (
-        <p className="text-xs text-court-cream/45">No players yet.</p>
+        <p className="text-xs text-court-cream/60">No players yet.</p>
       ) : (
         <ul className="space-y-1.5">
           {players.map((p) => (
@@ -701,7 +701,7 @@ function ExistingPlayerSearch({
       <div className="space-y-1.5">
         <Label>Search by name or phone</Label>
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-court-cream/40" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-court-cream/60" />
           <Input
             className="pl-8"
             placeholder="Someone who's played in your tournaments before"
@@ -711,11 +711,11 @@ function ExistingPlayerSearch({
         </div>
       </div>
       {query.trim().length < 2 ? (
-        <p className="px-1 text-xs text-court-cream/45">Type at least 2 characters to search.</p>
+        <p className="px-1 text-xs text-court-cream/60">Type at least 2 characters to search.</p>
       ) : isFetching ? (
         <PlayerRowsSkeleton />
       ) : !results || results.length === 0 ? (
-        <p className="px-1 text-xs text-court-cream/45">No matching players found among your past rosters.</p>
+        <p className="px-1 text-xs text-court-cream/60">No matching players found among your past rosters.</p>
       ) : (
         <ul className="max-h-64 space-y-1.5 overflow-y-auto">
           {results.map((r) => (
@@ -723,7 +723,7 @@ function ExistingPlayerSearch({
               <InitialsAvatar name={r.name} seed={r.id} size="sm" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-court-cream">{r.name}</p>
-                <p className="truncate text-xs text-court-cream/45">
+                <p className="truncate text-xs text-court-cream/60">
                   {[r.phone, r.club_or_city].filter(Boolean).join(' · ') || `${r.tournaments_played} tournaments played`}
                 </p>
               </div>
@@ -749,7 +749,7 @@ function ImportFromTournament({
 }) {
   const [sourceId, setSourceId] = useState<string | undefined>(undefined)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const { data: tournaments } = useTournaments()
+  const { data: tournaments, isLoading: tournamentsLoading } = useTournaments()
   const otherTournaments = (tournaments ?? []).filter((t: Tournament) => t.id !== tournamentId)
   const { data: candidates, isFetching } = useImportCandidates(tournamentId, sourceId)
   const importPlayers = useImportPlayers(tournamentId)
@@ -770,6 +770,15 @@ function ImportFromTournament({
         onSuccess: (result) => onImported(result.added.length),
         onError: (err) => toast.error(extractErrorMessage(err)),
       }
+    )
+  }
+
+  if (tournamentsLoading) {
+    return (
+      <div className="space-y-1.5" aria-busy="true">
+        <Label>Import from</Label>
+        <Skeleton className="h-10 w-full rounded-xl" aria-hidden="true" />
+      </div>
     )
   }
 
@@ -802,7 +811,7 @@ function ImportFromTournament({
       ) : (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-court-cream/45">{selected.size} selected</span>
+            <span className="text-xs font-semibold text-court-cream/60">{selected.size} selected</span>
             <button
               type="button"
               className="text-xs font-semibold text-ember-500 hover:text-ember-400"
@@ -827,7 +836,7 @@ function ImportFromTournament({
                     <InitialsAvatar name={r.name} seed={r.id} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-court-cream">{r.name}</p>
-                      <p className="truncate text-xs text-court-cream/45">
+                      <p className="truncate text-xs text-court-cream/60">
                         {[r.phone, r.club_or_city].filter(Boolean).join(' · ') || `${r.tournaments_played} tournaments played`}
                       </p>
                     </div>
@@ -935,9 +944,9 @@ function UploadRosterDialog({ tournamentId }: { tournamentId: string }) {
             file ? 'border-ember-400 bg-ember-500/10' : 'border-white/20 hover:border-white/25'
           )}
         >
-          <FileUp className="size-6 text-court-cream/45" aria-hidden="true" />
+          <FileUp className="size-6 text-court-cream/60" aria-hidden="true" />
           <p className="text-sm font-semibold text-court-cream/70">{file ? file.name : 'Choose a file'}</p>
-          <p className="text-xs text-court-cream/45">.csv or .xlsx</p>
+          <p className="text-xs text-court-cream/60">.csv or .xlsx</p>
         </button>
         <input
           ref={fileInputRef}
@@ -1000,7 +1009,7 @@ function TeamSetup({
         </div>
         {teamConfig && (
           <div className="space-y-2 border-t border-white/10 pt-3">
-            <p className="text-xs font-semibold text-court-cream/55">Tie rules</p>
+            <p className="text-xs font-semibold text-court-cream/60">Tie rules</p>
             <div className="flex flex-wrap gap-1.5">
               <Badge variant="neutral">{teamConfig.singles_matches} singles</Badge>
               <Badge variant="neutral">{teamConfig.doubles_matches} doubles</Badge>
@@ -1050,11 +1059,11 @@ function TeamSetup({
                       )}
                       {!canEdit && <Badge variant="outline">Seed {team.seed ?? '—'}</Badge>}
                     </div>
-                    <p className="mt-0.5 text-xs text-court-cream/45">{members.length} roster {members.length === 1 ? 'player' : 'players'}</p>
+                    <p className="mt-0.5 text-xs text-court-cream/60">{members.length} roster {members.length === 1 ? 'player' : 'players'}</p>
                     {canEdit && <div className="mt-2"><AddPlayerDialog tournamentId={tournamentId} teamId={team.id} teamName={team.name} /></div>}
                   </div>
                   <div className="flex min-w-0 items-center gap-2 sm:w-64 sm:shrink-0">
-                    <Label htmlFor={`captain-${team.id}`} className="shrink-0 text-xs font-normal text-court-cream/55">Captain</Label>
+                    <Label htmlFor={`captain-${team.id}`} className="shrink-0 text-xs font-normal text-court-cream/60">Captain</Label>
                     <Select
                       value={team.captain_player_id ?? 'none'}
                       disabled={!canEdit || updateTeam.isPending || members.length === 0}
@@ -1079,7 +1088,7 @@ function TeamSetup({
         </CardContent>
       ) : (
         <CardContent className="pt-0">
-          <p className="border-t border-white/10 pt-3 text-sm text-court-cream/50">
+          <p className="border-t border-white/10 pt-3 text-sm text-court-cream/60">
             No teams yet. Add a team here, then assign players from the roster below.
           </p>
         </CardContent>
@@ -1124,7 +1133,7 @@ function TeamAssignment({
 }) {
   return (
     <div className="mt-1.5 flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
-      <span className="shrink-0 text-[11px] text-court-cream/45">Team</span>
+      <span className="shrink-0 text-[11px] text-court-cream/60">Team</span>
       <Select
         value={teamId ?? 'unassigned'}
         disabled={disabled || teams.length === 0}

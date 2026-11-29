@@ -75,7 +75,7 @@ export function TournamentDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/organiser" className="inline-flex items-center gap-1.5 text-sm font-semibold text-court-cream/55 underline hover:text-court-cream/85">
+      <Link to="/organiser" className="inline-flex items-center gap-1.5 text-sm font-semibold text-court-cream/60 underline hover:text-court-cream/85">
         <ArrowLeft className="size-4" />
         All tournaments
       </Link>
@@ -87,7 +87,7 @@ export function TournamentDetailPage() {
             <TournamentStatusBadge status={tournament.status} />
             <RegistrationStatusBadge status={tournament.registration_status} />
           </div>
-          <p className="mt-1 flex flex-wrap items-center gap-x-1 text-sm font-medium text-court-cream/55">
+          <p className="mt-1 flex flex-wrap items-center gap-x-1 text-sm font-medium text-court-cream/60">
             <span>
               {tournament.tournament_type === 'TEAM' ? 'Team' : 'Individual'} · {' '}
               {tournament.event_formats
@@ -220,7 +220,7 @@ function CopyTournamentId({ id }: { id: string }) {
         setCopied(true)
         setTimeout(() => setCopied(false), 1500)
       }}
-      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-xs text-court-cream/55 transition-colors hover:bg-white/10 hover:text-court-cream"
+      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-xs text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream"
       title="Copy tournament ID"
       aria-label="Copy tournament ID"
     >

@@ -9,7 +9,7 @@ export function GroupStandingsTable({ title, rows, qualifySlots = 2 }: { title: 
       <div className="flex items-center justify-between bg-ink px-4 py-2.5">
         <h4 className="font-display text-xl leading-none text-court-cream">{title.replace(/_/g, ' ')}</h4>
         {qualifySlots > 0 && (
-          <span className="flex items-center gap-1 font-sans text-[10px] font-bold uppercase tracking-wide text-ember-500">
+          <span className="flex items-center gap-1 font-sans text-[11px] font-bold uppercase tracking-wide text-ember-500">
             Top {qualifySlots} advance <ArrowRight className="size-3" aria-hidden="true" />
           </span>
         )}
@@ -17,7 +17,7 @@ export function GroupStandingsTable({ title, rows, qualifySlots = 2 }: { title: 
       <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/55">
+          <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/60">
             <th className="px-4 py-2 font-semibold">#</th>
             <th className="px-2 py-2 font-semibold">Player</th>
             <th className="px-2 py-2 text-center font-semibold">P</th>
@@ -46,7 +46,7 @@ export function GroupStandingsTable({ title, rows, qualifySlots = 2 }: { title: 
               <td
                 className={cn(
                   'px-4 py-2.5 font-sans font-bold',
-                  qualifySlots > 0 && idx < qualifySlots ? 'text-ember-600' : 'text-court-cream/45'
+                  qualifySlots > 0 && idx < qualifySlots ? 'text-ember-500' : 'text-court-cream/60'
                 )}
               >
                 {String(idx + 1).padStart(2, '0')}
@@ -55,7 +55,7 @@ export function GroupStandingsTable({ title, rows, qualifySlots = 2 }: { title: 
                 <span className="flex items-center gap-1.5">
                   <span className="truncate">{row.name}</span>
                   {row.team && (
-                    <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-court-cream/45">
+                    <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
                       Team {row.team}
                     </span>
                   )}
@@ -67,8 +67,8 @@ export function GroupStandingsTable({ title, rows, qualifySlots = 2 }: { title: 
                   )}
                 </span>
               </td>
-              <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/55">{row.played}</td>
-              <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/55">
+              <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/60">{row.played}</td>
+              <td className="px-2 py-2.5 text-center font-sans tabular-nums text-court-cream/60">
                 {row.won}-{row.lost}
               </td>
               <td className="px-2 py-2.5 text-center font-sans font-bold tabular-nums text-court-cream">{row.points}</td>
@@ -100,7 +100,7 @@ export function DiffIndicator({ value }: { value: number }) {
       </span>
     )
   return (
-    <span className="inline-flex items-center gap-0.5 tabular-nums text-court-cream/45">
+    <span className="inline-flex items-center gap-0.5 tabular-nums text-court-cream/60">
       <Minus className="size-3" aria-hidden="true" />
       0
     </span>

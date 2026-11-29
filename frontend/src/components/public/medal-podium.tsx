@@ -20,7 +20,7 @@ export function MedalPodium({
 }) {
   return (
     <div className={cn('text-center', className)}>
-      <p className="font-mono text-[10px] uppercase tracking-[.18em] text-ember-500">{eyebrow}</p>
+      <p className="font-mono text-[11px] uppercase tracking-[.18em] text-ember-500">{eyebrow}</p>
       <h3 className={cn('mt-1.5 font-display text-xl', dark ? 'text-cream-50' : 'text-court-cream')}>Final results</h3>
       <div
         className={cn(
@@ -58,7 +58,7 @@ export function MedalPlace({
       >
         <Medal className="size-8 text-white" strokeWidth={2} />
       </div>
-      <p className="font-mono text-[10px] uppercase tracking-[.15em] text-court-cream/45">{label}</p>
+      <p className="font-mono text-[11px] uppercase tracking-[.15em] text-court-cream/60">{label}</p>
       <p className={cn('max-w-[180px] truncate font-display text-lg', dark ? 'text-cream-50' : 'text-court-cream')}>{name}</p>
     </div>
   )

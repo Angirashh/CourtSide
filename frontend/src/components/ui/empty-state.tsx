@@ -22,7 +22,7 @@ export function EmptyState({ icon: Icon, title, description, action, className }
       </div>
       <div className="space-y-1">
         <p className="font-display text-base text-court-cream">{title}</p>
-        {description && <p className="max-w-sm text-sm text-court-cream/55">{description}</p>}
+        {description && <p className="max-w-sm text-sm text-court-cream/60">{description}</p>}
       </div>
       {action}
     </div>

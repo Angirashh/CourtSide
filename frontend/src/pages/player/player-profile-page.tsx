@@ -72,7 +72,7 @@ function LoggedOutView() {
     <div className="py-6">
       <div className="mb-8 text-center">
         <h1 className="font-display text-3xl tracking-tight text-court-cream">My profile</h1>
-        <p className="mt-1.5 text-sm text-court-cream/55">Sign in with Google to register for tournaments and track your fixtures.</p>
+        <p className="mt-1.5 text-sm text-court-cream/60">Sign in with Google to register for tournaments and track your fixtures.</p>
       </div>
 
       <Card className="mx-auto max-w-md p-8">
@@ -104,7 +104,7 @@ function LoggedOutView() {
               )
             }}
           >
-            <p className="text-center text-sm text-court-cream/55">
+            <p className="text-center text-sm text-court-cream/60">
               Hey {pendingSignup.name ?? 'there'} — one last thing. What’s your phone number?
             </p>
             <div className="space-y-1.5">
@@ -159,7 +159,7 @@ function LoggedInView() {
           {user && <InitialsAvatar name={user.name} seed={athleteProfile?.id ?? user.id} size="lg" />}
           <div className="min-w-0">
             <h1 className="truncate font-display text-2xl tracking-tight text-court-cream sm:text-3xl">Hey, {user?.name}</h1>
-            <p className="mt-1 truncate text-sm text-court-cream/55">{user?.email}</p>
+            <p className="mt-1 truncate text-sm text-court-cream/60">{user?.email}</p>
           </div>
         </div>
         <button
@@ -171,7 +171,11 @@ function LoggedInView() {
         </button>
       </div>
 
-      {athleteProfile && <ProfileSummary profile={athleteProfile} onEdit={() => setEditingProfile(true)} />}
+      {athleteLoading ? (
+        <ProfileSummarySkeleton />
+      ) : (
+        athleteProfile && <ProfileSummary profile={athleteProfile} onEdit={() => setEditingProfile(true)} />
+      )}
       {athleteProfile && <EditProfileDialog profile={athleteProfile} open={editingProfile} onOpenChange={setEditingProfile} />}
 
       {athleteLoading ? (
@@ -218,7 +222,7 @@ function LoggedInView() {
                     <p className="min-w-0 truncate font-display text-base text-court-cream">{r.tournament_name}</p>
                     <TournamentStatusBadge status={r.tournament_status} />
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/55">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/60">
                     {r.venue && (
                       <span className="flex items-center gap-1.5">
                         <MapPin className="size-3.5" /> {r.venue}
@@ -259,6 +263,16 @@ function LoggedInView() {
   )
 }
 
+function ProfileSummarySkeleton() {
+  return (
+    <div className="flex flex-wrap items-center gap-2" aria-busy="true">
+      <Skeleton className="h-6 w-20 rounded-full" aria-hidden="true" />
+      <Skeleton className="h-6 w-24 rounded-full" aria-hidden="true" />
+      <Skeleton className="h-6 w-16 rounded-full" aria-hidden="true" />
+    </div>
+  )
+}
+
 function TournamentCardSkeleton() {
   return (
     <Card className="p-4">
@@ -278,7 +292,7 @@ function JoinableTournamentCard({ tournament }: { tournament: PublicTournamentSu
   return (
     <Card className="p-4">
       <p className="truncate font-display text-base text-court-cream">{tournament.name}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/55">
+      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/60">
         <span className="flex items-center gap-1.5">
           <MapPin className="size-3.5" /> {tournament.venue ?? 'Venue TBD'}
         </span>

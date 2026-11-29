@@ -91,7 +91,7 @@ function TournamentLiveSkeleton() {
 export function TournamentLivePage() {
   const { id } = useParams<{ id: string }>()
   const { data: tournament, isLoading } = usePublicTournament(id)
-  const { data: standings } = usePublicStandings(id)
+  const { data: standings, isLoading: standingsLoading } = usePublicStandings(id)
   // Skip (or drop) the SSE connection once the tournament is COMPLETED -- nothing can change it
   // further, so there's nothing left to push. Defaults to connected while status is still
   // unknown (tournament not loaded yet) so live/upcoming tournaments connect immediately.
@@ -213,7 +213,7 @@ export function TournamentLivePage() {
         <div className="relative">
           <Link
             to="/tournaments"
-            className="mb-4 inline-flex items-center gap-1.5 font-sans text-[13px] font-semibold text-court-cream/55 underline transition-colors hover:text-court-cream"
+            className="mb-4 inline-flex items-center gap-1.5 font-sans text-[13px] font-semibold text-court-cream/60 underline transition-colors hover:text-court-cream"
           >
             <ArrowLeft className="size-3.5" />
             All tournaments
@@ -324,7 +324,7 @@ export function TournamentLivePage() {
                           {roundRobinRows.length > 0 && (
                             <Link
                               to={tabHref('standings')}
-                              className="flex w-full items-center justify-center gap-1.5 py-2 font-display text-lg text-court-cream transition-colors hover:text-ember-600"
+                              className="flex w-full items-center justify-center gap-1.5 py-2 font-display text-lg text-court-cream transition-colors hover:text-ember-500"
                             >
                               All standings <ArrowRight className="size-4" />
                             </Link>
@@ -336,7 +336,9 @@ export function TournamentLivePage() {
                             <Eyebrow>Group stage</Eyebrow>
                             <h2 className="font-display text-2xl leading-none text-court-cream">Standings at a glance</h2>
                           </div>
-                          {groupEntries.length > 0 ? (
+                          {standingsLoading && groupEntries.length === 0 ? (
+                            <StandingsTableSkeleton />
+                          ) : groupEntries.length > 0 ? (
                             <PublicStandingsTable title={groupEntries[0][0]} rows={groupEntries[0][1].slice(0, 5)} />
                           ) : (
                             <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
@@ -344,7 +346,7 @@ export function TournamentLivePage() {
                           {groupEntries.length > 0 && (
                             <Link
                               to={tabHref('standings')}
-                              className="flex w-full items-center justify-center gap-1.5 py-2 font-display text-lg text-court-cream transition-colors hover:text-ember-600"
+                              className="flex w-full items-center justify-center gap-1.5 py-2 font-display text-lg text-court-cream transition-colors hover:text-ember-500"
                             >
                               All standings <ArrowRight className="size-4" />
                             </Link>
@@ -385,6 +387,12 @@ export function TournamentLivePage() {
                 ) : (
                   <GroupStandingsTable title="Standings" rows={roundRobinRows} qualifySlots={0} />
                 )
+              ) : standingsLoading && groupEntries.length === 0 ? (
+                <div className="grid gap-5 md:grid-cols-2">
+                  {Array.from({ length: 2 }).map((_, i) => (
+                    <StandingsTableSkeleton key={i} />
+                  ))}
+                </div>
               ) : groupEntries.length === 0 ? (
                 <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
               ) : (
@@ -417,8 +425,24 @@ export function TournamentLivePage() {
   )
 }
 
+// Matches PublicStandingsTable's/TeamStandingsView's card shape so the swap from skeleton to
+// real data doesn't shift layout -- shown only while the standings query has no cached data yet
+// (not on its background 45s poll, which never re-enters isLoading).
+function StandingsTableSkeleton() {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/14 bg-ink-card p-4" aria-busy="true">
+      <Skeleton className="h-5 w-32" />
+      <div className="mt-4 space-y-2.5">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Skeleton key={i} className="h-6 w-full" aria-hidden="true" />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function Eyebrow({ children }: { children: string }) {
-  return <p className="mb-1 font-sans text-[10px] font-bold uppercase tracking-[.16em] text-ember-500">{children}</p>
+  return <p className="mb-1 font-sans text-[11px] font-bold uppercase tracking-[.16em] text-ember-500">{children}</p>
 }
 
 function FormatStrip({
@@ -491,10 +515,10 @@ function StepBlock({
     <div className={cn('flex min-w-0 flex-col gap-2', align === 'right' && 'items-end text-right')}>
       <div className={cn('flex items-center gap-2', align === 'right' && 'flex-row-reverse')}>
         <Icon className="size-5 shrink-0 text-ember-500" />
-        <span className="font-display text-3xl leading-none text-court-cream/35">{n}</span>
+        <span className="font-display text-3xl leading-none text-court-cream/60">{n}</span>
       </div>
       <h4 className="font-display text-[22px] leading-none text-court-cream">{title}</h4>
-      <p className="text-xs text-court-cream/55">{subtitle}</p>
+      <p className="text-xs text-court-cream/60">{subtitle}</p>
     </div>
   )
 }
@@ -648,7 +672,7 @@ function TeamFriendlyResultCard({ rows }: { rows: TeamStandingRow[] }) {
       <Card className="relative overflow-hidden p-6 text-center sm:p-8">
         <Eyebrow>Tournament complete</Eyebrow>
         <h3 className="mt-1 font-display text-2xl leading-none text-court-cream">It&apos;s a tie!</h3>
-        <p className="mt-2 font-sans text-sm text-court-cream/55">
+        <p className="mt-2 font-sans text-sm text-court-cream/60">
           Team A and Team B finished level — {a.matchesWon} matches won each, same point difference.
         </p>
       </Card>
@@ -665,7 +689,7 @@ function TeamFriendlyResultCard({ rows }: { rows: TeamStandingRow[] }) {
   return (
     <Card className="relative overflow-hidden p-6 sm:p-8">
       <MedalPodium horizontal eyebrow="Tournament complete" champion={`Team ${winner}`} runnerUp={`Team ${winner === 'A' ? 'B' : 'A'}`} />
-      <p className="mt-4 text-center font-sans text-sm text-court-cream/55">{record}</p>
+      <p className="mt-4 text-center font-sans text-sm text-court-cream/60">{record}</p>
     </Card>
   )
 }
@@ -704,7 +728,7 @@ function TeamRosterCard({ players }: { players: Player[] }) {
 function RosterColumn({ label, players }: { label: string; players: Player[] }) {
   return (
     <div className="min-w-0 p-4">
-      <p className="mb-2 font-sans text-[10px] font-bold uppercase tracking-wide text-ember-600">
+      <p className="mb-2 font-sans text-[11px] font-bold uppercase tracking-wide text-ember-500">
         {label} · {players.length}
       </p>
       <ul className="space-y-1.5">

@@ -8,7 +8,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
         type={type}
         ref={ref}
         className={cn(
-          'flex h-11 w-full rounded-lg border border-white/20 bg-ink-card px-3.5 text-base text-court-cream sm:text-sm placeholder:text-court-cream/45 shadow-sm transition-colors',
+          'flex h-11 w-full rounded-lg border border-white/35 bg-ink-card px-3.5 text-base text-court-cream sm:text-sm placeholder:text-court-cream/60 shadow-sm transition-colors',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40 focus-visible:border-ember-500',
           'disabled:cursor-not-allowed disabled:opacity-50',
           className
@@ -25,11 +25,11 @@ export const PhoneInput = React.forwardRef<HTMLInputElement, Omit<React.InputHTM
     return (
       <div
         className={cn(
-          'flex h-11 w-full items-stretch overflow-hidden rounded-lg border border-white/20 bg-ink-card shadow-sm transition-colors',
+          'flex h-11 w-full items-stretch overflow-hidden rounded-lg border border-white/35 bg-ink-card shadow-sm transition-colors',
           'has-[input:focus-visible]:border-ember-500 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-ember-500/40'
         )}
       >
-        <span className="flex select-none items-center border-r border-white/20 bg-navy-800 px-3 text-sm font-medium text-court-cream/60">
+        <span className="flex select-none items-center border-r border-white/35 bg-navy-800 px-3 text-sm font-medium text-court-cream/60">
           +91
         </span>
         <input
@@ -40,7 +40,7 @@ export const PhoneInput = React.forwardRef<HTMLInputElement, Omit<React.InputHTM
           autoComplete="tel-national"
           ref={ref}
           className={cn(
-            'min-w-0 flex-1 bg-transparent px-3.5 text-base text-court-cream sm:text-sm placeholder:text-court-cream/45',
+            'min-w-0 flex-1 bg-transparent px-3.5 text-base text-court-cream sm:text-sm placeholder:text-court-cream/60',
             'focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
             className
           )}
