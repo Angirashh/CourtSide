@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { FieldError, Input, Label, PhoneInput } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { useInviteOperator, useOperators, useRevokeOperator } from '@/hooks/use-operators'
 import { extractErrorMessage } from '@/lib/api/client'
@@ -26,7 +27,7 @@ const inviteSchema = z
   .refine((d) => d.email || d.phone, { message: 'Add an email or phone', path: ['email'] })
 
 export function OperatorsTab({ tournamentId }: { tournamentId: string }) {
-  const { data: operators, isLoading } = useOperators(tournamentId)
+  const { data: operators, isLoading, isError, refetch } = useOperators(tournamentId)
   const [open, setOpen] = useState(false)
   // Invite codes are one-time — the backend only ever returns the plaintext PIN at the
   // moment it's (re)issued, then stores just a hash. So we remember whatever codes were
@@ -133,6 +134,8 @@ export function OperatorsTab({ tournamentId }: { tournamentId: string }) {
             </Card>
           ))}
         </div>
+      ) : isError && !operators ? (
+        <ErrorState title="Couldn't load operators" description="Check your connection and try again." onRetry={() => refetch()} />
       ) : !operators || operators.length === 0 ? (
         <EmptyState
           icon={UserPlus}

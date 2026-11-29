@@ -18,7 +18,7 @@ export function VsBadge({
     <span
       className={cn(
         'mx-1.5 inline-flex shrink-0 items-center justify-center rounded-[4px] border border-white/10 bg-white/[0.06] shadow-sm',
-        live ? 'text-[#ff5722]' : 'text-court-cream/70',
+        live ? 'text-ember-500' : 'text-court-cream/70',
         sizeClasses[size].badge,
         className
       )}

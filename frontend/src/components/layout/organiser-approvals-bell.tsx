@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { useApproveOrganiser, usePendingOrganisers, useRejectOrganiser } from '@/hooks/use-auth'
 import { extractErrorMessage } from '@/lib/api/client'
 import { cn, formatDateTime, initials } from '@/lib/utils'
@@ -18,7 +19,7 @@ import { useAuthStore } from '@/stores/auth-store'
 export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
   const isSuperadmin = useAuthStore((s) => s.user?.is_superadmin ?? false)
   const [open, setOpen] = useState(false)
-  const { data: pending } = usePendingOrganisers(isSuperadmin)
+  const { data: pending, isError, refetch } = usePendingOrganisers(isSuperadmin)
   const count = pending?.length ?? 0
 
   if (!isSuperadmin) return null
@@ -45,7 +46,9 @@ export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
           <DialogTitle>Organiser requests</DialogTitle>
           <DialogDescription>People waiting to be let into Courtside as an organiser.</DialogDescription>
         </DialogHeader>
-        {count === 0 ? (
+        {isError && !pending ? (
+          <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+        ) : count === 0 ? (
           <EmptyState icon={UserRound} title="Nothing pending" description="New organiser signups will show up here." />
         ) : (
           <div className="space-y-2.5">

@@ -5,13 +5,14 @@ import { useTournaments } from '@/hooks/use-tournaments'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { TournamentStatusBadge } from '@/components/ui/status-badge'
 import { formatLabel, formatPlainDate } from '@/lib/utils'
 import type { Tournament } from '@/types/api'
 
 export function DashboardPage() {
-  const { data: tournaments, isLoading } = useTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = useTournaments()
 
   return (
     <div className="space-y-7">
@@ -34,6 +35,12 @@ export function DashboardPage() {
             <TournamentCardSkeleton key={i} />
           ))}
         </div>
+      ) : isError && !tournaments ? (
+        <ErrorState
+          title="Couldn't load your tournaments"
+          description="Check your connection and try again."
+          onRetry={() => refetch()}
+        />
       ) : !tournaments?.length ? (
         <EmptyState
           icon={Trophy}
@@ -88,7 +95,7 @@ function TournamentCard({ tournament, index }: { tournament: Tournament; index: 
       transition={{ duration: 0.35, delay: Math.min(index * 0.05, 0.3), ease: [0.16, 1, 0.3, 1] }}
     >
       <Link to={`/organiser/${tournament.id}`} className="group block h-full active:scale-[0.98]">
-        <Card className="h-full transition-[transform,box-shadow,border-color] duration-200 group-hover:-translate-y-1 group-hover:shadow-lg group-hover:shadow-navy-900/10 group-hover:border-ember-300/60">
+        <Card className="h-full transition-[transform,box-shadow,border-color] duration-base group-hover:-translate-y-1 group-hover:shadow-lg group-hover:shadow-navy-900/10 group-hover:border-ember-300/60">
           <CardContent className="flex h-full flex-col gap-4 pt-5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex size-10 items-center justify-center rounded-xl bg-navy-900 text-ember-400">

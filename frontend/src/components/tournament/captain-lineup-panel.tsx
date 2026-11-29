@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ClipboardList, Send } from 'lucide-react'
 import { useMyTeamTies, useSubmitTeamLineup } from '@/hooks/use-team-ties'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -40,6 +41,7 @@ function CaptainTieCard({ tournamentId, tie, teams, players }: { tournamentId: s
   const roster = players.filter((player) => player.team_id === teamId && !player.is_withdrawn && !player.is_placeholder)
   const [selections, setSelections] = useState<Record<string, string[]>>({})
   const submit = useSubmitTeamLineup(tournamentId)
+  const online = useOnlineStatus()
 
   useEffect(() => {
     if (!teamId) return
@@ -56,6 +58,10 @@ function CaptainTieCard({ tournamentId, tie, teams, players }: { tournamentId: s
   }
 
   function handleSubmit() {
+    if (!online) {
+      toast.error("You're offline — reconnect to submit your lineup.")
+      return
+    }
     const games = tie.games.map((game) => ({ game_id: game.id, player_ids: selections[game.id] ?? [] }))
     if (games.some((game) => game.player_ids.some((id) => !id))) {
       toast.error('Select players for every game before submitting.')
@@ -96,7 +102,7 @@ function CaptainTieCard({ tournamentId, tie, teams, players }: { tournamentId: s
             </div>
           )
         }) : <p className="flex items-center gap-2 text-sm text-court-cream/60"><ClipboardList className="size-4" />Your lineup is locked. Game lineups appear to both teams when each game begins.</p>}
-        {!tie.lineups_locked && <Button size="sm" className="w-full sm:w-auto" loading={submit.isPending} onClick={handleSubmit}><Send className="size-3.5" />Submit lineup</Button>}
+        {!tie.lineups_locked && <Button size="sm" className="w-full sm:w-auto" loading={submit.isPending} disabled={!online} onClick={handleSubmit}><Send className="size-3.5" />{online ? 'Submit lineup' : "Offline — can't submit"}</Button>}
       </CardContent>
     </Card>
   )

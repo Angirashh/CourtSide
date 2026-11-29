@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import {
@@ -749,9 +750,9 @@ function ImportFromTournament({
 }) {
   const [sourceId, setSourceId] = useState<string | undefined>(undefined)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const { data: tournaments, isLoading: tournamentsLoading } = useTournaments()
+  const { data: tournaments, isLoading: tournamentsLoading, isError: tournamentsError, refetch: refetchTournaments } = useTournaments()
   const otherTournaments = (tournaments ?? []).filter((t: Tournament) => t.id !== tournamentId)
-  const { data: candidates, isFetching } = useImportCandidates(tournamentId, sourceId)
+  const { data: candidates, isFetching, isError: candidatesError, refetch: refetchCandidates } = useImportCandidates(tournamentId, sourceId)
   const importPlayers = useImportPlayers(tournamentId)
 
   function toggle(athleteId: string) {
@@ -781,7 +782,9 @@ function ImportFromTournament({
       </div>
     )
   }
-
+  if (tournamentsError && !tournaments) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetchTournaments()} />
+  }
   if (otherTournaments.length === 0) {
     return <EmptyState icon={Upload} title="No other tournaments yet" description="Import becomes available once you've run another tournament." />
   }
@@ -806,6 +809,8 @@ function ImportFromTournament({
 
       {!sourceId ? null : isFetching ? (
         <PlayerRowsSkeleton />
+      ) : candidatesError && !candidates ? (
+        <ErrorState description="Check your connection and try again." onRetry={() => refetchCandidates()} />
       ) : !candidates || candidates.length === 0 ? (
         <EmptyState icon={Users} title="Nothing to import" description="Everyone from that tournament is already on this roster." />
       ) : (

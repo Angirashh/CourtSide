@@ -111,7 +111,7 @@ export function BracketTree({
                   fill="none"
                   stroke={e.advanced ? LINE_ADVANCED : LINE_IDLE}
                   strokeWidth={e.advanced ? 2.5 : 2}
-                  className="transition-[stroke] duration-300"
+                  className="transition-[stroke] duration-slow"
                 />
               )
             })}

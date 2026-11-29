@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX } from 'lucide-react'
+import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX, WifiOff } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTournament } from '@/hooks/use-tournaments'
 import { useMarkNoResult, useStartMatch } from '@/hooks/use-matches'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
+import { OfflineBanner } from '@/components/ui/offline-banner'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Card } from '@/components/ui/card'
@@ -94,9 +97,10 @@ export function OperatorMatchesPage() {
   const { id } = useParams<{ id: string }>()
   const scopedTournamentId = useAuthStore((s) => s.tournamentId)
   const tournamentId = id ?? scopedTournamentId
-  const { data: tournament, isLoading } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
+  const { data: tournament, isLoading, isError, refetch } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
   const startMatch = useStartMatch(tournamentId ?? '')
   const markNoResult = useMarkNoResult(tournamentId ?? '')
+  const online = useOnlineStatus()
   const [scoreTarget, setScoreTarget] = useState<{ match: Match; correcting: boolean } | null>(null)
   const [noResultMatch, setNoResultMatch] = useState<Match | null>(null)
   const [rawCourtFilter, setCourtFilter] = useUrlParam('court', 'all')
@@ -117,6 +121,15 @@ export function OperatorMatchesPage() {
   const [pendingScoreId, setPendingScoreId] = useState<string | null>(null)
 
   if (isLoading) return <OperatorMatchesSkeleton />
+  if (isError && !tournament) {
+    return (
+      <ErrorState
+        title="Couldn't load this tournament"
+        description="Check your connection and try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
   if (!tournament) {
     return <EmptyState icon={Swords} title="No tournament found" description="Check that you have access to this tournament." />
   }
@@ -167,6 +180,10 @@ export function OperatorMatchesPage() {
   }
 
   function handleStart(match: Match) {
+    if (!online) {
+      toast.error("You're offline — reconnect to start this match.")
+      return
+    }
     startMatch.mutate(match.id, {
       onSuccess: () => {
         toast.success('Match started.')
@@ -247,6 +264,7 @@ export function OperatorMatchesPage() {
                     courtsById={courtsById}
                     nextUp={tab === 'upcoming' && i === 0}
                     starting={startingId === m.id}
+                    canStart={online}
                     onStart={() => handleStart(m)}
                     onScore={() => setScoreTarget({ match: m, correcting: false })}
                     onNoResult={() => setNoResultMatch(m)}
@@ -260,17 +278,20 @@ export function OperatorMatchesPage() {
         )}
       </div>
 
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-ink/95 backdrop-blur"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-        aria-label="Match lists"
-      >
-        <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton layoutId="operator-singles-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
-        </div>
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
+        <OfflineBanner />
+        <nav
+          className="border-t border-white/10 bg-ink/95 backdrop-blur"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-label="Match lists"
+        >
+          <div className="mx-auto grid max-w-3xl grid-cols-3">
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          </div>
+        </nav>
+      </div>
 
       {scoreTarget && (
         <ScoreDialog
@@ -295,6 +316,12 @@ export function OperatorMatchesPage() {
               winner, and it won't count toward either player's record. This can't be undone.
             </DialogDescription>
           </DialogHeader>
+          {!online && (
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-warning">
+              <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+              You&apos;re offline — reconnect to save this.
+            </p>
+          )}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setNoResultMatch(null)}>
               Cancel
@@ -302,6 +329,7 @@ export function OperatorMatchesPage() {
             <Button
               variant="danger"
               loading={markNoResult.isPending}
+              disabled={!online}
               onClick={() => {
                 if (!noResultMatch) return
                 markNoResult.mutate(noResultMatch.id, {
@@ -365,7 +393,12 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     setRawTab(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
+  const online = useOnlineStatus()
   const start = (game: import('@/types/api').TeamTieGame) => {
+    if (!online) {
+      toast.error("You're offline — reconnect to start this game.")
+      return
+    }
     setPendingGameId(game.id)
     startGame.mutate(game.id, {
       onError: (err) => {
@@ -424,17 +457,20 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
           />
         )}
       </div>
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-ink/95 backdrop-blur"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-        aria-label="Match lists"
-      >
-        <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton layoutId="operator-team-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton layoutId="operator-team-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton layoutId="operator-team-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
-        </div>
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
+        <OfflineBanner />
+        <nav
+          className="border-t border-white/10 bg-ink/95 backdrop-blur"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-label="Match lists"
+        >
+          <div className="mx-auto grid max-w-3xl grid-cols-3">
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          </div>
+        </nav>
+      </div>
       {scoring && selectedTie && (
         <ScoreDialog
           tournamentId={tournament.id}
@@ -559,6 +595,7 @@ function OperatorMatchCard({
   courtsById,
   nextUp,
   starting,
+  canStart = true,
   onStart,
   onScore,
   onNoResult,
@@ -570,6 +607,9 @@ function OperatorMatchCard({
   courtsById: Map<string, Court>
   nextUp?: boolean
   starting?: boolean
+  /** False while offline -- starting a match is a write the operator shouldn't be able to fire
+      into a dead connection and assume succeeded. */
+  canStart?: boolean
   onStart: () => void
   onScore: () => void
   onNoResult: () => void
@@ -679,9 +719,9 @@ function OperatorMatchCard({
             </>
           ) : (
             <>
-              <Button size="md" className="w-full rounded-lg text-white" loading={starting} onClick={onStart}>
+              <Button size="md" className="w-full rounded-lg text-white" loading={starting} disabled={!canStart} onClick={onStart}>
                 <Play className="size-4" />
-                Start match
+                {canStart ? 'Start match' : "Offline — can't start"}
               </Button>
               <button
                 type="button"

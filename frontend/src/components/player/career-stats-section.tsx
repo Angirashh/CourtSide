@@ -220,7 +220,7 @@ function WinRateTrendChart({ history }: { history: AthleteTournamentHistoryEntry
                     fill="var(--color-ember-500)"
                     stroke="var(--color-ink-card)"
                     strokeWidth={2.5}
-                    className="transition-[r] duration-150"
+                    className="transition-[r] duration-fast"
                   />
                   {won && (
                     <Trophy x={c.x - 8} y={c.y - 28} width={16} height={16} className="text-ember-500" aria-hidden="true" />
@@ -261,7 +261,7 @@ function WinRateTrendChart({ history }: { history: AthleteTournamentHistoryEntry
 
           {hovered && hoveredCoord && (
             <div
-              className="pointer-events-none absolute z-10 w-max max-w-[180px] -translate-x-1/2 -translate-y-full rounded-lg border border-white/10 bg-ink px-2.5 py-1.5 text-xs shadow-lg"
+              className="pointer-events-none absolute z-base w-max max-w-[180px] -translate-x-1/2 -translate-y-full rounded-lg border border-white/10 bg-ink px-2.5 py-1.5 text-xs shadow-lg"
               style={{
                 // Clamped in real pixels (not a plain percentage of the point's X) so the
                 // tooltip's own half-width stays inside the chart even for the first/last
@@ -314,7 +314,7 @@ function WinRateDonut({ winRate }: { winRate: number }) {
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
-          className="transition-[stroke-dashoffset] duration-700 ease-out motion-reduce:transition-none"
+          className="transition-[stroke-dashoffset] duration-slowest ease-out motion-reduce:transition-none"
         />
       </svg>
       <div className="absolute flex flex-col items-center">
@@ -426,7 +426,7 @@ function FormatBreakdownChart({ history }: { history: AthleteTournamentHistoryEn
                 key={format}
                 type="button"
                 className={cn(
-                  'h-full border-0 p-0 transition-opacity duration-200',
+                  'h-full border-0 p-0 transition-opacity duration-base',
                   meta.barClassName,
                   hoverFormat && hoverFormat !== format && 'opacity-40'
                 )}
@@ -450,7 +450,7 @@ function FormatBreakdownChart({ history }: { history: AthleteTournamentHistoryEn
             return (
               <div
                 key={format}
-                className={cn('flex items-center gap-1.5 text-xs transition-opacity duration-200', hoverFormat && hoverFormat !== format && 'opacity-40')}
+                className={cn('flex items-center gap-1.5 text-xs transition-opacity duration-base', hoverFormat && hoverFormat !== format && 'opacity-40')}
               >
                 <span className={cn('size-2.5 shrink-0 rounded-full', meta.barClassName)} aria-hidden="true" />
                 <Icon className="size-3.5 shrink-0 text-court-cream/60" aria-hidden="true" />

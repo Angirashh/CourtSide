@@ -1,5 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { registerSW } from 'virtual:pwa-register'
+import { toast } from 'sonner'
 import './index.css'
 import App from './App.tsx'
 
@@ -13,6 +15,23 @@ window.addEventListener('vite:preloadError', () => {
   if (sessionStorage.getItem(key)) return
   sessionStorage.setItem(key, '1')
   window.location.reload()
+})
+
+// Precaches the app shell (JS/CSS/fonts/icons) so a repeat visit, or the PWA opened straight from
+// a home-screen icon, still loads with zero bars in a sports hall -- see vite.config.ts for what's
+// actually cached (never anything under /api/). `registerType: 'prompt'` there means a newly
+// available version surfaces as a dismissible toast rather than an unannounced reload that could
+// drop whatever an operator is mid-typing into a score dialog.
+const updateSW = registerSW({
+  onNeedRefresh() {
+    toast('A new version of Courtside is available.', {
+      duration: Infinity,
+      action: { label: 'Reload', onClick: () => updateSW(true) },
+    })
+  },
+  onOfflineReady() {
+    toast.success('Courtside is ready to work offline.')
+  },
 })
 
 createRoot(document.getElementById('root')!).render(

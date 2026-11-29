@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, GitBranch, MapPin, Network, Repeat, Swords, Trophy, UserX, Users } from 'lucide-react'
+import axios from 'axios'
 import { useLiveTournamentEvents, usePublicStandings, usePublicTournament } from '@/hooks/use-public'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useMyRegistrations } from '@/hooks/use-player-auth'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useSelfRegister } from '@/hooks/use-players'
 import { useAuthStore } from '@/stores/auth-store'
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -90,8 +93,8 @@ function TournamentLiveSkeleton() {
 
 export function TournamentLivePage() {
   const { id } = useParams<{ id: string }>()
-  const { data: tournament, isLoading } = usePublicTournament(id)
-  const { data: standings, isLoading: standingsLoading } = usePublicStandings(id)
+  const { data: tournament, isLoading, isError, error, refetch } = usePublicTournament(id)
+  const { data: standings, isLoading: standingsLoading, isError: standingsError, refetch: refetchStandings } = usePublicStandings(id)
   // Skip (or drop) the SSE connection once the tournament is COMPLETED -- nothing can change it
   // further, so there's nothing left to push. Defaults to connected while status is still
   // unknown (tournament not loaded yet) so live/upcoming tournaments connect immediately.
@@ -134,6 +137,9 @@ export function TournamentLivePage() {
   }
 
   if (isLoading) return <TournamentLiveSkeleton />
+  if (isError && !tournament && !(axios.isAxiosError(error) && error.response?.status === 404)) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+  }
   if (!tournament) {
     return <EmptyState icon={Trophy} title="Tournament not found" description="It may have been removed, or the link is off." />
   }
@@ -253,7 +259,7 @@ export function TournamentLivePage() {
         </div>
         {/* Fades the hero's grey floor out into the page's black background instead of
             cutting off on a hard edge. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-10 bg-gradient-to-b from-transparent to-ink" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-10 bg-gradient-to-b from-transparent to-ink" />
       </section>
 
       <div className="mx-auto max-w-[680px] space-y-5">
@@ -338,6 +344,8 @@ export function TournamentLivePage() {
                           </div>
                           {standingsLoading && groupEntries.length === 0 ? (
                             <StandingsTableSkeleton />
+                          ) : standingsError && groupEntries.length === 0 ? (
+                            <ErrorState description="Check your connection and try again." onRetry={() => refetchStandings()} />
                           ) : groupEntries.length > 0 ? (
                             <PublicStandingsTable title={groupEntries[0][0]} rows={groupEntries[0][1].slice(0, 5)} />
                           ) : (
@@ -393,6 +401,8 @@ export function TournamentLivePage() {
                     <StandingsTableSkeleton key={i} />
                   ))}
                 </div>
+              ) : standingsError && groupEntries.length === 0 ? (
+                <ErrorState description="Check your connection and try again." onRetry={() => refetchStandings()} />
               ) : groupEntries.length === 0 ? (
                 <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
               ) : (
@@ -544,6 +554,7 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
   const selfRegister = useSelfRegister(tournament.id)
   const realPlayersCount = tournament.players.filter((p) => !p.is_placeholder).length
   const isFull = tournament.max_players != null && realPlayersCount >= tournament.max_players
+  const online = useOnlineStatus()
 
   return (
     <div className="mt-5 border-t border-court-cream/10 pt-5">
@@ -569,17 +580,21 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
             {isFull ? 'Registrations are closed — tournament full' : 'Registrations are closed'}
           </span>
         ) : isPlayer ? (
-          <Button
-            loading={selfRegister.isPending}
-            onClick={() =>
-              selfRegister.mutate(undefined, {
-                onSuccess: () => toast.success('Registered! See you on court.'),
-                onError: (err) => toast.error(extractErrorMessage(err)),
-              })
-            }
-          >
-            Register for this tournament
-          </Button>
+          <>
+            <Button
+              loading={selfRegister.isPending}
+              disabled={!online}
+              onClick={() =>
+                selfRegister.mutate(undefined, {
+                  onSuccess: () => toast.success('Registered! See you on court.'),
+                  onError: (err) => toast.error(extractErrorMessage(err)),
+                })
+              }
+            >
+              {online ? 'Register for this tournament' : "Offline — can't register"}
+            </Button>
+            {!online && <p className="mt-2 text-xs font-semibold text-warning">Reconnect to register.</p>}
+          </>
         ) : (
           <Button asChild>
             <Link to="/players">Sign in as a player to register</Link>

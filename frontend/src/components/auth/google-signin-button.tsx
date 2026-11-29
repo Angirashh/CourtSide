@@ -121,7 +121,7 @@ export function GoogleSignInButton({
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2.5 rounded-full border border-white/20 bg-transparent font-display text-base text-court-cream transition-colors duration-150 group-hover:bg-white/10"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2.5 rounded-full border border-white/20 bg-transparent font-display text-base text-court-cream transition-colors duration-fast group-hover:bg-white/10"
       >
         <GoogleGlyph />
         {ready ? 'Continue with Google' : 'Loading…'}

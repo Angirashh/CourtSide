@@ -18,10 +18,10 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy-950/70 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-overlay bg-navy-950/70 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
       <DialogPrimitive.Content
         className={cn(
-          'fixed z-50 border border-white/10 bg-ink-card shadow-2xl shadow-navy-950/20',
+          'fixed z-modal border border-white/10 bg-ink-card shadow-2xl shadow-navy-950/20',
           sheet
             ? [
                 'inset-x-0 bottom-0 w-full rounded-t-2xl px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[92svh] data-[state=open]:animate-fade-up data-[state=closed]:animate-fade-down',

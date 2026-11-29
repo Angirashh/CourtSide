@@ -63,7 +63,7 @@ export function FixtureMatchRow({
 
   if (variant === 'inline') {
     return (
-      <div className="rounded-xl border border-ember-500/25 bg-[#100C0B] px-3.5 py-2.5">
+      <div className="rounded-xl border border-ember-500/25 bg-ink-feature px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {isCompleted ? (
             <MatchStatusBadge status="COMPLETED" className="shrink-0 px-2 py-0.5 text-[11px]" />
@@ -141,8 +141,8 @@ export function FixtureMatchRow({
   return (
     <div
       className={cn(
-        'rounded-2xl border border-white/15 border-l-[3px] bg-[#100C0B] p-3',
-        isLive ? 'border-l-[#ff5722]' : 'border-l-white/15'
+        'rounded-2xl border border-white/15 border-l-[3px] bg-ink-feature p-3',
+        isLive ? 'border-l-ember-500' : 'border-l-white/15'
       )}
     >
       <div className="flex flex-wrap items-center gap-2">

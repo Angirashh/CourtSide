@@ -10,6 +10,7 @@ import { Card } from '@/components/ui/card'
 import { Carousel } from '@/components/ui/carousel'
 import { Countdown } from '@/components/ui/countdown'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { VsBadge } from '@/components/ui/vs-badge'
 import { NextMatchBar } from '@/components/public/sticky-next-match-bar'
 import { PublicTournamentCard, PublicTournamentCardSkeleton } from '@/components/public/public-tournament-card'
@@ -22,7 +23,7 @@ import { cn, countdownTarget, formatPlainDate, formatPlainWeekday, formatTime, p
 import type { PublicCourtQueue, PublicTournamentSummary } from '@/types/api'
 
 export function LandingPage() {
-  const { data: tournaments, isLoading } = usePublicTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = usePublicTournaments()
   const shouldPlayIntro = useShouldPlayIntro()
   const [introDone, setIntroDone] = useState(false)
 
@@ -76,12 +77,24 @@ export function LandingPage() {
     )
   }
 
+  if (isError && !tournaments) {
+    return (
+      <div className="mx-auto max-w-[1400px] py-10">
+        <ErrorState
+          title="Couldn't load tournaments"
+          description="Check your connection and try again."
+          onRetry={() => refetch()}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto max-w-[1400px] space-y-10">
       {shouldPlayIntro && !introDone && <BrandIntro onDone={() => setIntroDone(true)} />}
       {live.length > 0 && (
         <section className="relative -mx-4 -mt-7 overflow-hidden bg-ink-deep bg-[radial-gradient(circle_at_18%_15%,rgba(255,101,56,0.22),transparent_38%)] px-4 pb-3 pt-7 sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:pt-9">
-          <div className="relative z-10">
+          <div className="relative z-base">
             <LiveSectionHeading count={live.length} />
             <div className="divide-y divide-white/10">
               {live.map((t) => (
@@ -93,7 +106,7 @@ export function LandingPage() {
           </div>
           {/* Fades the section's grey floor out into the page's black background instead of
               cutting off on a hard edge. */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-10 bg-gradient-to-b from-transparent to-ink" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-10 bg-gradient-to-b from-transparent to-ink" />
         </section>
       )}
 
@@ -107,7 +120,7 @@ export function LandingPage() {
       {live.length > 0 && heroSpotlight && (
         <section className="relative overflow-hidden -mx-4 bg-ink-deep px-4 pb-3 pt-7 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 lg:pt-9">
           <UpNextCard tournament={heroSpotlight} />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-10 bg-gradient-to-b from-transparent to-ink" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-10 bg-gradient-to-b from-transparent to-ink" />
         </section>
       )}
 
@@ -265,7 +278,7 @@ function BrandHero({ spotlight }: { spotlight: PublicTournamentSummary | null })
           // Below the main content in normal flow on mobile (no room for a floating corner
           // without overlapping it) -- becomes a floating bottom-right corner from sm+, where
           // the image has open space to the right of the max-w-lg content column.
-          <div className="relative z-10 mt-8 text-right sm:absolute sm:bottom-6 sm:right-6 sm:mt-0 lg:bottom-8 lg:right-10">
+          <div className="relative z-base mt-8 text-right sm:absolute sm:bottom-6 sm:right-6 sm:mt-0 lg:bottom-8 lg:right-10">
             <p className="font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">For the love of badminton</p>
             <p className="mt-1 font-display text-lg leading-[0.95] tracking-tight text-court-cream">
               Every rally. <span className="text-ember-500">One place.</span>
@@ -591,8 +604,8 @@ function CourtQueuePanel({ queue }: { queue: PublicCourtQueue }) {
     <div
       className={cn(
         'rounded-2xl border border-white/15 border-l-[3px] p-3 shadow-lg shadow-black/40 transition-transform hover:-translate-y-0.5',
-        'bg-[#100C0B]',
-        live ? 'border-l-[#ff5722]' : 'border-l-white/15'
+        'bg-ink-feature',
+        live ? 'border-l-ember-500' : 'border-l-white/15'
       )}
     >
       <div className="flex flex-wrap items-center gap-2">

@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import axios from 'axios'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, Copy, Play, Trophy } from 'lucide-react'
 import { useTournament } from '@/hooks/use-tournaments'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton'
 import { RegistrationStatusBadge, TournamentStatusBadge } from '@/components/ui/status-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -57,12 +59,15 @@ function TournamentDetailSkeleton() {
 
 export function TournamentDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const { data: tournament, isLoading } = useTournament(id)
+  const { data: tournament, isLoading, isError, error, refetch } = useTournament(id)
   const lockTie = useLockTeamTie(id ?? '')
   const unlockTie = useUnlockTeamTie(id ?? '')
   const [activeTab, setActiveTab] = useUrlParam('tab', 'fixtures')
 
   if (isLoading) return <TournamentDetailSkeleton />
+  if (isError && !tournament && !(axios.isAxiosError(error) && error.response?.status === 404)) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+  }
   if (!tournament) {
     return <EmptyState icon={Trophy} title="Tournament not found" description="It may have been removed, or you don't have access to it." />
   }

@@ -7,6 +7,8 @@ import { BrandMark, BrandWordmark } from '@/components/brand/logo'
 import { cn, initials } from '@/lib/utils'
 import { OrganiserApprovalsBell } from './organiser-approvals-bell'
 import { SkipToContent } from '@/components/ui/skip-to-content'
+import { OfflineBanner } from '@/components/ui/offline-banner'
+import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 
 const organiserNav = [
   { to: '/organiser', label: 'Tournaments', icon: Trophy, end: true },
@@ -28,11 +30,14 @@ export function AppShell() {
     <div className="min-h-svh bg-paper text-court-cream">
       <SkipToContent />
       {/* Desktop sidebar */}
-      <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-64 lg:flex-col">
+      <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-nav lg:flex lg:w-64 lg:flex-col">
         <div className="flex grow flex-col gap-y-6 bg-atmosphere px-6 py-8">
           <div className="flex items-center justify-between gap-2">
             <Brand />
-            <OrganiserApprovalsBell />
+            <div className="flex items-center gap-1.5">
+              <HighContrastToggle />
+              <OrganiserApprovalsBell />
+            </div>
           </div>
           <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-1">
             {organiserNav.map((item) => (
@@ -56,8 +61,8 @@ export function AppShell() {
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                       />
                     )}
-                    <item.icon className="relative z-10 size-6" />
-                    <span className="relative z-10">{item.label}</span>
+                    <item.icon className="relative z-base size-6" />
+                    <span className="relative z-base">{item.label}</span>
                   </>
                 )}
               </NavLink>
@@ -68,9 +73,10 @@ export function AppShell() {
       </div>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
+      <header className="sticky top-0 z-nav flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
         <Brand compact />
         <div className="flex items-center gap-2">
+          <HighContrastToggle />
           <OrganiserApprovalsBell compact />
           <button
             onClick={handleLogout}
@@ -89,39 +95,42 @@ export function AppShell() {
       </main>
 
       {/* Mobile bottom nav */}
-      <nav
-        aria-label="Main navigation"
-        className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-white/10 bg-ink/95 py-2 backdrop-blur-md lg:hidden"
-        style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
-      >
-        {organiserNav.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
-            className={({ isActive }) =>
-              cn(
-                'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
-                isActive ? 'text-ember-500' : 'text-court-cream/60'
-              )
-            }
-          >
-            {({ isActive }) => (
-              <>
-                {isActive && (
-                  <motion.span
-                    layoutId="organiser-bottom-nav-pill"
-                    className="absolute inset-0 rounded-full bg-ember-500/15"
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                  />
-                )}
-                <item.icon className="relative z-10 size-5" />
-                <span className="relative z-10">{item.label}</span>
-              </>
-            )}
-          </NavLink>
-        ))}
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col lg:hidden">
+        <OfflineBanner />
+        <nav
+          aria-label="Main navigation"
+          className="flex items-center justify-around border-t border-white/10 bg-ink/95 py-2 backdrop-blur-md"
+          style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
+        >
+          {organiserNav.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                cn(
+                  'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
+                  isActive ? 'text-ember-500' : 'text-court-cream/60'
+                )
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <motion.span
+                      layoutId="organiser-bottom-nav-pill"
+                      className="absolute inset-0 rounded-full bg-ember-500/15"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    />
+                  )}
+                  <item.icon className="relative z-base size-5" />
+                  <span className="relative z-base">{item.label}</span>
+                </>
+              )}
+            </NavLink>
+          ))}
+        </nav>
+      </div>
     </div>
   )
 }

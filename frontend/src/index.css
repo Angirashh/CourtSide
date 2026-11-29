@@ -50,6 +50,12 @@
      itself. Previously three bare `bg-[#161616]` literals; pulled into a token so they move
      together with the rest of the ink ramp instead of drifting independently. */
   --color-ink-deep: #161616;
+  /* Darker and slightly warmer than --color-ink -- the surface for "featured" cards that need
+     to visually pop against the page background: the sticky next-match bar, tournament cards,
+     a highlighted "next up" fixture row, and the about page's value-prop panels. Always paired
+     with an ember-colored border/accent. Previously twelve bare `bg-[#100C0B]` (and matching
+     ring-/gradient-stop) literals; pulled into a token for the same reason as ink-deep above. */
+  --color-ink-feature: #100C0B;
   --color-court-cream: #f7f3eb;
   /* Dedicated "this is live right now" green -- deliberately NOT the ember brand accent, so a
      genuinely live tournament/match/court reads as a distinct, unmistakable state rather than
@@ -89,10 +95,43 @@
   --shadow-lg: 0 6px 20px 0 rgba(0, 0, 0, 0.35);
   --shadow-xl: 0 10px 30px 0 rgba(0, 0, 0, 0.4);
 
-  --animate-fade-up: fade-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* Motion scale -- named so every transition in the app picks from the same small set instead
+     of drifting into ad-hoc duration-NNN/ease-NNN literals per component. `spring` is the exact
+     curve the brand's fade-up/scale-in entrances were already built on; `fast/base/slow` cover
+     everything else (hover states, tab switches, card lifts), kept deliberately close to
+     Tailwind's own default duration scale so existing call sites barely change in feel. */
+  /* Tailwind's duration-* utility only resolves custom values from --transition-duration-*
+     (not a bare --duration-*), hence the longer prefix below. */
+  --transition-duration-fast: 150ms;
+  --transition-duration-base: 200ms;
+  --transition-duration-slow: 300ms;
+  /* Only two call sites need anything slower than `slow`, each a deliberately long one-off
+     (the win-rate progress bar fill, the donut chart's stroke draw-in) -- named rather than left
+     as bare duration-500/700 so they still read as intentional, not stray magic numbers. */
+  --transition-duration-slower: 500ms;
+  --transition-duration-slowest: 700ms;
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Z-index scale -- every fixed/sticky/absolute layer in the app picks from this list instead of
+     a bare z-5/z-10/z-30/z-50/z-100. Ordered so stacking is self-evidently correct by name alone:
+     base (decorative lifts within a local stacking context) < sticky (secondary sticky chrome,
+     e.g. the live next-match ticker) < nav (primary app chrome -- headers, sidebars, bottom nav)
+     < banner (the offline banner, which must sit above nav chrome but never cover a dialog) <
+     overlay (a dialog's dimming scrim) < modal (dialog/select-popover content, above its own
+     scrim) < toast (sonner toasts and the skip-to-content link -- always topmost). Tailwind's
+     z-* utility only resolves custom values from --z-index-* (not a bare --z-*). */
+  --z-index-base: 10;
+  --z-index-sticky: 20;
+  --z-index-nav: 30;
+  --z-index-banner: 40;
+  --z-index-overlay: 50;
+  --z-index-modal: 60;
+  --z-index-toast: 70;
+
+  --animate-fade-up: fade-up 0.5s var(--ease-spring) both;
   --animate-fade-in: fade-in 0.15s ease-out both;
   --animate-fade-out: fade-out 0.15s ease-in both;
-  --animate-scale-in: scale-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-scale-in: scale-in 0.2s var(--ease-spring) both;
   /* Mirrors scale-in's path in reverse (same curve, flipped), so a dialog closes back along
      the exact path it opened on instead of just vanishing -- see dialog.tsx data-[state=closed]. */
   --animate-scale-out: scale-out 0.15s cubic-bezier(0.3, 0, 0.84, -0.16) both;
@@ -339,6 +378,30 @@
       animation: none;
     }
   }
+}
+
+/* High-contrast outdoor mode (see hooks/use-high-contrast.ts) -- toggled by the person, not a
+   theme. Sports-hall skylights and direct sun wash out exactly the faint secondary text/borders
+   the rest of this file deliberately keeps subtle, so rather than fight that balance with a
+   second full palette, this just forces every already-translucent text/border utility actually
+   in use to near-solid while this attribute is set. Attribute-contains selectors (not an
+   exhaustive class list) so it keeps working as new faint-opacity call sites are added --
+   nothing here needs updating when that happens. */
+:root[data-contrast='high'] [class*='text-court-cream/'] {
+  color: var(--color-court-cream) !important;
+}
+:root[data-contrast='high'] [class*='text-cream-200/'],
+:root[data-contrast='high'] [class*='text-cream-100/'] {
+  color: var(--color-cream-50) !important;
+}
+:root[data-contrast='high'] [class*='text-white/'] {
+  color: #fff !important;
+}
+:root[data-contrast='high'] [class*='border-white/'] {
+  border-color: rgba(255, 255, 255, 0.6) !important;
+}
+:root[data-contrast='high'] [class*='divide-white/'] > * {
+  border-color: rgba(255, 255, 255, 0.6) !important;
 }
 
 /* phone.email Sign in with Phone widget paints its button with inline styles (including on
