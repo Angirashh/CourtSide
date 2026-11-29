@@ -36,7 +36,7 @@ export function BrandWatermark({ size = 120, className }: { size?: number; class
       src="/images/brand/cs-figure.svg"
       alt=""
       aria-hidden="true"
-      className={cn('pointer-events-none absolute -z-10 opacity-[0.14]', className)}
+      className={cn('pointer-events-none absolute -z-base opacity-[0.14]', className)}
       style={{ height: size, width: 'auto', aspectRatio: '972 / 1000' }}
     />
   )

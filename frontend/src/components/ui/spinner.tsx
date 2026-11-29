@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { FullPageBrandLoader } from '@/components/brand/brand-loader'
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -11,10 +12,6 @@ export function Spinner({ className }: { className?: string }) {
   )
 }
 
-export function FullPageSpinner() {
-  return (
-    <div className="flex h-[60svh] w-full items-center justify-center">
-      <Spinner className="size-8" />
-    </div>
-  )
-}
+/** Re-exported from `brand-loader.tsx` so existing `FullPageSpinner` imports keep working --
+ * the "no layout yet" full-page wait is now the looping brand mark, not the inline spinner. */
+export const FullPageSpinner = FullPageBrandLoader

@@ -108,7 +108,7 @@ export function FixtureVisualizer({
                 <div
                   className={cn(
                     'flex size-8 shrink-0 items-center justify-center rounded-full border-2 font-display text-sm ',
-                    isActive ? 'border-navy-900 bg-navy-900 text-cream-50' : 'border-white/20 bg-ink text-court-cream/45'
+                    isActive ? 'border-navy-900 bg-navy-900 text-cream-50' : 'border-white/20 bg-ink text-court-cream/60'
                   )}
                 >
                   {idx + 1}
@@ -121,7 +121,7 @@ export function FixtureVisualizer({
                     {firstTime ? `Slot ${idx + 1}` : 'Unscheduled'}
                   </h4>
                   {commonTime && (
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-court-cream/45">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">
                       {formatTime(commonTime)}
                     </span>
                   )}
@@ -259,7 +259,7 @@ function GroupStageView({
     <Tabs value={activeGroup} onValueChange={selectGroup}>
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
-          <p className="mb-1 font-sans text-[10px] font-bold uppercase tracking-[.16em] text-ember-500">Round robin</p>
+          <p className="mb-1 font-sans text-[11px] font-bold uppercase tracking-[.16em] text-ember-500">Round robin</p>
           <h3 className="font-display text-2xl leading-none text-court-cream">{activeGroup.replace(/_/g, ' ')}</h3>
         </div>
         {groupIds.length > 1 && (
@@ -268,7 +268,7 @@ function GroupStageView({
               <TabsTrigger
                 key={gid}
                 value={gid}
-                className="size-9 bg-white/10 p-0 font-display text-base text-court-cream/55 shadow-none data-[state=active]:bg-navy-950 data-[state=active]:text-court-cream data-[state=active]:shadow-none"
+                className="size-9 bg-white/10 p-0 font-display text-base text-court-cream/60 shadow-none data-[state=active]:bg-navy-950 data-[state=active]:text-court-cream data-[state=active]:shadow-none"
               >
                 {gid.split('_').pop()}
               </TabsTrigger>
@@ -286,7 +286,7 @@ function GroupStageView({
               onClick={() => setActiveRound(String(round))}
               className={cn(
                 'flex-1 rounded-lg px-3 py-2.5 font-display text-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
-                round === activeRound ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/55 hover:text-court-cream/85'
+                round === activeRound ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60 hover:text-court-cream/85'
               )}
             >
               Round {round}

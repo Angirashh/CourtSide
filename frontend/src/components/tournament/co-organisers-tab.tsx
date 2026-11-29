@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { FieldError, Input, Label } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { useAddCoOrganiser, useCoOrganisers, useRemoveCoOrganiser } from '@/hooks/use-co-organisers'
 import { extractErrorMessage } from '@/lib/api/client'
@@ -21,7 +22,7 @@ const addSchema = z.object({
 })
 
 export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
-  const { data: coOrganisers, isLoading } = useCoOrganisers(tournamentId)
+  const { data: coOrganisers, isLoading, isError, refetch } = useCoOrganisers(tournamentId)
   const [open, setOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<CoOrganiser | null>(null)
   const add = useAddCoOrganiser(tournamentId)
@@ -56,7 +57,7 @@ export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-court-cream/55">
+        <p className="text-sm text-court-cream/60">
           Give another organiser’s account full access to this tournament — same as your own.
         </p>
         <Dialog open={open} onOpenChange={setOpen}>
@@ -104,6 +105,8 @@ export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
             </Card>
           ))}
         </div>
+      ) : isError && !coOrganisers ? (
+        <ErrorState title="Couldn't load co-organisers" description="Check your connection and try again." onRetry={() => refetch()} />
       ) : !coOrganisers || coOrganisers.length === 0 ? (
         <EmptyState
           icon={Users}
@@ -121,16 +124,16 @@ export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="break-words text-sm font-semibold text-court-cream">{co.name}</p>
                   {co.email && (
-                    <p className="flex items-center gap-1.5 break-all text-xs text-court-cream/55">
+                    <p className="flex items-center gap-1.5 break-all text-xs text-court-cream/60">
                       <Mail className="size-3 shrink-0" /> {co.email}
                     </p>
                   )}
                   {co.phone && (
-                    <p className="flex items-center gap-1.5 break-words text-xs text-court-cream/55">
+                    <p className="flex items-center gap-1.5 break-words text-xs text-court-cream/60">
                       <Phone className="size-3 shrink-0" /> {co.phone}
                     </p>
                   )}
-                  <p className="text-[11px] text-court-cream/45">Added {formatDate(co.added_at)}</p>
+                  <p className="text-[11px] text-court-cream/60">Added {formatDate(co.added_at)}</p>
                 </div>
               </div>
               <ConfirmDialog

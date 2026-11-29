@@ -18,10 +18,10 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-navy-950/70 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-overlay bg-navy-950/70 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
       <DialogPrimitive.Content
         className={cn(
-          'fixed z-50 border border-white/10 bg-ink-card shadow-2xl shadow-navy-950/20',
+          'fixed z-modal border border-white/10 bg-ink-card shadow-2xl shadow-navy-950/20',
           sheet
             ? [
                 'inset-x-0 bottom-0 w-full rounded-t-2xl px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] max-h-[92svh] data-[state=open]:animate-fade-up data-[state=closed]:animate-fade-down',
@@ -36,7 +36,7 @@ export function DialogContent({
         {children}
         <DialogPrimitive.Close
           aria-label="Close"
-          className="absolute right-4 top-4 rounded-full p-1.5 text-court-cream/45 transition-colors hover:bg-white/10 hover:text-court-cream/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+          className="absolute right-4 top-4 rounded-full p-1.5 text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
         >
           <X className="size-4" aria-hidden="true" />
         </DialogPrimitive.Close>
@@ -57,7 +57,7 @@ export function DialogDescription({
   className,
   ...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
-  return <DialogPrimitive.Description className={cn('text-sm text-court-cream/55', className)} {...props} />
+  return <DialogPrimitive.Description className={cn('text-sm text-court-cream/60', className)} {...props} />
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

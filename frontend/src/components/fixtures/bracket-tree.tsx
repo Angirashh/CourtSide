@@ -111,7 +111,7 @@ export function BracketTree({
                   fill="none"
                   stroke={e.advanced ? LINE_ADVANCED : LINE_IDLE}
                   strokeWidth={e.advanced ? 2.5 : 2}
-                  className="transition-[stroke] duration-300"
+                  className="transition-[stroke] duration-slow"
                 />
               )
             })}
@@ -124,7 +124,7 @@ export function BracketTree({
                 className="flex shrink-0 flex-col justify-around gap-6"
                 style={{ minWidth: 220, gap: `${16 * Math.pow(1.7, roundIdx)}px` }}
               >
-                <p className="sticky top-0 mb-1 text-center text-[11px] font-bold uppercase tracking-wide text-ember-600">
+                <p className="sticky top-0 mb-1 text-center text-[11px] font-bold uppercase tracking-wide text-ember-500">
                   {roundLabel(roundIdx, rounds.length)}
                 </p>
                 {roundMatches.map((match, i) => (
@@ -156,7 +156,7 @@ export function BracketTree({
             <Trophy className="size-4" aria-hidden="true" />
           </div>
           <p className="font-display text-lg text-court-cream">
-            {playerLabel(champion.winner_id, playersById)} <span className="text-court-cream/55 text-sm font-sans">wins the title</span>
+            {playerLabel(champion.winner_id, playersById)} <span className="text-court-cream/60 text-sm font-sans">wins the title</span>
           </p>
         </motion.div>
       )}
@@ -210,17 +210,17 @@ function BracketMatchCard({
         <div className="flex min-w-0 items-center gap-1.5">
           <MatchStatusBadge status={match.status} />
           {courtName && (
-            <span className="inline-flex min-w-0 items-center gap-1 truncate text-[10px] font-semibold text-court-cream/45">
+            <span className="inline-flex min-w-0 items-center gap-1 truncate text-[11px] font-semibold text-court-cream/60">
               <MapPin className="size-2.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{courtName}</span>
             </span>
           )}
         </div>
         {match.is_walkover && (
-          <span className="text-[10px] font-bold uppercase tracking-wide text-court-cream/45">Walkover</span>
+          <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Walkover</span>
         )}
         {!match.is_completed && match.scheduled_start_time && (
-          <span className="truncate text-[10px] font-medium text-court-cream/45">{formatDateTime(match.scheduled_start_time)}</span>
+          <span className="truncate text-[11px] font-medium text-court-cream/60">{formatDateTime(match.scheduled_start_time)}</span>
         )}
       </div>
     </motion.div>
@@ -245,7 +245,7 @@ function PlayerRow({
       <span
         className={cn(
           'truncate text-sm',
-          isPlaceholder ? 'italic text-court-cream/45' : 'text-court-cream/85',
+          isPlaceholder ? 'italic text-court-cream/60' : 'text-court-cream/85',
           isWinner && 'font-bold text-court-cream'
         )}
       >
@@ -263,8 +263,8 @@ function PlayerRow({
             <span
               key={i}
               className={cn(
-                'flex size-5 items-center justify-center rounded-md text-[10px] font-bold',
-                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/55'
+                'flex size-5 items-center justify-center rounded-md text-[11px] font-bold',
+                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
               )}
             >
               {s}

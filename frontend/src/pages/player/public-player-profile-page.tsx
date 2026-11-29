@@ -1,8 +1,10 @@
+import axios from 'axios'
 import { useParams } from 'react-router-dom'
 import { MapPin, UserX } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { CareerStatsSection, CareerStatsSectionSkeleton } from '@/components/player/career-stats-section'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
@@ -12,7 +14,7 @@ import { cn } from '@/lib/utils'
 
 export function PublicPlayerProfilePage() {
   const { id } = useParams<{ id: string }>()
-  const { data: profile, isLoading, isError } = usePublicAthleteProfile(id)
+  const { data: profile, isLoading, isError, error, refetch } = usePublicAthleteProfile(id)
 
   if (isLoading) {
     return (
@@ -31,6 +33,14 @@ export function PublicPlayerProfilePage() {
           </div>
         </Card>
         <CareerStatsSectionSkeleton />
+      </div>
+    )
+  }
+
+  if (isError && !profile && !(axios.isAxiosError(error) && error.response?.status === 404)) {
+    return (
+      <div className="mx-auto max-w-3xl py-6">
+        <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
       </div>
     )
   }
@@ -56,7 +66,7 @@ export function PublicPlayerProfilePage() {
           <div className="min-w-0 flex-1">
             <h1 className="font-display text-2xl tracking-tight text-court-cream">{profile.name}</h1>
             {profile.club_or_city && (
-              <p className="mt-1 flex items-center gap-1.5 text-sm text-court-cream/55">
+              <p className="mt-1 flex items-center gap-1.5 text-sm text-court-cream/60">
                 <MapPin className="size-3.5" /> {profile.club_or_city}
               </p>
             )}

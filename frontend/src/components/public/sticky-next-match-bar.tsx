@@ -29,7 +29,7 @@ export function StickyNextMatchBar() {
   return (
     <NextMatchBarContent
       nextMatch={nextMatch}
-      className="sticky top-16 z-20 border-b border-ember-500/25 bg-ink/97 px-4 py-2.5 backdrop-blur-sm sm:px-6 lg:top-[72px] lg:px-10"
+      className="sticky top-16 z-sticky border-b border-ember-500/25 bg-ink/97 px-4 py-2.5 backdrop-blur-sm sm:px-6 lg:top-[72px] lg:px-10"
     />
   )
 }
@@ -49,7 +49,7 @@ export function NextMatchBar({ tournamentId, className }: { tournamentId: string
   return (
     <NextMatchBarContent
       nextMatch={nextMatch}
-      className={cn('animate-fade-up rounded-xl border border-ember-500/25 bg-[#100C0B] px-3.5 py-2.5', className)}
+      className={cn('animate-fade-up rounded-xl border border-ember-500/25 bg-ink-feature px-3.5 py-2.5', className)}
     />
   )
 }
@@ -107,5 +107,5 @@ function NextMatchBarContent({ nextMatch, className }: { nextMatch: NextMatch; c
 }
 
 function Separator() {
-  return <span className="shrink-0 text-court-cream/25">&middot;</span>
+  return <span className="shrink-0 text-court-cream/60">&middot;</span>
 }

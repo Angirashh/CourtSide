@@ -15,15 +15,15 @@ export function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        'flex h-11 w-full items-center justify-between rounded-lg border border-white/20 bg-ink-card px-3.5 text-sm text-court-cream shadow-sm',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40 focus-visible:border-ember-500 data-[placeholder]:text-court-cream/45',
+        'flex h-11 w-full items-center justify-between rounded-lg border border-white/35 bg-ink-card px-3.5 text-sm text-court-cream shadow-sm',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40 focus-visible:border-ember-500 data-[placeholder]:text-court-cream/60',
         className
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon>
-        <ChevronDown className="size-4 text-court-cream/45" aria-hidden="true" />
+        <ChevronDown className="size-4 text-court-cream/60" aria-hidden="true" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )
@@ -38,7 +38,7 @@ export function SelectContent({
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         className={cn(
-          'z-50 overflow-hidden rounded-xl border border-white/10 bg-ink-card shadow-xl shadow-navy-950/10 animate-scale-in',
+          'z-modal overflow-hidden rounded-xl border border-white/10 bg-ink-card shadow-xl shadow-navy-950/10 animate-scale-in',
           className
         )}
         position="popper"
@@ -67,7 +67,7 @@ export function SelectItem({
     >
       <span className="absolute left-2.5 flex size-4 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
-          <Check className="size-3.5 text-ember-600" aria-hidden="true" />
+          <Check className="size-3.5 text-ember-500" aria-hidden="true" />
         </SelectPrimitive.ItemIndicator>
       </span>
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>

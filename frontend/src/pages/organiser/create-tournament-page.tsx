@@ -219,7 +219,7 @@ export function CreateTournamentPage() {
     <div className="mx-auto max-w-2xl space-y-7">
       <div>
         <h1 className="font-display text-2xl tracking-tight text-court-cream sm:text-3xl">Create a tournament</h1>
-        <p className="mt-1 text-sm text-court-cream/55">Three quick steps, then straight to your roster.</p>
+        <p className="mt-1 text-sm text-court-cream/60">Three quick steps, then straight to your roster.</p>
       </div>
 
       <Stepper current={step} />
@@ -264,7 +264,7 @@ export function CreateTournamentPage() {
                         <TabsTrigger value="TEAM">Team</TabsTrigger>
                       </TabsList>
                     </Tabs>
-                    <p className="text-xs text-court-cream/50">
+                    <p className="text-xs text-court-cream/60">
                       {tournamentType === 'TEAM'
                         ? 'Create teams and set the matches played in each tie.'
                         : 'Choose singles, doubles, or both as separate events.'}
@@ -327,7 +327,7 @@ export function CreateTournamentPage() {
                           {roundRobin && <Check className="size-3.5" />}
                           Round Robin
                         </Button>
-                        <p className="text-xs text-court-cream/50">
+                        <p className="text-xs text-court-cream/60">
                           {legacyTeamFriendly
                             ? 'Existing two-side cross-team singles format'
                             : roundRobin
@@ -402,7 +402,7 @@ export function CreateTournamentPage() {
                             <TabsTrigger value="PLAY_ALL">Play all games</TabsTrigger>
                           </TabsList>
                         </Tabs>
-                        <p className="text-xs text-court-cream/50">
+                        <p className="text-xs text-court-cream/60">
                           {watch('completion_mode') === 'MAJORITY'
                             ? 'Stop once the remaining games cannot change the tie winner.'
                             : 'Play every configured game before deciding the tie.'}
@@ -480,12 +480,12 @@ export function CreateTournamentPage() {
                     <div className="space-y-2.5">
                       {fields.map((field, idx) => (
                         <div key={field.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 sm:flex">
-                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-court-cream/55">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/10 text-court-cream/60">
                             <MapPin className="size-4" />
                           </div>
                           <Input placeholder="Court name" {...register(`courts.${idx}.name` as const)} />
                           <div className="relative col-start-2 row-start-2 sm:w-32 sm:shrink-0">
-                            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-court-cream/45">
+                            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-court-cream/60">
                               ₹/hr
                             </span>
                             <Input
@@ -500,7 +500,7 @@ export function CreateTournamentPage() {
                             onClick={() => remove(idx)}
                             disabled={fields.length === 1}
                             aria-label={`Remove court ${idx + 1}`}
-                            className="flex size-9 shrink-0 items-center justify-center rounded-lg text-court-cream/45 transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 disabled:opacity-30"
+                            className="flex size-9 shrink-0 items-center justify-center rounded-lg text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 disabled:opacity-30"
                           >
                             <Trash2 className="size-4" aria-hidden="true" />
                           </button>
@@ -560,13 +560,13 @@ function Stepper({ current }: { current: number }) {
               className={cn(
                 'flex size-9 shrink-0 items-center justify-center rounded-full border-2 transition-colors',
                 state === 'done' && 'border-ember-500 bg-ember-500 text-ink',
-                state === 'active' && 'border-ember-500 text-ember-600',
-                state === 'upcoming' && 'border-white/20 text-court-cream/35'
+                state === 'active' && 'border-ember-500 text-ember-500',
+                state === 'upcoming' && 'border-white/20 text-court-cream/60'
               )}
             >
               {state === 'done' ? <Check className="size-4" /> : <Icon className="size-4" />}
             </div>
-            <span className={cn('hidden text-sm font-semibold sm:inline', state === 'upcoming' ? 'text-court-cream/35' : 'text-court-cream/70')}>
+            <span className={cn('hidden text-sm font-semibold sm:inline', state === 'upcoming' ? 'text-court-cream/60' : 'text-court-cream/70')}>
               {label}
             </span>
             {i < steps.length - 1 && <div className={cn('h-0.5 flex-1 rounded-full', state === 'done' ? 'bg-ember-500' : 'bg-white/15')} />}
@@ -682,8 +682,8 @@ function MatchOrderEditor({
               activeIndex === index && 'opacity-40'
             )}
           >
-            <GripVertical className="size-4 shrink-0 cursor-grab text-court-cream/35" aria-hidden="true" />
-            <span className="w-6 text-xs tabular-nums text-court-cream/45">{index + 1}.</span>
+            <GripVertical className="size-4 shrink-0 cursor-grab text-court-cream/60" aria-hidden="true" />
+            <span className="w-6 text-xs tabular-nums text-court-cream/60">{index + 1}.</span>
             <span className="flex-1 text-sm font-semibold text-court-cream">{slot === 'SINGLES' ? 'Singles' : slot === 'DOUBLES' ? 'Doubles' : 'Mixed Doubles'}</span>
             <div className="flex items-center">
               <Button
@@ -736,7 +736,7 @@ function CategoryOption({
         active ? 'border-ember-500 bg-ember-500/15 shadow-sm' : 'border-white/20 hover:border-white/25'
       )}
     >
-      <Icon className={cn('size-5', active ? 'text-ember-600' : 'text-court-cream/45')} aria-hidden="true" />
+      <Icon className={cn('size-5', active ? 'text-ember-500' : 'text-court-cream/60')} aria-hidden="true" />
       <p className="text-xs font-bold text-court-cream">{title}</p>
     </button>
   )

@@ -57,21 +57,21 @@ export function TeamFixtureVisualizer({
               <div className="min-w-0">
                 <CardTitle className="flex min-w-0 items-center gap-1.5 leading-tight">
                   <span className="truncate">{team1?.name ?? 'To be decided'}</span>
-                  <span className="shrink-0 text-court-cream/35">vs</span>
+                  <span className="shrink-0 text-court-cream/60">vs</span>
                   <span className="truncate">{team2?.name ?? 'To be decided'}</span>
                 </CardTitle>
-                <p className="mt-1 text-xs font-medium capitalize text-court-cream/45">{label} · Round {tie.round_num}</p>
+                <p className="mt-1 text-xs font-medium capitalize text-court-cream/60">{label} · Round {tie.round_num}</p>
                 {tie.games.length > 0 && <p className="mt-1 text-sm font-semibold tabular-nums text-court-cream/65">Tie score {team1Wins}–{team2Wins}</p>}
               </div>
               {tie.is_draw ? <Badge variant="outline" className="shrink-0">Draw</Badge> : winner ? <Badge variant="neutral" className="max-w-[45%] shrink-0"><Trophy className="size-3 shrink-0" aria-hidden="true" /><span className="truncate">{winner.name}</span></Badge> : <Badge variant="outline" className="shrink-0">{tie.lineups_locked ? 'Lineups locked' : 'Awaiting lineups'}</Badge>}
             </CardHeader>
             <CardContent className="space-y-2 pt-0">
-              {tie.games.length === 0 && tie.is_completed && <p className="text-sm text-court-cream/50">Bye — advances automatically.</p>}
+              {tie.games.length === 0 && tie.is_completed && <p className="text-sm text-court-cream/60">Bye — advances automatically.</p>}
               {tie.games.map((game) => {
                 const earlierGamesDone = completionMode === 'PLAY_ALL' || tie.games.filter((row) => row.order_num < game.order_num).every((row) => row.is_completed)
                 return (
                 <div key={game.id} className={cn('rounded-2xl border border-l-[3px] bg-ink-card p-3.5', game.is_completed ? 'border-ember-300/60' : 'border-white/[0.08]', 'border-l-ember-500')}>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[10px] font-bold uppercase tracking-wide text-court-cream/45">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
                     <span>Game {String(game.order_num).padStart(2, '0')} · {game.match_type.toLowerCase()}</span>
                     {game.scheduled_start_time && <span className="inline-flex items-center gap-1"><CalendarClock className="size-3" aria-hidden="true" />{formatTime(game.scheduled_start_time)}</span>}
                     {game.court_id && <span className="inline-flex items-center gap-1"><MapPin className="size-3" aria-hidden="true" />{courtsById.get(game.court_id) ?? 'Court'}</span>}
@@ -79,7 +79,7 @@ export function TeamFixtureVisualizer({
                   </div>
                   <div className="mt-3 flex items-center gap-2">
                     <TeamSide name={team1?.name ?? 'To be decided'} lineup={lineupNames(game.team1_player_ids, playersById)} winner={game.winner_team_id === tie.team1_id} />
-                    <span className="shrink-0 text-court-cream/30">vs</span>
+                    <span className="shrink-0 text-court-cream/60">vs</span>
                     <TeamSide name={team2?.name ?? 'To be decided'} lineup={lineupNames(game.team2_player_ids, playersById)} winner={game.winner_team_id === tie.team2_id} align="right" />
                   </div>
                   {!!game.scores?.length && <div className="mt-3 flex flex-wrap justify-center gap-1.5 border-t border-white/[0.08] pt-2.5">{game.scores.map((score, index) => <span key={index} className="rounded-md bg-white/10 px-2 py-1 text-xs tabular-nums text-court-cream/65">{score.p1}–{score.p2}</span>)}</div>}
@@ -99,7 +99,7 @@ export function TeamFixtureVisualizer({
                     </Button>
                   )}
                   {onScore && game.status === 'IN_PROGRESS' && (
-                    <Button size="sm" className="mt-2" onClick={() => onScore(tie, game)}>Enter score</Button>
+                    <Button size="sm" className="mt-2" loading={busyId === game.id} onClick={() => onScore(tie, game)}>Enter score</Button>
                   )}
                 </div>
                 )
@@ -121,7 +121,7 @@ function TeamSide({ name, lineup, winner, align = 'left' }: { name: string; line
   return (
     <div className={cn('min-w-0 flex-1', align === 'right' && 'text-right')}>
       <p className={cn('truncate font-display text-base leading-tight', winner ? 'text-ember-400' : 'text-court-cream')}>{name}</p>
-      {lineup && <p className="mt-1 truncate text-[11px] leading-snug text-court-cream/50">{lineup}</p>}
+      {lineup && <p className="mt-1 truncate text-[11px] leading-snug text-court-cream/60">{lineup}</p>}
     </div>
   )
 }

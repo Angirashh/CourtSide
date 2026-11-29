@@ -2,13 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX } from 'lucide-react'
+import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX, WifiOff } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTournament } from '@/hooks/use-tournaments'
 import { useMarkNoResult, useStartMatch } from '@/hooks/use-matches'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
+import { OfflineBanner } from '@/components/ui/offline-banner'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Card } from '@/components/ui/card'
@@ -58,7 +61,7 @@ function OperatorMatchCardSkeleton({ label }: { label?: string }) {
         </div>
       </div>
       {label ? (
-        <div className="mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-white/5 text-xs font-semibold text-court-cream/50">
+        <div className="mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-white/5 text-xs font-semibold text-court-cream/60">
           <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
           {label}
         </div>
@@ -94,9 +97,10 @@ export function OperatorMatchesPage() {
   const { id } = useParams<{ id: string }>()
   const scopedTournamentId = useAuthStore((s) => s.tournamentId)
   const tournamentId = id ?? scopedTournamentId
-  const { data: tournament, isLoading } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
+  const { data: tournament, isLoading, isError, refetch } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
   const startMatch = useStartMatch(tournamentId ?? '')
   const markNoResult = useMarkNoResult(tournamentId ?? '')
+  const online = useOnlineStatus()
   const [scoreTarget, setScoreTarget] = useState<{ match: Match; correcting: boolean } | null>(null)
   const [noResultMatch, setNoResultMatch] = useState<Match | null>(null)
   const [rawCourtFilter, setCourtFilter] = useUrlParam('court', 'all')
@@ -117,6 +121,15 @@ export function OperatorMatchesPage() {
   const [pendingScoreId, setPendingScoreId] = useState<string | null>(null)
 
   if (isLoading) return <OperatorMatchesSkeleton />
+  if (isError && !tournament) {
+    return (
+      <ErrorState
+        title="Couldn't load this tournament"
+        description="Check your connection and try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
   if (!tournament) {
     return <EmptyState icon={Swords} title="No tournament found" description="Check that you have access to this tournament." />
   }
@@ -167,6 +180,10 @@ export function OperatorMatchesPage() {
   }
 
   function handleStart(match: Match) {
+    if (!online) {
+      toast.error("You're offline — reconnect to start this match.")
+      return
+    }
     startMatch.mutate(match.id, {
       onSuccess: () => {
         toast.success('Match started.')
@@ -192,7 +209,7 @@ export function OperatorMatchesPage() {
     <div className="space-y-4 pb-24">
       <div>
         <h1 className="font-display text-xl leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
-        <p className="mt-0.5 text-sm text-court-cream/55">
+        <p className="mt-0.5 text-sm text-court-cream/60">
           {live.length} on court · {upcoming.length} up next
         </p>
       </div>
@@ -200,11 +217,11 @@ export function OperatorMatchesPage() {
       {tournament.courts.length > 1 && (
         <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
           <div className="flex w-max gap-2">
-            <CourtChip active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>
+            <CourtChip layoutId="operator-singles-court-pill" active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>
               All courts
             </CourtChip>
             {tournament.courts.map((c) => (
-              <CourtChip key={c.id} active={courtFilter === c.id} onClick={() => setCourtFilter(c.id)}>
+              <CourtChip layoutId="operator-singles-court-pill" key={c.id} active={courtFilter === c.id} onClick={() => setCourtFilter(c.id)}>
                 <MapPin className="size-3.5" aria-hidden="true" />
                 {c.name}
                 <span className="opacity-60">{openCountByCourt.get(c.id) ?? 0}</span>
@@ -247,6 +264,7 @@ export function OperatorMatchesPage() {
                     courtsById={courtsById}
                     nextUp={tab === 'upcoming' && i === 0}
                     starting={startingId === m.id}
+                    canStart={online}
                     onStart={() => handleStart(m)}
                     onScore={() => setScoreTarget({ match: m, correcting: false })}
                     onNoResult={() => setNoResultMatch(m)}
@@ -260,17 +278,20 @@ export function OperatorMatchesPage() {
         )}
       </div>
 
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-ink/95 backdrop-blur"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-        aria-label="Match lists"
-      >
-        <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
-        </div>
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
+        <OfflineBanner />
+        <nav
+          className="border-t border-white/10 bg-ink/95 backdrop-blur"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-label="Match lists"
+        >
+          <div className="mx-auto grid max-w-3xl grid-cols-3">
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+            <TabButton layoutId="operator-singles-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          </div>
+        </nav>
+      </div>
 
       {scoreTarget && (
         <ScoreDialog
@@ -295,6 +316,12 @@ export function OperatorMatchesPage() {
               winner, and it won't count toward either player's record. This can't be undone.
             </DialogDescription>
           </DialogHeader>
+          {!online && (
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-warning">
+              <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+              You&apos;re offline — reconnect to save this.
+            </p>
+          )}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setNoResultMatch(null)}>
               Cancel
@@ -302,6 +329,7 @@ export function OperatorMatchesPage() {
             <Button
               variant="danger"
               loading={markNoResult.isPending}
+              disabled={!online}
               onClick={() => {
                 if (!noResultMatch) return
                 markNoResult.mutate(noResultMatch.id, {
@@ -329,6 +357,12 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
   const [rawCourtFilter, setCourtFilter] = useUrlParam('court', 'all')
   const courtFilter = rawCourtFilter === 'all' || tournament.courts.some((c) => c.id === rawCourtFilter) ? rawCourtFilter : 'all'
   const [scoring, setScoring] = useState<{ tieId: string; game: import('@/types/api').TeamTieGame } | null>(null)
+  // Same round-trip lag as the singles flow above (see pendingStartId/pendingScoreId there): a
+  // start or score mutation invalidates the tournament query, but the refetch that actually
+  // moves this game between tabs still has to land. One id covers both, since a given game is
+  // never started and scored in the same instant -- it just flags the acting button busy until
+  // the game shows up where it should.
+  const [pendingGameId, setPendingGameId] = useState<string | null>(null)
   const teamsById = new Map(tournament.teams.map((team) => [team.id, team]))
   const allGames = tournament.team_ties.flatMap((tie) => tie.games.map((game) => ({ tie, game })))
   const playAll = tournament.team_config?.completion_mode === 'PLAY_ALL'
@@ -339,6 +373,14 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     (playAll || tie.games.filter((row) => row.order_num < game.order_num).every((row) => row.is_completed))
   )
   const completed = scopedGames.filter(({ game }) => game.is_completed)
+
+  if (pendingGameId && live.some(({ game }) => game.id === pendingGameId)) {
+    setPendingGameId(null)
+  }
+  if (pendingGameId && completed.some(({ game }) => game.id === pendingGameId)) {
+    setPendingGameId(null)
+  }
+
   const tab: Tab = pickedTab ?? (live.length ? 'live' : 'upcoming')
   const rows = tab === 'live' ? live : tab === 'completed' ? completed : upcoming
   const tiesToShow = Array.from(new Map(rows.map(({ tie }) => [tie.id, tie])).values())
@@ -351,13 +393,24 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     setRawTab(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-  const start = (game: import('@/types/api').TeamTieGame) => startGame.mutate(game.id, {
-    onError: (err) => toast.error(extractErrorMessage(err)),
-    onSuccess: () => {
-      toast.success('Game started.')
-      goTo('live')
-    },
-  })
+  const online = useOnlineStatus()
+  const start = (game: import('@/types/api').TeamTieGame) => {
+    if (!online) {
+      toast.error("You're offline — reconnect to start this game.")
+      return
+    }
+    setPendingGameId(game.id)
+    startGame.mutate(game.id, {
+      onError: (err) => {
+        setPendingGameId(null)
+        toast.error(extractErrorMessage(err))
+      },
+      onSuccess: () => {
+        toast.success('Game started.')
+        goTo('live')
+      },
+    })
+  }
   const selectedTie = tournament.team_ties.find((tie) => tie.id === scoring?.tieId)
   const selectedNames: [string, string] = [
     selectedTie ? teamsById.get(selectedTie.team1_id ?? '')?.name ?? 'Team 1' : 'Team 1',
@@ -368,14 +421,14 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
     <div className="space-y-4 pb-24">
       <div>
         <h1 className="font-display text-xl font-medium leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
-        <p className="mt-0.5 text-sm text-court-cream/55">{live.length} on court · {upcoming.length} ready to start</p>
+        <p className="mt-0.5 text-sm text-court-cream/60">{live.length} on court · {upcoming.length} ready to start</p>
       </div>
       {tournament.courts.length > 1 && (
         <div className="-mx-4 overflow-x-auto px-4 no-scrollbar sm:mx-0 sm:px-0">
           <div className="flex w-max gap-2">
-            <CourtChip active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>All courts</CourtChip>
+            <CourtChip layoutId="operator-team-court-pill" active={courtFilter === 'all'} onClick={() => setCourtFilter('all')}>All courts</CourtChip>
             {tournament.courts.map((court) => (
-              <CourtChip key={court.id} active={courtFilter === court.id} onClick={() => setCourtFilter(court.id)}>
+              <CourtChip layoutId="operator-team-court-pill" key={court.id} active={courtFilter === court.id} onClick={() => setCourtFilter(court.id)}>
                 <MapPin className="size-3.5" />{court.name}<span className="opacity-60">{openCountByCourt.get(court.id) ?? 0}</span>
               </CourtChip>
             ))}
@@ -400,21 +453,24 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
             completionMode={playAll ? 'PLAY_ALL' : 'MAJORITY'}
             onStart={tab === 'upcoming' ? start : undefined}
             onScore={tab === 'live' ? (tie, game) => setScoring({ tieId: tie.id, game }) : undefined}
-            busyId={startGame.isPending ? startGame.variables : undefined}
+            busyId={pendingGameId ?? (startGame.isPending ? startGame.variables : undefined)}
           />
         )}
       </div>
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-ink/95 backdrop-blur"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-        aria-label="Match lists"
-      >
-        <div className="mx-auto grid max-w-3xl grid-cols-3">
-          <TabButton active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
-          <TabButton active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
-          <TabButton active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
-        </div>
-      </nav>
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
+        <OfflineBanner />
+        <nav
+          className="border-t border-white/10 bg-ink/95 backdrop-blur"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          aria-label="Match lists"
+        >
+          <div className="mx-auto grid max-w-3xl grid-cols-3">
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
+            <TabButton layoutId="operator-team-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
+          </div>
+        </nav>
+      </div>
       {scoring && selectedTie && (
         <ScoreDialog
           tournamentId={tournament.id}
@@ -424,22 +480,41 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
           playersById={new Map(tournament.players.map((player) => [player.id, player]))}
           open
           onOpenChange={(open) => !open && setScoring(null)}
+          onSubmitStart={() => setPendingGameId(scoring.game.id)}
+          onSubmitError={() => setPendingGameId(null)}
         />
       )}
     </div>
   )
 }
 
-function CourtChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function CourtChip({
+  active,
+  onClick,
+  children,
+  layoutId = 'operator-court-pill',
+}: {
+  active: boolean
+  onClick: () => void
+  children: React.ReactNode
+  layoutId?: string
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        'inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-semibold transition-colors active:scale-[0.97]',
-        active ? 'border-navy-900 bg-navy-900 text-cream-50' : 'border-white/20 bg-ink-card text-court-cream/60'
+        'relative isolate inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border bg-ink-card px-4 text-sm font-semibold transition-colors active:scale-[0.97]',
+        active ? 'border-transparent text-ember-500' : 'border-white/20 text-court-cream/60'
       )}
     >
+      {active && (
+        <motion.span
+          layoutId={layoutId}
+          className="absolute inset-0 rounded-full shadow-[0_0_0_1.5px_var(--color-ember-500),0_0_6px_rgba(255,101,56,0.25)]"
+          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+        />
+      )}
       {children}
     </button>
   )
@@ -452,6 +527,7 @@ function TabButton({
   label,
   count,
   pulse,
+  layoutId = 'operator-tab-pill',
 }: {
   active: boolean
   onClick: () => void
@@ -459,6 +535,7 @@ function TabButton({
   label: string
   count: number
   pulse?: boolean
+  layoutId?: string
 }) {
   return (
     <button
@@ -467,16 +544,22 @@ function TabButton({
       aria-current={active ? 'page' : undefined}
       className={cn(
         'relative flex h-16 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors active:bg-white/10',
-        active ? 'text-court-cream' : 'text-court-cream/45'
+        active ? 'text-court-cream' : 'text-court-cream/60'
       )}
     >
-      {active && <span className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-ember-500" />}
+      {active && (
+        <motion.span
+          layoutId={layoutId}
+          className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-ember-500"
+          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+        />
+      )}
       <span className="relative">
-        <Icon className={cn('size-5', active && 'text-ember-600')} />
+        <Icon className={cn('size-5', active && 'text-ember-500')} />
         {count > 0 && (
           <span
             className={cn(
-              'absolute -right-3.5 -top-2 flex min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold leading-4',
+              'absolute -right-3.5 -top-2 flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-4',
               pulse ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
             )}
           >
@@ -512,6 +595,7 @@ function OperatorMatchCard({
   courtsById,
   nextUp,
   starting,
+  canStart = true,
   onStart,
   onScore,
   onNoResult,
@@ -523,6 +607,9 @@ function OperatorMatchCard({
   courtsById: Map<string, Court>
   nextUp?: boolean
   starting?: boolean
+  /** False while offline -- starting a match is a write the operator shouldn't be able to fire
+      into a dead connection and assume succeeded. */
+  canStart?: boolean
   onStart: () => void
   onScore: () => void
   onNoResult: () => void
@@ -543,7 +630,7 @@ function OperatorMatchCard({
   return (
     <Card className={cn('p-3', isLive && 'border-ember-500/30 bg-ember-500/5')}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-court-cream/55">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-court-cream/60">
           <MapPin className="size-3.5 shrink-0" />
           <span className="truncate">
             {court ? court.name : 'No court'}
@@ -595,7 +682,7 @@ function OperatorMatchCard({
       ) : (
         <div className="mt-2.5 flex items-center gap-2">
           <MatchupSide playerId={match.player1_id} label={playerLabel(match.player1_id, playersById)} isWithdrawn={!!p1?.is_withdrawn} />
-          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-court-cream/40">
+          <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">
             vs
           </span>
           <MatchupSide playerId={match.player2_id} label={playerLabel(match.player2_id, playersById)} isWithdrawn={!!p2?.is_withdrawn} align="right" />
@@ -605,7 +692,7 @@ function OperatorMatchCard({
       {readOnly && canEditScore && (
         <button
           type="button"
-          className="mt-2.5 w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+          className="mt-2.5 w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
           onClick={onEditScore}
         >
           Wrong score? <span className="underline underline-offset-2">Edit result</span>
@@ -623,7 +710,7 @@ function OperatorMatchCard({
               {canMarkNoResult && (
                 <button
                   type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
                   onClick={onNoResult}
                 >
                   Neither player showed up? <span className="underline underline-offset-2">No result</span>
@@ -632,13 +719,13 @@ function OperatorMatchCard({
             </>
           ) : (
             <>
-              <Button size="md" className="w-full rounded-lg text-white" loading={starting} onClick={onStart}>
+              <Button size="md" className="w-full rounded-lg text-white" loading={starting} disabled={!canStart} onClick={onStart}>
                 <Play className="size-4" />
-                Start match
+                {canStart ? 'Start match' : "Offline — can't start"}
               </Button>
               <button
                 type="button"
-                className="w-full text-center text-xs font-medium text-court-cream/55 transition-colors hover:text-court-cream/80"
+                className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/80"
                 onClick={onScore}
               >
                 Already played? <span className="underline underline-offset-2">Enter result</span>
@@ -646,7 +733,7 @@ function OperatorMatchCard({
               {canMarkNoResult && (
                 <button
                   type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/40 transition-colors hover:text-court-cream/70"
+                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
                   onClick={onNoResult}
                 >
                   Neither player showed up? <span className="underline underline-offset-2">No result</span>
@@ -711,7 +798,7 @@ function PlayerLine({
               key={i}
               className={cn(
                 'flex h-5 min-w-5 items-center justify-center rounded px-1 font-display text-xs',
-                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/55'
+                isWinner ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
               )}
             >
               {s}

@@ -4,6 +4,7 @@ import { CalendarClock, RefreshCw, Wand2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
+import { BrandLoader } from '@/components/brand/brand-loader'
 import { useGenerateSchedule } from '@/hooks/use-tournaments'
 import { extractErrorMessage } from '@/lib/api/client'
 import { formatCurrency, formatPlainDate } from '@/lib/utils'
@@ -62,8 +63,17 @@ export function ScheduleDialog({
     )
   }
 
+  // The solver can take a real few seconds on a large bracket -- once it's running, closing the
+  // dialog (Escape, overlay click, or the corner X, all of which Radix funnels through
+  // onOpenChange) would just orphan the mutation with no visible result, so refuse to close
+  // until it settles.
+  function handleOpenChange(next: boolean) {
+    if (!next && generate.isPending) return
+    setOpen(next)
+  }
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         {isRegenerate ? (
           <Button size="lg" variant="outline">
@@ -80,78 +90,92 @@ export function ScheduleDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isRegenerate ? 'Regenerate court schedule' : 'Generate court schedule'}</DialogTitle>
-          <DialogDescription>
-            {isRegenerate
-              ? 'Rebuilds every fixture from the current roster — any withdrawn players are dropped and newly added ones are included. The existing schedule is replaced; this only works before the tournament has started.'
-              : 'The solver builds every fixture and assigns courts/times to minimize total duration, then cost.'}
-          </DialogDescription>
+          {!generate.isPending && (
+            <DialogDescription>
+              {isRegenerate
+                ? 'Rebuilds every fixture from the current roster — any withdrawn players are dropped and newly added ones are included. The existing schedule is replaced; this only works before the tournament has started.'
+                : 'The solver builds every fixture and assigns courts/times to minimize total duration, then cost.'}
+            </DialogDescription>
+          )}
         </DialogHeader>
-        <div className="space-y-3.5">
-          <div className="space-y-1.5">
-            <Label className="flex items-center gap-1.5">
-              <CalendarClock className="size-3.5" />
-              Tournament start time
-            </Label>
-            <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-            {tournamentDate ? (
-              <p className="text-xs text-court-cream/45">On {formatPlainDate(tournamentDate)}, the date you set for this tournament.</p>
-            ) : (
-              <div className="space-y-1.5 pt-1">
-                <Label>Tournament date</Label>
-                <Input type="date" value={fallbackDate} onChange={(e) => setFallbackDate(e.target.value)} />
-              </div>
-            )}
+
+        {generate.isPending ? (
+          <div className="flex flex-col items-center gap-2 py-8">
+            <BrandLoader label="Generating schedule…" />
+            <p className="mt-1 text-center text-xs text-court-cream/60">
+              This can take a few seconds for a larger bracket — don&apos;t close this dialog.
+            </p>
           </div>
-          {format === 'SWISS_KNOCKOUT' && (
-            <div className="space-y-1.5">
-              <Label>Number of Swiss rounds</Label>
-              <Input
-                type="number"
-                min={1}
-                max={maxRounds}
-                value={roundsValue}
-                onChange={(e) => setSwissRounds(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-              <p className="text-xs text-court-cream/45">
-                Recommended {recommendedRounds} for {playerCount} {participantLabel} (max {maxRounds}). Each round pairs similar records without repeating an opponent, then qualifiers enter the knockout.
-              </p>
+        ) : (
+          <>
+            <div className="space-y-3.5">
+              <div className="space-y-1.5">
+                <Label className="flex items-center gap-1.5">
+                  <CalendarClock className="size-3.5" />
+                  Tournament start time
+                </Label>
+                <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+                {tournamentDate ? (
+                  <p className="text-xs text-court-cream/60">On {formatPlainDate(tournamentDate)}, the date you set for this tournament.</p>
+                ) : (
+                  <div className="space-y-1.5 pt-1">
+                    <Label>Tournament date</Label>
+                    <Input type="date" value={fallbackDate} onChange={(e) => setFallbackDate(e.target.value)} />
+                  </div>
+                )}
+              </div>
+              {format === 'SWISS_KNOCKOUT' && (
+                <div className="space-y-1.5">
+                  <Label>Number of Swiss rounds</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={maxRounds}
+                    value={roundsValue}
+                    onChange={(e) => setSwissRounds(e.target.value === '' ? '' : Number(e.target.value))}
+                  />
+                  <p className="text-xs text-court-cream/60">
+                    Recommended {recommendedRounds} for {playerCount} {participantLabel} (max {maxRounds}). Each round pairs similar records without repeating an opponent, then qualifiers enter the knockout.
+                  </p>
+                </div>
+              )}
+              {format === 'GROUP_KNOCKOUT' && (
+                <div className="space-y-1.5">
+                  <Label>Number of groups</Label>
+                  <Input type="number" min={1} value={numGroups} onChange={(e) => setNumGroups(Number(e.target.value))} />
+                </div>
+              )}
+              {usesMatchesPerPlayer && (
+                <div className="space-y-1.5">
+                  <Label>Matches per player</Label>
+                  <Input
+                    type="number"
+                    min={1}
+                    value={matchesPerPlayer}
+                    onChange={(e) => setMatchesPerPlayer(e.target.value === '' ? '' : Number(e.target.value))}
+                  />
+                  <p className="text-xs text-court-cream/60">
+                    {format === 'TEAM_FRIENDLY'
+                      ? "Players on the smaller team get this many distinct cross-team opponents each — the larger team's players split the same total as evenly as possible."
+                      : 'Every player gets this many distinct opponents, drawn at random from the whole roster.'}
+                  </p>
+                </div>
+              )}
             </div>
-          )}
-          {format === 'GROUP_KNOCKOUT' && (
-            <div className="space-y-1.5">
-              <Label>Number of groups</Label>
-              <Input type="number" min={1} value={numGroups} onChange={(e) => setNumGroups(Number(e.target.value))} />
-            </div>
-          )}
-          {usesMatchesPerPlayer && (
-            <div className="space-y-1.5">
-              <Label>Matches per player</Label>
-              <Input
-                type="number"
-                min={1}
-                value={matchesPerPlayer}
-                onChange={(e) => setMatchesPerPlayer(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-              <p className="text-xs text-court-cream/45">
-                {format === 'TEAM_FRIENDLY'
-                  ? "Players on the smaller team get this many distinct cross-team opponents each — the larger team's players split the same total as evenly as possible."
-                  : 'Every player gets this many distinct opponents, drawn at random from the whole roster.'}
-              </p>
-            </div>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)}>
-            Cancel
-          </Button>
-          <Button
-            loading={generate.isPending}
-            disabled={!startTime || !date || roundsInvalid || matchesPerPlayerInvalid}
-            onClick={handleSubmit}
-          >
-            {isRegenerate ? 'Regenerate' : 'Generate'}
-          </Button>
-        </DialogFooter>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                loading={generate.isPending}
+                disabled={!startTime || !date || roundsInvalid || matchesPerPlayerInvalid}
+                onClick={handleSubmit}
+              >
+                {isRegenerate ? 'Regenerate' : 'Generate'}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   )

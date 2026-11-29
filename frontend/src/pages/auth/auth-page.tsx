@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useId, useState } from 'react'
+import { Children, cloneElement, isValidElement, useEffect, useId, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
@@ -9,6 +9,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { FieldError, Input, Label, PhoneInput } from '@/components/ui/input'
 import { BrandWatermark, BrandWordmark } from '@/components/brand/logo'
+import { BrandIntro, useShouldPlayIntro } from '@/components/brand/brand-intro'
+import { FullPageBrandLoader } from '@/components/brand/brand-loader'
 import { useOrganiserLogin, useOrganiserSignup, useOperatorLogin } from '@/hooks/use-auth'
 import { extractErrorMessage } from '@/lib/api/client'
 import { cn } from '@/lib/utils'
@@ -22,53 +24,73 @@ export function AuthPage() {
   const [searchParams] = useSearchParams()
   const [role, setRole] = useState<Role>(searchParams.get('role')?.toUpperCase() === 'OPERATOR' ? 'OPERATOR' : 'ORGANISER')
   const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const shouldPlayIntro = useShouldPlayIntro()
+  const [introDone, setIntroDone] = useState(false)
+  // Set the instant a login mutation succeeds, holding the role-home path to redirect to --
+  // swaps the whole card for a full-page loader for one render before navigating away, rather
+  // than letting the form flash back into view underneath the route change.
+  const navigate = useNavigate()
+  const [signingInTo, setSigningInTo] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (signingInTo) navigate(signingInTo)
+  }, [signingInTo, navigate])
 
   return (
     <div className="relative flex min-h-svh items-center justify-center overflow-hidden bg-atmosphere px-4 py-10">
+      {shouldPlayIntro && !introDone && <BrandIntro onDone={() => setIntroDone(true)} />}
       <div className="pointer-events-none absolute inset-0 opacity-[0.04] [background-image:radial-gradient(circle,white_1px,transparent_1px)] [background-size:22px_22px]" />
 
-      <div className="relative w-full max-w-md animate-fade-up">
-        <div className="relative mb-8 flex flex-col items-center text-center">
-          <BrandWatermark size={150} className="left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
-          <BrandWordmark size={40} />
-          <p className="mt-1 text-sm text-cream-200/60">Every route tells a story. Run yours, swiftly.</p>
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-1.5 shadow-2xl shadow-navy-950/40 backdrop-blur-sm">
-          <div className="grid grid-cols-2 gap-1 rounded-full bg-navy-950/40 p-1">
-            <RoleTab active={role === 'ORGANISER'} onClick={() => setRole('ORGANISER')} icon={ShieldCheck} label="Organiser" />
-            <RoleTab active={role === 'OPERATOR'} onClick={() => setRole('OPERATOR')} icon={Users} label="Court Operator" />
+      {signingInTo ? (
+        <FullPageBrandLoader label="Signing you in…" />
+      ) : (
+        <div className="relative w-full max-w-md animate-fade-up">
+          <div className="relative mb-8 flex flex-col items-center text-center">
+            <BrandWatermark size={150} className="left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
+            <BrandWordmark size={40} />
+            <p className="mt-1 text-sm text-cream-200/70">Every route tells a story. Run yours, swiftly.</p>
           </div>
 
-          <div className="p-5 pt-4">
-            <AnimatePresence mode="wait">
-              {role === 'ORGANISER' ? (
-                <motion.div key="organiser" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
-                  <div className="mb-4 flex justify-center gap-1 rounded-full bg-navy-950/30 p-1 text-xs font-semibold">
-                    <button
-                      onClick={() => setMode('login')}
-                      className={cn('flex-1 rounded-full py-1.5 transition-colors', mode === 'login' ? 'bg-ink text-court-cream' : 'text-cream-200/60')}
-                    >
-                      Log in
-                    </button>
-                    <button
-                      onClick={() => setMode('signup')}
-                      className={cn('flex-1 rounded-full py-1.5 transition-colors', mode === 'signup' ? 'bg-ink text-court-cream' : 'text-cream-200/60')}
-                    >
-                      Create account
-                    </button>
-                  </div>
-                  {mode === 'login' ? <OrganiserLoginForm /> : <OrganiserSignupForm onDone={() => setMode('login')} />}
-                </motion.div>
-              ) : (
-                <motion.div key="operator" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
-                  <OperatorLoginForm />
-                </motion.div>
-              )}
-            </AnimatePresence>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-1.5 shadow-2xl shadow-navy-950/40 backdrop-blur-sm">
+            <div className="grid grid-cols-2 gap-1 rounded-full bg-navy-950/40 p-1">
+              <RoleTab active={role === 'ORGANISER'} onClick={() => setRole('ORGANISER')} icon={ShieldCheck} label="Organiser" />
+              <RoleTab active={role === 'OPERATOR'} onClick={() => setRole('OPERATOR')} icon={Users} label="Court Operator" />
+            </div>
+
+            <div className="p-5 pt-4">
+              <AnimatePresence mode="wait">
+                {role === 'ORGANISER' ? (
+                  <motion.div key="organiser" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
+                    <div className="mb-4 flex justify-center gap-1 rounded-full bg-navy-950/30 p-1 text-xs font-semibold">
+                      <button
+                        onClick={() => setMode('login')}
+                        className={cn('flex-1 rounded-full py-1.5 transition-colors', mode === 'login' ? 'bg-ink text-court-cream' : 'text-cream-200/70')}
+                      >
+                        Log in
+                      </button>
+                      <button
+                        onClick={() => setMode('signup')}
+                        className={cn('flex-1 rounded-full py-1.5 transition-colors', mode === 'signup' ? 'bg-ink text-court-cream' : 'text-cream-200/70')}
+                      >
+                        Create account
+                      </button>
+                    </div>
+                    {mode === 'login' ? (
+                      <OrganiserLoginForm onSignedIn={() => setSigningInTo('/organiser')} />
+                    ) : (
+                      <OrganiserSignupForm onDone={() => setMode('login')} />
+                    )}
+                  </motion.div>
+                ) : (
+                  <motion.div key="operator" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
+                    <OperatorLoginForm onSignedIn={() => setSigningInTo('/operator')} />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
@@ -93,8 +115,7 @@ const organiserLoginSchema = z.object({
   pin: z.string().min(4, 'PIN must be at least 4 characters'),
 })
 
-function OrganiserLoginForm() {
-  const navigate = useNavigate()
+function OrganiserLoginForm({ onSignedIn }: { onSignedIn: () => void }) {
   const login = useOrganiserLogin()
   const { register, handleSubmit, formState: { errors } } = useForm<z.infer<typeof organiserLoginSchema>>({
     resolver: zodResolver(organiserLoginSchema),
@@ -102,7 +123,7 @@ function OrganiserLoginForm() {
 
   const onSubmit = handleSubmit((values) => {
     login.mutate(values, {
-      onSuccess: () => navigate('/organiser'),
+      onSuccess: onSignedIn,
       onError: (err) => toast.error(extractErrorMessage(err)),
     })
   })
@@ -155,7 +176,7 @@ function OrganiserSignupForm({ onDone }: { onDone: () => void }) {
   if (pending) {
     return (
       <div className="flex flex-col items-center gap-3 py-4 text-center">
-        <div className="flex size-12 items-center justify-center rounded-full bg-ember-100 text-ember-600">
+        <div className="flex size-12 items-center justify-center rounded-full bg-ember-100 text-ember-500">
           <Clock3 className="size-6" />
         </div>
         <div>
@@ -203,8 +224,7 @@ const operatorLoginSchema = z.object({
   // pin: z.string().min(4, 'Enter the invite code'),
 })
 
-function OperatorLoginForm() {
-  const navigate = useNavigate()
+function OperatorLoginForm({ onSignedIn }: { onSignedIn: () => void }) {
   const login = useOperatorLogin()
   const { register, handleSubmit, formState: { errors } } = useForm<z.infer<typeof operatorLoginSchema>>({
     resolver: zodResolver(operatorLoginSchema),
@@ -212,7 +232,7 @@ function OperatorLoginForm() {
 
   const onSubmit = handleSubmit((values) => {
     login.mutate(values, {
-      onSuccess: () => navigate('/operator'),
+      onSuccess: onSignedIn,
       onError: (err) => toast.error(extractErrorMessage(err)),
     })
   })

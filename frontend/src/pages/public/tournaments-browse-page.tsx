@@ -4,7 +4,9 @@ import { usePublicTournaments } from '@/hooks/use-public'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { PublicTournamentCard, PublicTournamentCardSkeleton } from '@/components/public/public-tournament-card'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { TournamentFormat, TournamentStatus } from '@/types/api'
 
 const formatOptions: Array<TournamentFormat | 'All'> = ['All', 'GROUP_KNOCKOUT', 'SWISS_KNOCKOUT', 'KNOCKOUT']
@@ -24,7 +26,7 @@ const formatLabelShort: Record<string, string> = {
 }
 
 export function TournamentsBrowsePage() {
-  const { data: tournaments, isLoading } = usePublicTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = usePublicTournaments()
   const [rawFormat, setRawFormat] = useUrlParam('format', 'All')
   const [rawStatus, setRawStatus] = useUrlParam('status', 'All')
   const [query, setQuery] = useUrlParam('q', '')
@@ -45,22 +47,22 @@ export function TournamentsBrowsePage() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-6">
       <div>
-        <p className="font-mono text-[10px] uppercase tracking-[.2em] text-ember-600">Plan the season</p>
+        <p className="font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">Plan the season</p>
         <h1 className="mt-2 font-display text-3xl tracking-tight text-court-cream sm:text-4xl">Tournament calendar</h1>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-court-cream/55">
+        <p className="mt-2 max-w-xl text-sm leading-6 text-court-cream/60">
           Everything on court, from first serve to final point. Find the one you care about.
         </p>
       </div>
 
       <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-ink-card p-3 md:flex-row">
-        <label className="flex flex-1 items-center gap-2 rounded-xl bg-ink-card px-3 py-2.5 text-court-cream/45">
+        <label className="flex flex-1 items-center gap-2 rounded-xl bg-ink-card px-3 py-2.5 text-court-cream/60">
           <Search className="size-4" aria-hidden="true" />
           <span className="sr-only">Find a tournament</span>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Find a tournament"
-            className="w-full bg-transparent text-sm text-court-cream outline-none placeholder:text-court-cream/45"
+            className="w-full bg-transparent text-sm text-court-cream outline-none placeholder:text-court-cream/60"
             placeholder="Find a tournament"
           />
         </label>
@@ -82,9 +84,13 @@ export function TournamentsBrowsePage() {
         </div>
       </div>
 
-      <p className="font-mono text-[10px] uppercase tracking-[.16em] text-court-cream/45">
-        {isLoading ? 'Loading…' : `${filtered.length} tournament${filtered.length === 1 ? '' : 's'} found`}
-      </p>
+      {isError && !tournaments ? null : isLoading ? (
+        <Skeleton className="h-3 w-40" />
+      ) : (
+        <p className="font-mono text-[11px] uppercase tracking-[.16em] text-court-cream/60">
+          {filtered.length} tournament{filtered.length === 1 ? '' : 's'} found
+        </p>
+      )}
 
       {isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -92,6 +98,8 @@ export function TournamentsBrowsePage() {
             <PublicTournamentCardSkeleton key={i} />
           ))}
         </div>
+      ) : isError && !tournaments ? (
+        <ErrorState title="Couldn't load tournaments" description="Check your connection and try again." onRetry={() => refetch()} />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={Trophy}
@@ -136,7 +144,7 @@ function FilterSelect<T extends string>({
 }) {
   return (
     <label className="flex min-w-[130px] items-center gap-2 rounded-xl bg-ink-card px-3 py-2 text-[11px] font-bold text-court-cream/60">
-      <span className="font-mono text-[9px] uppercase tracking-[.12em] text-court-cream/45">{label}</span>
+      <span className="font-mono text-[11px] uppercase tracking-[.12em] text-court-cream/60">{label}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as T)}

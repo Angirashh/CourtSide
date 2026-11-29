@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { useApproveOrganiser, usePendingOrganisers, useRejectOrganiser } from '@/hooks/use-auth'
 import { extractErrorMessage } from '@/lib/api/client'
 import { cn, formatDateTime, initials } from '@/lib/utils'
@@ -18,7 +19,7 @@ import { useAuthStore } from '@/stores/auth-store'
 export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
   const isSuperadmin = useAuthStore((s) => s.user?.is_superadmin ?? false)
   const [open, setOpen] = useState(false)
-  const { data: pending } = usePendingOrganisers(isSuperadmin)
+  const { data: pending, isError, refetch } = usePendingOrganisers(isSuperadmin)
   const count = pending?.length ?? 0
 
   if (!isSuperadmin) return null
@@ -29,13 +30,13 @@ export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
         onClick={() => setOpen(true)}
         className={cn(
           'relative flex items-center justify-center rounded-full transition-colors',
-          compact ? 'size-9 bg-white/10 text-court-cream/60' : 'size-9 text-cream-200/70 hover:bg-white/10 hover:text-cream-50'
+          compact ? 'size-11 bg-white/10 text-court-cream/60' : 'size-11 text-cream-200/70 hover:bg-white/10 hover:text-cream-50'
         )}
         aria-label="Pending organiser requests"
       >
         <Bell className="size-4" />
         {count > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-ember-500 text-[9px] font-bold text-ink">
+          <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-ember-500 text-[11px] font-bold text-ink">
             {count > 9 ? '9+' : count}
           </span>
         )}
@@ -45,7 +46,9 @@ export function OrganiserApprovalsBell({ compact }: { compact?: boolean }) {
           <DialogTitle>Organiser requests</DialogTitle>
           <DialogDescription>People waiting to be let into Courtside as an organiser.</DialogDescription>
         </DialogHeader>
-        {count === 0 ? (
+        {isError && !pending ? (
+          <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+        ) : count === 0 ? (
           <EmptyState icon={UserRound} title="Nothing pending" description="New organiser signups will show up here." />
         ) : (
           <div className="space-y-2.5">
@@ -91,7 +94,7 @@ function PendingOrganiserRow({
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-court-cream">{name}</p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-court-cream/45">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-court-cream/60">
           {email && (
             <span className="flex items-center gap-1">
               <Mail className="size-3" /> {email}
@@ -103,7 +106,7 @@ function PendingOrganiserRow({
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-[11px] text-court-cream/35">Requested {formatDateTime(requestedAt)}</p>
+        <p className="mt-0.5 text-[11px] text-court-cream/60">Requested {formatDateTime(requestedAt)}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <ConfirmDialog
@@ -113,7 +116,7 @@ function PendingOrganiserRow({
             <Button
               size="icon"
               variant="outline"
-              className="size-8 border-danger/30 text-danger hover:bg-danger-bg"
+              className="size-11 border-danger/30 text-danger hover:bg-danger-bg"
               disabled={busy}
               aria-label={`Decline ${name}`}
             >
@@ -129,7 +132,7 @@ function PendingOrganiserRow({
         <Button
           size="icon"
           variant="primary"
-          className="size-8"
+          className="size-11"
           disabled={busy}
           loading={approve.isPending}
           onClick={() =>

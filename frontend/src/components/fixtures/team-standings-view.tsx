@@ -2,14 +2,21 @@ import { motion } from 'framer-motion'
 import { Trophy } from 'lucide-react'
 import { usePublicTeamStandings } from '@/hooks/use-public'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { TournamentFormat } from '@/types/api'
 
 export function TeamStandingsView({ tournamentId, format }: { tournamentId: string; format: TournamentFormat }) {
-  const { data, isLoading } = usePublicTeamStandings(tournamentId)
+  const { data, isLoading, isError, refetch } = usePublicTeamStandings(tournamentId)
   const groups = Object.entries(data ?? {})
-  if (format === 'KNOCKOUT' || (!isLoading && groups.length === 0)) {
+  if (format === 'KNOCKOUT') {
     return <EmptyState icon={Trophy} title="No standings table" description="Knockout tournaments are decided by the bracket." />
+  }
+  if (!isLoading && isError && groups.length === 0) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+  }
+  if (!isLoading && groups.length === 0) {
+    return <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
   }
   if (isLoading) {
     return (
@@ -37,7 +44,7 @@ export function TeamStandingsView({ tournamentId, format }: { tournamentId: stri
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
-                <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/55">
+                <tr className="border-b border-white/14 text-left font-sans text-[11px] uppercase tracking-wide text-court-cream/60">
                   {['#', 'Team', 'Ties', 'W', 'D', 'L', 'Game diff', 'Point diff', 'Points'].map((label) => <th key={label} className="px-3 py-2 font-semibold">{label}</th>)}
                 </tr>
               </thead>

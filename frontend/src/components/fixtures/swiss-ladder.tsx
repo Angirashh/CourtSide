@@ -101,7 +101,7 @@ function RoundStepper({
                 ? 'border-ember-500 bg-ember-500 text-ink'
                 : roundComplete[i]
                   ? 'border-ember-500 bg-ember-500 text-ink'
-                  : 'border-white/25 bg-ink text-court-cream/45'
+                  : 'border-white/25 bg-ink text-court-cream/60'
             )}
           >
             {round}

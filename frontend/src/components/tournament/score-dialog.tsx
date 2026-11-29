@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Minus, Plus, Trophy } from 'lucide-react'
+import { Check, Minus, Plus, Trophy, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { useOnlineStatus } from '@/hooks/use-online-status'
 import { useCorrectScore, useSubmitScore } from '@/hooks/use-matches'
 import { useSubmitTeamGameScore } from '@/hooks/use-team-ties'
 import { extractErrorMessage } from '@/lib/api/client'
@@ -54,6 +55,7 @@ export function ScoreDialog({
   const submit = useSubmitScore(tournamentId)
   const correct = useCorrectScore(tournamentId)
   const submitTeam = useSubmitTeamGameScore(tournamentId)
+  const online = useOnlineStatus()
 
   const p1Id = match?.player1_id ?? teamIds?.[0] ?? ''
   const p2Id = match?.player2_id ?? teamIds?.[1] ?? ''
@@ -84,6 +86,10 @@ export function ScoreDialog({
   }
 
   function handleSubmit() {
+    if (!online) {
+      toast.error("You're offline — reconnect to submit this score.")
+      return
+    }
     if (!winnerId) {
       toast.error('Enter the score or tap the winner first.')
       return
@@ -139,12 +145,12 @@ export function ScoreDialog({
             {sets.map((set, idx) => (
               <div key={idx} className="rounded-xl border border-white/10 bg-white/5 p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/45">Set {idx + 1}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Set {idx + 1}</span>
                   {sets.length > 1 && (
                     <button
                       type="button"
                       onClick={() => setSets((prev) => prev.filter((_, i) => i !== idx))}
-                      className="flex size-8 items-center justify-center rounded-full text-court-cream/45 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+                      className="flex size-11 items-center justify-center rounded-full text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
                       aria-label={`Remove set ${idx + 1}`}
                     >
                       <Minus className="size-4" aria-hidden="true" />
@@ -166,7 +172,7 @@ export function ScoreDialog({
           </div>
 
           <div className={cn(correcting && 'pointer-events-none opacity-60')}>
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-court-cream/45">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
               Winner{correcting && ' (locked)'}
             </p>
             <div className="grid grid-cols-2 gap-2.5">
@@ -176,6 +182,13 @@ export function ScoreDialog({
           </div>
         </div>
 
+        {!online && (
+          <p className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-warning">
+            <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+            You&apos;re offline — reconnect to submit this score.
+          </p>
+        )}
+
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" size="lg" className="sm:h-10 sm:text-sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -184,7 +197,7 @@ export function ScoreDialog({
             size="lg"
             className="sm:h-10 sm:text-sm"
             loading={submit.isPending || submitTeam.isPending || correct.isPending}
-            disabled={!winnerId}
+            disabled={!winnerId || !online}
             onClick={handleSubmit}
           >
             <Check className="size-4" />
@@ -242,7 +255,7 @@ function WinnerOption({ label, active, onClick }: { label: string; active: boole
         active ? 'border-ember-500 bg-ember-500/15 shadow-sm' : 'border-white/20'
       )}
     >
-      <Trophy className={cn('size-5', active ? 'text-ember-600' : 'text-court-cream/35')} aria-hidden="true" />
+      <Trophy className={cn('size-5', active ? 'text-ember-500' : 'text-court-cream/60')} aria-hidden="true" />
       <span className={cn('max-w-full truncate text-sm font-bold', active ? 'text-court-cream' : 'text-court-cream/60')}>{label}</span>
     </button>
   )

@@ -1,9 +1,11 @@
 import { useState } from 'react'
+import axios from 'axios'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Check, Copy, Play, Trophy } from 'lucide-react'
 import { useTournament } from '@/hooks/use-tournaments'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton'
 import { RegistrationStatusBadge, TournamentStatusBadge } from '@/components/ui/status-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -57,12 +59,15 @@ function TournamentDetailSkeleton() {
 
 export function TournamentDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const { data: tournament, isLoading } = useTournament(id)
+  const { data: tournament, isLoading, isError, error, refetch } = useTournament(id)
   const lockTie = useLockTeamTie(id ?? '')
   const unlockTie = useUnlockTeamTie(id ?? '')
   const [activeTab, setActiveTab] = useUrlParam('tab', 'fixtures')
 
   if (isLoading) return <TournamentDetailSkeleton />
+  if (isError && !tournament && !(axios.isAxiosError(error) && error.response?.status === 404)) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+  }
   if (!tournament) {
     return <EmptyState icon={Trophy} title="Tournament not found" description="It may have been removed, or you don't have access to it." />
   }
@@ -75,7 +80,7 @@ export function TournamentDetailPage() {
 
   return (
     <div className="space-y-6">
-      <Link to="/organiser" className="inline-flex items-center gap-1.5 text-sm font-semibold text-court-cream/55 underline hover:text-court-cream/85">
+      <Link to="/organiser" className="inline-flex items-center gap-1.5 text-sm font-semibold text-court-cream/60 underline hover:text-court-cream/85">
         <ArrowLeft className="size-4" />
         All tournaments
       </Link>
@@ -87,7 +92,7 @@ export function TournamentDetailPage() {
             <TournamentStatusBadge status={tournament.status} />
             <RegistrationStatusBadge status={tournament.registration_status} />
           </div>
-          <p className="mt-1 flex flex-wrap items-center gap-x-1 text-sm font-medium text-court-cream/55">
+          <p className="mt-1 flex flex-wrap items-center gap-x-1 text-sm font-medium text-court-cream/60">
             <span>
               {tournament.tournament_type === 'TEAM' ? 'Team' : 'Individual'} · {' '}
               {tournament.event_formats
@@ -220,7 +225,7 @@ function CopyTournamentId({ id }: { id: string }) {
         setCopied(true)
         setTimeout(() => setCopied(false), 1500)
       }}
-      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-xs text-court-cream/55 transition-colors hover:bg-white/10 hover:text-court-cream"
+      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-xs text-court-cream/60 transition-colors hover:bg-white/10 hover:text-court-cream"
       title="Copy tournament ID"
       aria-label="Copy tournament ID"
     >
