@@ -50,6 +50,12 @@
      itself. Previously three bare `bg-[#161616]` literals; pulled into a token so they move
      together with the rest of the ink ramp instead of drifting independently. */
   --color-ink-deep: #161616;
+  /* Darker and slightly warmer than --color-ink -- the surface for "featured" cards that need
+     to visually pop against the page background: the sticky next-match bar, tournament cards,
+     a highlighted "next up" fixture row, and the about page's value-prop panels. Always paired
+     with an ember-colored border/accent. Previously twelve bare `bg-[#100C0B]` (and matching
+     ring-/gradient-stop) literals; pulled into a token for the same reason as ink-deep above. */
+  --color-ink-feature: #100C0B;
   --color-court-cream: #f7f3eb;
   /* Dedicated "this is live right now" green -- deliberately NOT the ember brand accent, so a
      genuinely live tournament/match/court reads as a distinct, unmistakable state rather than

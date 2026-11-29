@@ -598,8 +598,8 @@ function CourtQueuePanel({ queue }: { queue: PublicCourtQueue }) {
     <div
       className={cn(
         'rounded-2xl border border-white/15 border-l-[3px] p-3 shadow-lg shadow-black/40 transition-transform hover:-translate-y-0.5',
-        'bg-[#100C0B]',
-        live ? 'border-l-[#ff5722]' : 'border-l-white/15'
+        'bg-ink-feature',
+        live ? 'border-l-ember-500' : 'border-l-white/15'
       )}
     >
       <div className="flex flex-wrap items-center gap-2">

@@ -49,7 +49,7 @@ export function NextMatchBar({ tournamentId, className }: { tournamentId: string
   return (
     <NextMatchBarContent
       nextMatch={nextMatch}
-      className={cn('animate-fade-up rounded-xl border border-ember-500/25 bg-[#100C0B] px-3.5 py-2.5', className)}
+      className={cn('animate-fade-up rounded-xl border border-ember-500/25 bg-ink-feature px-3.5 py-2.5', className)}
     />
   )
 }

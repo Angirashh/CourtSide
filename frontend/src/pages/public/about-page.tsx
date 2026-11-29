@@ -198,7 +198,7 @@ function CompetitorTrackCard({
   unknown?: boolean
 }) {
   return (
-    <div className="relative flex min-h-[230px] flex-col overflow-hidden rounded-lg border border-white/10 border-b-4 border-b-ember-500 bg-[#100C0B] p-5 text-court-cream sm:p-6">
+    <div className="relative flex min-h-[230px] flex-col overflow-hidden rounded-lg border border-white/10 border-b-4 border-b-ember-500 bg-ink-feature p-5 text-court-cream sm:p-6">
       <div className="pointer-events-none absolute -bottom-10 -right-8 h-40 w-px skew-x-[-20deg] bg-ember-500/20" />
 
       <div className="relative flex size-11 shrink-0 items-center justify-center rounded-lg bg-ember-500 text-ink">
