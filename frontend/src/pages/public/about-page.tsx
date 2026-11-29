@@ -5,13 +5,15 @@ import type { LucideIcon } from 'lucide-react'
 import { usePublicHubStats, usePublicTournaments } from '@/hooks/use-public'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 
 const BadmintonCourt3D = lazy(() => import('@/components/three/badminton-court-3d'))
 
 export function AboutPage() {
-  const { data: tournaments } = usePublicTournaments()
-  const { data: stats, isLoading: statsLoading } = usePublicHubStats()
+  const { data: tournaments, isError: tournamentsErrorFlag } = usePublicTournaments()
+  const tournamentsError = tournamentsErrorFlag && !tournaments
+  const { data: stats, isLoading: statsLoading, isError: statsError, refetch: refetchStats } = usePublicHubStats()
   const [spinning, setSpinning] = useState(true)
 
   const categoryCounts = {
@@ -77,6 +79,15 @@ export function AboutPage() {
               ))}
             </div>
           </div>
+        ) : statsError && !stats ? (
+          <div className="relative mx-4 mb-4 sm:mx-6 sm:mb-6 lg:mx-10 lg:mb-8">
+            <ErrorState
+              title="Couldn't load community stats"
+              description="Check your connection and try again."
+              onRetry={() => refetchStats()}
+              className="py-8"
+            />
+          </div>
         ) : (
           stats && (
             <div className="relative mx-4 mb-4 rounded-lg border border-ember-500/40 bg-ink-card px-4 py-7 sm:mx-6 sm:mb-6 sm:px-6 sm:py-8 lg:mx-10 lg:mb-8 lg:px-10">
@@ -111,24 +122,28 @@ export function AboutPage() {
             title="Corporate"
             description="Colleagues off the clock. Rivals on the court."
             count={categoryCounts.CORPORATE}
+            unknown={tournamentsError}
           />
           <CompetitorTrackCard
             icon={GraduationCap}
             title="College"
             description="Campus pride. Match-point energy."
             count={categoryCounts.COLLEGE}
+            unknown={tournamentsError}
           />
           <CompetitorTrackCard
             icon={Award}
             title="Juniors"
             description="Small beginnings. Big ambitions."
             count={categoryCounts.JUNIOR}
+            unknown={tournamentsError}
           />
           <CompetitorTrackCard
             icon={Handshake}
             title="Friendly"
             description="Good company. Even better rallies."
             count={categoryCounts.FRIENDLY}
+            unknown={tournamentsError}
           />
         </div>
       </section>
@@ -174,11 +189,13 @@ function CompetitorTrackCard({
   title,
   description,
   count,
+  unknown,
 }: {
   icon: LucideIcon
   title: string
   description: string
   count: number
+  unknown?: boolean
 }) {
   return (
     <div className="relative flex min-h-[230px] flex-col overflow-hidden rounded-lg border border-white/10 border-b-4 border-b-ember-500 bg-[#100C0B] p-5 text-court-cream sm:p-6">
@@ -190,7 +207,9 @@ function CompetitorTrackCard({
       <h3 className="relative mt-5 font-display text-2xl leading-none text-court-cream">{title}</h3>
       <p className="relative mt-2 font-sans text-sm leading-relaxed text-court-cream/55">{description}</p>
       <p className="relative mt-auto pt-6 font-sans text-xs font-bold uppercase tracking-wide text-ember-500">
-        {count} tournament{count === 1 ? '' : 's'}
+        {/* A real 0 is worth saying; a 0 that's actually "we couldn't fetch this" isn't -- avoid
+            telling the visitor a track is empty when it's actually just offline. */}
+        {unknown ? 'Tournament count unavailable' : `${count} tournament${count === 1 ? '' : 's'}`}
       </p>
     </div>
   )

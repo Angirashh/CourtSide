@@ -4,6 +4,7 @@ import { usePublicTournaments } from '@/hooks/use-public'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { PublicTournamentCard, PublicTournamentCardSkeleton } from '@/components/public/public-tournament-card'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Button } from '@/components/ui/button'
 import type { TournamentFormat, TournamentStatus } from '@/types/api'
 
@@ -24,7 +25,7 @@ const formatLabelShort: Record<string, string> = {
 }
 
 export function TournamentsBrowsePage() {
-  const { data: tournaments, isLoading } = usePublicTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = usePublicTournaments()
   const [rawFormat, setRawFormat] = useUrlParam('format', 'All')
   const [rawStatus, setRawStatus] = useUrlParam('status', 'All')
   const [query, setQuery] = useUrlParam('q', '')
@@ -82,9 +83,11 @@ export function TournamentsBrowsePage() {
         </div>
       </div>
 
-      <p className="font-mono text-[10px] uppercase tracking-[.16em] text-court-cream/45">
-        {isLoading ? 'Loading…' : `${filtered.length} tournament${filtered.length === 1 ? '' : 's'} found`}
-      </p>
+      {!(isError && !tournaments) && (
+        <p className="font-mono text-[10px] uppercase tracking-[.16em] text-court-cream/45">
+          {isLoading ? 'Loading…' : `${filtered.length} tournament${filtered.length === 1 ? '' : 's'} found`}
+        </p>
+      )}
 
       {isLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -92,6 +95,8 @@ export function TournamentsBrowsePage() {
             <PublicTournamentCardSkeleton key={i} />
           ))}
         </div>
+      ) : isError && !tournaments ? (
+        <ErrorState title="Couldn't load tournaments" description="Check your connection and try again." onRetry={() => refetch()} />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={Trophy}

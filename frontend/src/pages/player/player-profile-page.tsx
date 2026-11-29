@@ -5,6 +5,7 @@ import { ArrowRight, CalendarDays, LogOut, MapPin, Trophy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { FieldError, Label, PhoneInput } from '@/components/ui/input'
 import { TournamentStatusBadge } from '@/components/ui/status-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -136,9 +137,9 @@ function LoggedOutView() {
 function LoggedInView() {
   const user = useAuthStore((s) => s.user)
   const clearSession = useAuthStore((s) => s.clearSession)
-  const { data: registrations, isLoading } = useMyRegistrations(true)
-  const { data: tournaments, isLoading: tournamentsLoading } = usePublicTournaments()
-  const { data: athleteProfile, isLoading: athleteLoading } = useMyAthleteProfile(true)
+  const { data: registrations, isLoading, isError: registrationsError, refetch: refetchRegistrations } = useMyRegistrations(true)
+  const { data: tournaments, isLoading: tournamentsLoading, isError: tournamentsError, refetch: refetchTournaments } = usePublicTournaments()
+  const { data: athleteProfile, isLoading: athleteLoading, isError: athleteError, refetch: refetchAthlete } = useMyAthleteProfile(true)
   const [editingProfile, setEditingProfile] = useState(false)
 
   const registeredIds = new Set((registrations ?? []).map((r) => r.tournament_id))
@@ -176,6 +177,8 @@ function LoggedInView() {
 
       {athleteLoading ? (
         <CareerStatsSectionSkeleton />
+      ) : athleteError && !athleteProfile ? (
+        <ErrorState title="Couldn't load your stats" description="Check your connection and try again." onRetry={() => refetchAthlete()} />
       ) : athleteProfile && athleteProfile.tournaments_played > 0 ? (
         <Tabs defaultValue="ALL">
           <TabsList>
@@ -207,6 +210,8 @@ function LoggedInView() {
             <TournamentCardSkeleton />
             <TournamentCardSkeleton />
           </div>
+        ) : registrationsError && !registrations ? (
+          <ErrorState title="Couldn't load your registrations" description="Check your connection and try again." onRetry={() => refetchRegistrations()} />
         ) : upcomingRegistrations.length === 0 ? (
           <EmptyState icon={Trophy} title="No upcoming registrations" description="Join a tournament below to get started." />
         ) : (
@@ -245,6 +250,8 @@ function LoggedInView() {
             <TournamentCardSkeleton />
             <TournamentCardSkeleton />
           </div>
+        ) : tournamentsError && !tournaments ? (
+          <ErrorState title="Couldn't load open tournaments" description="Check your connection and try again." onRetry={() => refetchTournaments()} />
         ) : joinable.length === 0 ? (
           <EmptyState icon={Trophy} title="Nothing open right now" description="Check back once a new tournament opens registration." />
         ) : (

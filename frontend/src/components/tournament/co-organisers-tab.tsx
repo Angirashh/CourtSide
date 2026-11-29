@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { FieldError, Input, Label } from '@/components/ui/input'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { useAddCoOrganiser, useCoOrganisers, useRemoveCoOrganiser } from '@/hooks/use-co-organisers'
 import { extractErrorMessage } from '@/lib/api/client'
@@ -21,7 +22,7 @@ const addSchema = z.object({
 })
 
 export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
-  const { data: coOrganisers, isLoading } = useCoOrganisers(tournamentId)
+  const { data: coOrganisers, isLoading, isError, refetch } = useCoOrganisers(tournamentId)
   const [open, setOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<CoOrganiser | null>(null)
   const add = useAddCoOrganiser(tournamentId)
@@ -104,6 +105,8 @@ export function CoOrganisersTab({ tournamentId }: { tournamentId: string }) {
             </Card>
           ))}
         </div>
+      ) : isError && !coOrganisers ? (
+        <ErrorState title="Couldn't load co-organisers" description="Check your connection and try again." onRetry={() => refetch()} />
       ) : !coOrganisers || coOrganisers.length === 0 ? (
         <EmptyState
           icon={Users}

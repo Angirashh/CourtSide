@@ -9,6 +9,7 @@ import { useMarkNoResult, useStartMatch } from '@/hooks/use-matches'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Card } from '@/components/ui/card'
@@ -94,7 +95,7 @@ export function OperatorMatchesPage() {
   const { id } = useParams<{ id: string }>()
   const scopedTournamentId = useAuthStore((s) => s.tournamentId)
   const tournamentId = id ?? scopedTournamentId
-  const { data: tournament, isLoading } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
+  const { data: tournament, isLoading, isError, refetch } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
   const startMatch = useStartMatch(tournamentId ?? '')
   const markNoResult = useMarkNoResult(tournamentId ?? '')
   const [scoreTarget, setScoreTarget] = useState<{ match: Match; correcting: boolean } | null>(null)
@@ -117,6 +118,15 @@ export function OperatorMatchesPage() {
   const [pendingScoreId, setPendingScoreId] = useState<string | null>(null)
 
   if (isLoading) return <OperatorMatchesSkeleton />
+  if (isError && !tournament) {
+    return (
+      <ErrorState
+        title="Couldn't load this tournament"
+        description="Check your connection and try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
   if (!tournament) {
     return <EmptyState icon={Swords} title="No tournament found" description="Check that you have access to this tournament." />
   }

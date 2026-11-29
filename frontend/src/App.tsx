@@ -3,6 +3,7 @@ import { RouterProvider } from 'react-router-dom'
 import { MotionConfig } from 'framer-motion'
 import { Toaster } from 'sonner'
 import { router } from '@/routes/router'
+import { AppErrorBoundary } from '@/components/app-error-boundary'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -17,9 +18,11 @@ const queryClient = new QueryClient({
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <MotionConfig reducedMotion="user">
-        <RouterProvider router={router} />
-      </MotionConfig>
+      <AppErrorBoundary>
+        <MotionConfig reducedMotion="user">
+          <RouterProvider router={router} />
+        </MotionConfig>
+      </AppErrorBoundary>
       <Toaster
         position="top-center"
         toastOptions={{

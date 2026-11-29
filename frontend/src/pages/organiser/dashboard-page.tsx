@@ -5,13 +5,14 @@ import { useTournaments } from '@/hooks/use-tournaments'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { TournamentStatusBadge } from '@/components/ui/status-badge'
 import { formatLabel, formatPlainDate } from '@/lib/utils'
 import type { Tournament } from '@/types/api'
 
 export function DashboardPage() {
-  const { data: tournaments, isLoading } = useTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = useTournaments()
 
   return (
     <div className="space-y-7">
@@ -34,6 +35,12 @@ export function DashboardPage() {
             <TournamentCardSkeleton key={i} />
           ))}
         </div>
+      ) : isError && !tournaments ? (
+        <ErrorState
+          title="Couldn't load your tournaments"
+          description="Check your connection and try again."
+          onRetry={() => refetch()}
+        />
       ) : !tournaments?.length ? (
         <EmptyState
           icon={Trophy}

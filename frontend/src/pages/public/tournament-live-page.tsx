@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, GitBranch, MapPin, Network, Repeat, Swords, Trophy, UserX, Users } from 'lucide-react'
+import axios from 'axios'
 import { useLiveTournamentEvents, usePublicStandings, usePublicTournament } from '@/hooks/use-public'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useMyRegistrations } from '@/hooks/use-player-auth'
@@ -9,6 +10,7 @@ import { useSelfRegister } from '@/hooks/use-players'
 import { useAuthStore } from '@/stores/auth-store'
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -90,8 +92,8 @@ function TournamentLiveSkeleton() {
 
 export function TournamentLivePage() {
   const { id } = useParams<{ id: string }>()
-  const { data: tournament, isLoading } = usePublicTournament(id)
-  const { data: standings } = usePublicStandings(id)
+  const { data: tournament, isLoading, isError, error, refetch } = usePublicTournament(id)
+  const { data: standings, isError: standingsError, refetch: refetchStandings } = usePublicStandings(id)
   // Skip (or drop) the SSE connection once the tournament is COMPLETED -- nothing can change it
   // further, so there's nothing left to push. Defaults to connected while status is still
   // unknown (tournament not loaded yet) so live/upcoming tournaments connect immediately.
@@ -134,6 +136,9 @@ export function TournamentLivePage() {
   }
 
   if (isLoading) return <TournamentLiveSkeleton />
+  if (isError && !tournament && !(axios.isAxiosError(error) && error.response?.status === 404)) {
+    return <ErrorState description="Check your connection and try again." onRetry={() => refetch()} />
+  }
   if (!tournament) {
     return <EmptyState icon={Trophy} title="Tournament not found" description="It may have been removed, or the link is off." />
   }
@@ -336,7 +341,9 @@ export function TournamentLivePage() {
                             <Eyebrow>Group stage</Eyebrow>
                             <h2 className="font-display text-2xl leading-none text-court-cream">Standings at a glance</h2>
                           </div>
-                          {groupEntries.length > 0 ? (
+                          {standingsError && groupEntries.length === 0 ? (
+                            <ErrorState description="Check your connection and try again." onRetry={() => refetchStandings()} />
+                          ) : groupEntries.length > 0 ? (
                             <PublicStandingsTable title={groupEntries[0][0]} rows={groupEntries[0][1].slice(0, 5)} />
                           ) : (
                             <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
@@ -385,6 +392,8 @@ export function TournamentLivePage() {
                 ) : (
                   <GroupStandingsTable title="Standings" rows={roundRobinRows} qualifySlots={0} />
                 )
+              ) : standingsError && groupEntries.length === 0 ? (
+                <ErrorState description="Check your connection and try again." onRetry={() => refetchStandings()} />
               ) : groupEntries.length === 0 ? (
                 <EmptyState icon={Trophy} title="No standings yet" description="Standings appear once matches are completed." />
               ) : (

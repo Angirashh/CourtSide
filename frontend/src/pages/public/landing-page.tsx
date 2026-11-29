@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card'
 import { Carousel } from '@/components/ui/carousel'
 import { Countdown } from '@/components/ui/countdown'
 import { EmptyState } from '@/components/ui/empty-state'
+import { ErrorState } from '@/components/ui/error-state'
 import { VsBadge } from '@/components/ui/vs-badge'
 import { NextMatchBar } from '@/components/public/sticky-next-match-bar'
 import { PublicTournamentCard, PublicTournamentCardSkeleton } from '@/components/public/public-tournament-card'
@@ -20,7 +21,7 @@ import { cn, countdownTarget, formatPlainDate, formatPlainWeekday, formatTime, p
 import type { PublicCourtQueue, PublicTournamentSummary } from '@/types/api'
 
 export function LandingPage() {
-  const { data: tournaments, isLoading } = usePublicTournaments()
+  const { data: tournaments, isLoading, isError, refetch } = usePublicTournaments()
 
   const live = tournaments?.filter((t) => t.status === 'IN_PROGRESS') ?? []
   const upcoming = (tournaments ?? [])
@@ -67,6 +68,18 @@ export function LandingPage() {
             ))}
           </div>
         </section>
+      </div>
+    )
+  }
+
+  if (isError && !tournaments) {
+    return (
+      <div className="mx-auto max-w-[1400px] py-10">
+        <ErrorState
+          title="Couldn't load tournaments"
+          description="Check your connection and try again."
+          onRetry={() => refetch()}
+        />
       </div>
     )
   }
