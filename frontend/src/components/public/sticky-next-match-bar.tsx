@@ -29,7 +29,7 @@ export function StickyNextMatchBar() {
   return (
     <NextMatchBarContent
       nextMatch={nextMatch}
-      className="sticky top-16 z-20 border-b border-ember-500/25 bg-ink/97 px-4 py-2.5 backdrop-blur-sm sm:px-6 lg:top-[72px] lg:px-10"
+      className="sticky top-16 z-sticky border-b border-ember-500/25 bg-ink/97 px-4 py-2.5 backdrop-blur-sm sm:px-6 lg:top-[72px] lg:px-10"
     />
   )
 }

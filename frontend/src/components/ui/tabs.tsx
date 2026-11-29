@@ -60,7 +60,7 @@ export const TabsTrigger = React.forwardRef<
       {isActive && groupId && (
         <motion.span
           layoutId={`${groupId}-pill`}
-          className="absolute inset-0 -z-10 rounded-full bg-navy-900 shadow-sm"
+          className="absolute inset-0 -z-base rounded-full bg-navy-900 shadow-sm"
           transition={{ type: 'spring', stiffness: 420, damping: 34 }}
         />
       )}

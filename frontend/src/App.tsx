@@ -38,6 +38,7 @@ export default function App() {
       </AppErrorBoundary>
       <Toaster
         position="top-center"
+        style={{ zIndex: 'var(--z-toast)' }}
         toastOptions={{
           style: {
             background: 'var(--color-ink-card)',

@@ -29,7 +29,7 @@ export function AppShell() {
     <div className="min-h-svh bg-paper text-court-cream">
       <SkipToContent />
       {/* Desktop sidebar */}
-      <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-64 lg:flex-col">
+      <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-nav lg:flex lg:w-64 lg:flex-col">
         <div className="flex grow flex-col gap-y-6 bg-atmosphere px-6 py-8">
           <div className="flex items-center justify-between gap-2">
             <Brand />
@@ -57,8 +57,8 @@ export function AppShell() {
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                       />
                     )}
-                    <item.icon className="relative z-10 size-6" />
-                    <span className="relative z-10">{item.label}</span>
+                    <item.icon className="relative z-base size-6" />
+                    <span className="relative z-base">{item.label}</span>
                   </>
                 )}
               </NavLink>
@@ -69,7 +69,7 @@ export function AppShell() {
       </div>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
+      <header className="sticky top-0 z-nav flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
         <Brand compact />
         <div className="flex items-center gap-2">
           <OrganiserApprovalsBell compact />
@@ -90,7 +90,7 @@ export function AppShell() {
       </main>
 
       {/* Mobile bottom nav */}
-      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col lg:hidden">
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col lg:hidden">
         <OfflineBanner />
         <nav
           aria-label="Main navigation"
@@ -118,8 +118,8 @@ export function AppShell() {
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     />
                   )}
-                  <item.icon className="relative z-10 size-5" />
-                  <span className="relative z-10">{item.label}</span>
+                  <item.icon className="relative z-base size-5" />
+                  <span className="relative z-base">{item.label}</span>
                 </>
               )}
             </NavLink>

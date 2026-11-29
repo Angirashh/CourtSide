@@ -51,7 +51,7 @@ function BottomNav() {
   const isPlayer = useAuthStore((s) => s.user?.role === 'PLAYER')
 
   return (
-    <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col lg:hidden">
+    <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col lg:hidden">
       <OfflineBanner />
       <nav
         className="border-t border-white/10 bg-ink/96 backdrop-blur-sm"
@@ -86,9 +86,9 @@ function BottomNav() {
                           transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                         />
                       )}
-                      <item.icon className="relative z-10 size-5" />
+                      <item.icon className="relative z-base size-5" />
                       {showSignedOut && (
-                        <span className="absolute -right-0.5 -top-0.5 z-10 size-2.5 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
+                        <span className="absolute -right-0.5 -top-0.5 z-base size-2.5 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
                       )}
                     </span>
                     {showSignedOut ? 'Sign in' : item.label}
@@ -162,7 +162,7 @@ function Sidebar() {
   const isPlayer = useAuthStore((s) => s.user?.role === 'PLAYER')
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-50 hidden w-64 flex-col bg-navy-900 px-5 py-6 text-cream-50 lg:flex">
+    <aside className="fixed inset-y-0 left-0 z-nav hidden w-64 flex-col bg-navy-900 px-5 py-6 text-cream-50 lg:flex">
       <Brand />
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
@@ -194,7 +194,7 @@ function Sidebar() {
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     />
                   )}
-                  <span className="relative z-10 flex">
+                  <span className="relative z-base flex">
                     <item.icon className="size-6" />
                     {showSignedOut && (
                       <span
@@ -206,7 +206,7 @@ function Sidebar() {
                       />
                     )}
                   </span>
-                  <span className="relative z-10">{showSignedOut ? 'Sign in' : item.label}</span>
+                  <span className="relative z-base">{showSignedOut ? 'Sign in' : item.label}</span>
                 </>
               )}
             </NavLink>
@@ -222,7 +222,7 @@ function Topbar() {
   const liveCount = (tournaments ?? []).filter((t) => t.status === 'IN_PROGRESS').length
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-white/10 bg-ink/96 px-4 backdrop-blur-sm sm:px-6 lg:h-[72px] lg:px-10">
+    <header className="sticky top-0 z-nav flex h-16 items-center justify-between border-b border-white/10 bg-ink/96 px-4 backdrop-blur-sm sm:px-6 lg:h-[72px] lg:px-10">
       <NavLink to="/" className="flex items-end lg:hidden" aria-label="Courtside home">
         <BrandMark />
         <BrandWordmark size={26} className="-ml-2.5" />

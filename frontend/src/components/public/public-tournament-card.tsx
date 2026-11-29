@@ -57,7 +57,7 @@ export function PublicTournamentCard({ tournament, delayMs = 0 }: { tournament: 
       className="group block h-full animate-fade-up active:scale-[0.98]"
       style={{ animationDelay: `${delayMs}ms` }}
     >
-      <Card className="relative flex h-full flex-col overflow-hidden bg-ink-feature p-0 transition-[transform,border-color,box-shadow] duration-300 group-hover:-translate-y-1 group-hover:border-ember-300/60 group-hover:shadow-lg group-hover:shadow-navy-900/10">
+      <Card className="relative flex h-full flex-col overflow-hidden bg-ink-feature p-0 transition-[transform,border-color,box-shadow] duration-slow group-hover:-translate-y-1 group-hover:border-ember-300/60 group-hover:shadow-lg group-hover:shadow-navy-900/10">
         <div className="relative min-h-32 shrink-0 bg-[url('/images/hero-rackets.jpg')] bg-cover bg-center">
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_65%_55%_at_50%_-10%,rgba(255,101,56,0.18),transparent_65%)]" />
           <div className="absolute inset-0 bg-gradient-to-t from-ink-feature via-ink-feature/70 to-ink-feature/15" />

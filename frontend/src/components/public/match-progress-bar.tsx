@@ -14,7 +14,7 @@ export function MatchProgressBar({ completed, total, className }: { completed: n
       </div>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/10">
         <div
-          className="absolute inset-y-0 left-0 w-full origin-left rounded-full bg-ember-500 transition-transform duration-500"
+          className="absolute inset-y-0 left-0 w-full origin-left rounded-full bg-ember-500 transition-transform duration-slower"
           style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>

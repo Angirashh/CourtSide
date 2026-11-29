@@ -15,7 +15,7 @@ export function OperatorShell() {
     <div className="min-h-svh bg-paper text-court-cream">
       <SkipToContent />
       <header
-        className="sticky top-0 z-30 flex items-center justify-between border-b border-white/10 bg-atmosphere px-4 py-3.5 shadow-sm"
+        className="sticky top-0 z-nav flex items-center justify-between border-b border-white/10 bg-atmosphere px-4 py-3.5 shadow-sm"
         style={{ paddingTop: 'max(0.875rem, env(safe-area-inset-top))' }}
       >
         <div>

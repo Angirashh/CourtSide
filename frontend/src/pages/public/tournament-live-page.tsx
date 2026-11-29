@@ -259,7 +259,7 @@ export function TournamentLivePage() {
         </div>
         {/* Fades the hero's grey floor out into the page's black background instead of
             cutting off on a hard edge. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-10 bg-gradient-to-b from-transparent to-ink" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-10 bg-gradient-to-b from-transparent to-ink" />
       </section>
 
       <div className="mx-auto max-w-[680px] space-y-5">

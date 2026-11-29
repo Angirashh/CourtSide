@@ -37,7 +37,7 @@ export function OfflineBanner({ className }: { className?: string }) {
       role="status"
       aria-live="polite"
       className={cn(
-        'flex animate-fade-in items-center justify-center gap-2 border-t px-4 py-2 text-center text-xs font-semibold',
+        'relative z-banner flex animate-fade-in items-center justify-center gap-2 border-t px-4 py-2 text-center text-xs font-semibold',
         online ? 'border-success/30 bg-success-bg text-success' : 'border-warning/30 bg-ink-card text-warning',
         className
       )}

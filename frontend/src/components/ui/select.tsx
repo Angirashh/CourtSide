@@ -38,7 +38,7 @@ export function SelectContent({
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         className={cn(
-          'z-50 overflow-hidden rounded-xl border border-white/10 bg-ink-card shadow-xl shadow-navy-950/10 animate-scale-in',
+          'z-modal overflow-hidden rounded-xl border border-white/10 bg-ink-card shadow-xl shadow-navy-950/10 animate-scale-in',
           className
         )}
         position="popper"

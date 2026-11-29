@@ -278,7 +278,7 @@ export function OperatorMatchesPage() {
         )}
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
         <OfflineBanner />
         <nav
           className="border-t border-white/10 bg-ink/95 backdrop-blur"
@@ -439,7 +439,7 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
           />
         )}
       </div>
-      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
+      <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
         <OfflineBanner />
         <nav
           className="border-t border-white/10 bg-ink/95 backdrop-blur"
