@@ -101,7 +101,7 @@ function RoleTab({ active, onClick, icon: Icon, label }: { active: boolean; onCl
       onClick={onClick}
       className={cn(
         'flex items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-bold transition-[background-color,color,box-shadow]',
-        active ? 'bg-ember-500 text-ink shadow-sm' : 'text-cream-200/50 hover:text-cream-100'
+        active ? 'bg-ember-500 text-ink shadow-sm' : 'text-cream-200/60 hover:text-cream-100'
       )}
     >
       <Icon className="size-3.5" aria-hidden="true" />

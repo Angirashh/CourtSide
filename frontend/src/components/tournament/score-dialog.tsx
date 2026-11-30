@@ -190,12 +190,12 @@ export function ScoreDialog({
         )}
 
         <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="ghost" size="lg" className="sm:h-10 sm:text-sm" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" size="lg" className="sm:text-sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button
             size="lg"
-            className="sm:h-10 sm:text-sm"
+            className="sm:text-sm"
             loading={submit.isPending || submitTeam.isPending || correct.isPending}
             disabled={!winnerId || !online}
             onClick={handleSubmit}

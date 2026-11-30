@@ -41,7 +41,7 @@ export function AboutPage() {
               <br />
               <span className="text-ember-500">Your game.</span>
             </h1>
-            <p className="mt-4 font-mono text-xs uppercase tracking-[.14em] text-white/50">
+            <p className="mt-4 font-mono text-xs uppercase tracking-[.14em] text-white/60">
               Play more. Track everything.
             </p>
             <Button asChild size="lg" className="pointer-events-auto mt-6 w-fit">

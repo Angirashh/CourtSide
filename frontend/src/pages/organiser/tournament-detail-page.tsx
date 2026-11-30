@@ -116,7 +116,7 @@ export function TournamentDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          {!setupOnly && <Link to={`/organiser/${tournament.id}/operate`} className="inline-flex h-10 items-center gap-2 rounded-lg bg-ember-500 px-4 text-sm font-bold text-navy-950 shadow-sm transition-colors hover:bg-ember-400">
+          {!setupOnly && <Link to={`/organiser/${tournament.id}/operate`} className="inline-flex h-11 items-center gap-2 rounded-lg bg-ember-500 px-4 text-sm font-bold text-navy-950 shadow-sm transition-colors hover:bg-ember-400">
             <Play className="size-4" />
             Operate tournament
           </Link>}

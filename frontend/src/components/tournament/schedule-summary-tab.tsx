@@ -185,16 +185,16 @@ function CourtScheduleCard({
         <div className="flex items-center gap-2 text-cream-50">
           <MapPin className="size-4 text-ember-400" aria-hidden="true" />
           <span className="font-display text-sm ">{court.name}</span>
-          <span className="text-[11px] font-medium text-cream-200/50">{formatCurrency(court.hourly_rate)}/hr</span>
+          <span className="text-[11px] font-medium text-cream-200/60">{formatCurrency(court.hourly_rate)}/hr</span>
         </div>
         {booking && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-semibold text-cream-200/70">
             <span>
               Booked {formatTime(booking.booked_from)} – {formatTime(booking.booked_until)}
             </span>
-            <span className="text-cream-200/40">·</span>
+            <span className="text-cream-200/60">·</span>
             <span>{booking.billed_hours}h billed</span>
-            <span className="text-cream-200/40">·</span>
+            <span className="text-cream-200/60">·</span>
             <span className="text-ember-400">{formatCurrency(booking.court_cost)}</span>
           </div>
         )}

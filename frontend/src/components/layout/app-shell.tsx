@@ -155,7 +155,7 @@ function UserFooter({ name, role, onLogout }: { name?: string; role?: string; on
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-cream-50">{name ?? 'Organiser'}</p>
-        <p className="text-[11px] uppercase tracking-wide text-cream-200/50">{role}</p>
+        <p className="text-[11px] uppercase tracking-wide text-cream-200/60">{role}</p>
       </div>
       <button
         onClick={onLogout}

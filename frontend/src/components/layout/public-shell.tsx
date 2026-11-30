@@ -170,7 +170,7 @@ function Sidebar() {
       </div>
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
-        <p className="mb-3 px-3 font-mono text-[11px] uppercase tracking-[.18em] text-cream-200/40">Navigate</p>
+        <p className="mb-3 px-3 font-mono text-[11px] uppercase tracking-[.18em] text-cream-200/60">Navigate</p>
         {publicNav.map((item) => {
           const showSignedOut = item.isProfile && !isPlayer
           return (

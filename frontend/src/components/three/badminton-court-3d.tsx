@@ -14,7 +14,7 @@ const SHORT_SERVICE_Z = 1.98
 const LONG_SERVICE_Z = HALF_LENGTH - 0.76
 const LINE_THICKNESS = 0.05
 const LINE_Y = 0.02
-const LINE_COLOR = '#ff6538'
+const LINE_COLOR = '#ff6538' // design-allow: WebGL can't read CSS variables; mirrors --color-ember-500
 const NET_HEIGHT = 1.55
 
 type LineSpec = { position: [number, number, number]; size: [number, number] }
@@ -60,16 +60,16 @@ function Net() {
     <group position={[0, 0, 0]}>
       <mesh position={[0, NET_HEIGHT / 2, 0]}>
         <planeGeometry args={[WIDTH + 0.1, NET_HEIGHT]} />
-        <meshStandardMaterial color="#e9e8e3" transparent opacity={0.22} side={2} />
+        <meshStandardMaterial color="#e9e8e3" transparent opacity={0.22} side={2} /> {/* design-allow: WebGL material colour, mirrors a palette token */}
       </mesh>
       <mesh position={[0, NET_HEIGHT, 0]}>
         <boxGeometry args={[WIDTH + 0.1, 0.04, 0.02]} />
-        <meshBasicMaterial color="#f7f3eb" toneMapped={false} />
+        <meshBasicMaterial color="#f7f3eb" toneMapped={false} /> {/* design-allow: WebGL material colour, mirrors a palette token */}
       </mesh>
       {[-1, 1].map((side) => (
         <mesh key={side} position={[side * (HALF_WIDTH + 0.1), NET_HEIGHT / 2, 0]}>
           <cylinderGeometry args={[0.04, 0.04, NET_HEIGHT, 12]} />
-          <meshStandardMaterial color="#ff6538" />
+          <meshStandardMaterial color={LINE_COLOR} />
         </mesh>
       ))}
     </group>
@@ -80,7 +80,7 @@ function Floor() {
   return (
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
       <planeGeometry args={[WIDTH + 3, LENGTH + 3]} />
-      <meshStandardMaterial color="#1b1f24" />
+      <meshStandardMaterial color="#1b1f24" /> {/* design-allow: WebGL material colour, mirrors a palette token */}
     </mesh>
   )
 }

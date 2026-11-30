@@ -2,5 +2,19 @@
   "enabledPlugins": {
     "brag@brag": true,
     "small-business@anthropic-plugin-directory": true
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/frontend/scripts/check-design.mjs\" --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }

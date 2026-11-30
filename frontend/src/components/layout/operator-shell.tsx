@@ -26,7 +26,7 @@ export function OperatorShell() {
               <BrandMark size={32} />
               <BrandWordmark size={23} className="-ml-2.5" />
             </div>
-            <p className="mt-0.5 text-[11px] text-cream-200/50">{user?.name}</p>
+            <p className="mt-0.5 text-[11px] text-cream-200/60">{user?.name}</p>
           </div>
           <div className="flex items-center gap-2">
             <HighContrastToggle />
