@@ -271,39 +271,15 @@ def _build_group_template_matches(
     for pool_matches in group_fixtures.values():
         template_matches.extend(pool_matches)
 
-    # 2. Dynamic Knockout Stages (Top 2 from each pool advance)
+    # 2. Dynamic Knockout Stage (Top 2 from each pool advance) — same bracket builder the
+    # standalone KNOCKOUT format uses, so round-1 seeding and later-round bracket-tree
+    # adjacency both work the same way for a post-group bracket as for a pure knockout one.
     num_advancing = num_groups * 2
     current_field = [
         EnginePlayer(id=f"TBD_Seed_{i}", name=f"TBD Seed {i}", seed=i)
         for i in range(1, num_advancing + 1)
     ]
-
-    round_num = 1
-    while len(current_field) > 1:
-        ko_matches = engine.generate_knockout_stage(current_field)
-        next_round_players = []
-        match_idx = 1
-
-        for m in ko_matches:
-            m.round_num = round_num
-
-            if m.is_bye:
-                advancing_id = m.player1_id
-                next_round_players.append(
-                    EnginePlayer(id=advancing_id, name=advancing_id, seed=len(next_round_players) + 1)
-                )
-            else:
-                m.id = f"KO_R{round_num}_M{match_idx}"
-                template_matches.append(m)
-
-                winner_placeholder = f"TBD_R{round_num}_M{match_idx}_Win"
-                next_round_players.append(
-                    EnginePlayer(id=winner_placeholder, name=winner_placeholder, seed=len(next_round_players) + 1)
-                )
-                match_idx += 1
-
-        current_field = next_round_players
-        round_num += 1
+    template_matches.extend(_build_knockout_template_matches(current_field, engine))
 
     return template_matches
 
@@ -363,12 +339,24 @@ def _build_swiss_template_matches(
 def _build_knockout_template_matches(
     entrants: List[EnginePlayer], engine: FixtureEngine,
 ) -> List[EngineMatch]:
-    """Builds every knockout round using the shared bracket generator."""
+    """Builds every knockout round using the shared bracket generator for the seeded round 1,
+    then pairs each later round's winners by bracket-tree adjacency (the winner of match i
+    meets the winner of match i+1) instead of re-seeding from scratch. Re-running the seed-order
+    formula on the winners' list position scrambles later rounds relative to the round-1 seeding
+    — e.g. an 8-player bracket's semifinal would pair seed 1 vs seed 3 instead of seed 1 vs
+    seed 4, since position in the winners list isn't the same thing as bracket-tree adjacency."""
     template: List[EngineMatch] = []
     current = entrants
     round_num = 1
     while len(current) > 1:
-        generated = engine.generate_knockout_stage(current)
+        if round_num == 1:
+            generated = engine.generate_knockout_stage(current)
+        else:
+            generated = [
+                EngineMatch(id="", round_num=round_num, stage=EngineMatchStage.KNOCKOUT,
+                           player1_id=current[i].id, player2_id=current[i + 1].id)
+                for i in range(0, len(current), 2)
+            ]
         next_round = []
         for match_index, match in enumerate(generated, start=1):
             match.round_num = round_num
@@ -757,9 +745,12 @@ def generate_tournament_schedule(
 
     # 1. Generate format-specific template fixtures
     if tournament.format == models.TournamentFormat.GROUP_KNOCKOUT:
+        num_groups = payload.num_groups or 2
+        if num_groups < 1 or num_groups * 2 > len(engine_players):
+            raise HTTPException(status_code=400, detail="Each group needs at least 2 players.")
         template_matches = _build_group_template_matches(
             engine_players=engine_players,
-            num_groups=payload.num_groups or 2,
+            num_groups=num_groups,
             engine=engine
         )
     elif tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:

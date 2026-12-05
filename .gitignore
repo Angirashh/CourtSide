@@ -28,6 +28,7 @@ frontend/.verify/screenshots/
 
 # Generated / scratch files
 backend/scripts_output/
+backend/stress_results/
 Test Data/
 
 # The repo contains only frontend/ and backend/
