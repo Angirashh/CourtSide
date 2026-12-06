@@ -1,8 +1,9 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from app.api.dependencies import get_db
 from app.db.models import Base
@@ -10,6 +11,12 @@ from app.main import app
 from app.services.fixture_engine.datatypes import Player
 from app.services import athlete_cache
 from app.api import routes_public
+
+# Deliberately not app.core.config.settings.DATABASE_URL -- that's the app's own (potentially
+# real Supabase, via .env) connection string, and tests must never run against it. Point this at
+# a disposable local/CI Postgres instead; defaults to a local DB on the standard port assuming
+# peer auth (no password needed), matching a plain `createdb courtside_test` setup.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://localhost:5432/courtside_test")
 
 
 @pytest.fixture(autouse=True)
@@ -35,19 +42,46 @@ def generate_players():
     return _generate
 
 
-@pytest.fixture
-def db_session():
-    """An isolated in-memory SQLite DB per test. StaticPool keeps the same connection alive
-    across the session/engine's lifetime — a plain in-memory SQLite DB is otherwise dropped
-    the instant its one connection closes."""
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+@pytest.fixture(scope="session")
+def _pg_engine():
+    """One real Postgres connection pool for the whole test run (see architecture.md -- the
+    design relies on jsonb/DISTINCT ON/partial indexes SQLite doesn't have, and Postgres
+    enforces FK constraints SQLite silently lets slide). Schema is (re)created once per
+    session; per-test isolation comes from db_session's SAVEPOINT rollback below, not from
+    rebuilding the schema for every one of ~140 tests."""
+    engine = create_engine(TEST_DATABASE_URL)
+    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
-    TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db_session(_pg_engine):
+    """One test = one outer transaction that's always rolled back at the end, with a SAVEPOINT
+    that restarts after every commit the app code makes inside it -- the standard SQLAlchemy
+    recipe for isolating tests against a real, shared database ("Joining a Session into an
+    External Transaction"). Lets every test call db.commit() exactly like the real app does
+    while keeping its writes invisible to every other test."""
+    connection = _pg_engine.connect()
+    outer_transaction = connection.begin()
+    TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=connection)
     session = TestSessionLocal()
+
+    nested = connection.begin_nested()
+
+    @event.listens_for(session, "after_transaction_end")
+    def _restart_savepoint(sess, transaction):
+        nonlocal nested
+        if not nested.is_active:
+            nested = connection.begin_nested()
+
     try:
         yield session
     finally:
         session.close()
+        outer_transaction.rollback()
+        connection.close()
 
 
 @pytest.fixture
