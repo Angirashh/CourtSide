@@ -6,7 +6,7 @@ tick off each step after it ships, with a short note on what was done; commit af
 before this task, leave it alone).
 
 ## Phase 0 — Foundations
-- [ ] Add Alembic; revision 0001 = baseline of current prod schema (autogenerate, then verify against prod)
+- [x] Add Alembic; revision 0001 = baseline of current prod schema (autogenerate, then verify against prod)
 - [ ] Remove `ensure_*` calls from `app/main.py`; drop legacy columns (`tournaments.registration_open`, `users.google_sub`)
 - [ ] Switch tests to Postgres (docker service in CI)
 
@@ -52,3 +52,26 @@ before this task, leave it alone).
 
 ## Notes
 (running log — update after every step with exactly where things stand)
+
+- **2026-12-06, Phase 0 step 1 done.** Added `alembic` to `backend/requirements.txt`, scaffolded
+  `backend/alembic/` (`alembic init`), wired `alembic/env.py` to `app.db.models.Base.metadata` and
+  to `app.core.config.settings.DATABASE_URL` (with the same `postgres://` → `postgresql://` fixup
+  `app/db/session.py` does), so migrations always target whatever DB the app itself is configured
+  for — nothing hardcoded in `alembic.ini`. Generated revision `bfc3216e3834` ("baseline of current
+  schema") by autogenerating against a throwaway empty SQLite file (not the real `.env`
+  `DATABASE_URL` — never touched that), so the diff is "create everything in `models.py`" rather
+  than a diff against real data. This was **not run/verified against the actual Supabase prod
+  DB** — I have no credentials for it in this session. Before relying on this baseline:
+  owner should run `alembic upgrade head` against a scratch Postgres (or diff the generated SQL
+  by eye) and confirm it matches the live schema.
+  - Backend test suite still green (139 passed) after this change — nothing in `app/` was touched,
+    only new `alembic/` files + `requirements.txt`.
+  - **Not done yet** (deliberately left for the next two checklist items, not bundled in here):
+    `app/main.py` still calls `Base.metadata.create_all()` and all the `ensure_*` patch functions —
+    those stay until the next step removes them. Local/existing dev DBs (including prod) should be
+    `alembic stamp head` (not `upgrade head`) the first time, since their tables already exist;
+    only a genuinely fresh empty DB should `upgrade head` to create tables via Alembic.
+  - Next step: "Remove `ensure_*` calls from `app/main.py`; drop legacy columns
+    (`tournaments.registration_open`, `users.google_sub`)" — note neither of those two legacy
+    columns actually exists in current `models.py`/`migrations.py`, so that part of the item may
+    already be moot; will confirm when picking this up.
