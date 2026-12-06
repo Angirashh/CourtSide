@@ -14,7 +14,7 @@ TID = "T1"
 def _persist_swiss_tournament(db, num_players: int, num_rounds: int):
     db.add(models.Tournament(id=TID, name="Swiss test", format=models.TournamentFormat.SWISS_KNOCKOUT))
     for i in range(1, num_players + 1):
-        db.add(models.Player(id=f"P{i}", tournament_id=TID, name=f"Player {i}", seed=i))
+        db.add(models.Entry(id=f"P{i}", tournament_id=TID, name=f"Player {i}", seed=i))
     db.flush()
 
     engine_players = [EnginePlayer(id=f"P{i}", name=f"Player {i}", seed=i) for i in range(1, num_players + 1)]
@@ -25,8 +25,8 @@ def _persist_swiss_tournament(db, num_players: int, num_rounds: int):
 
     for m in template:
         for pid in (m.player1_id, m.player2_id):
-            if pid and pid.startswith("TBD") and not db.get(models.Player, scoped(pid)):
-                db.add(models.Player(id=scoped(pid), tournament_id=TID, name=pid, is_placeholder=True))
+            if pid and pid.startswith("TBD") and not db.get(models.Entry, scoped(pid)):
+                db.add(models.Entry(id=scoped(pid), tournament_id=TID, name=pid, is_placeholder=True))
     db.flush()
     for m in template:
         db.add(models.Match(

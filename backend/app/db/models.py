@@ -78,21 +78,21 @@ class UserRole(enum.Enum):
 # =====================================================================
 # AUTH: USERS & OPERATOR ASSIGNMENTS
 # =====================================================================
-class User(Base):
+class Account(Base):
     """
-    Login identity for both organisers and court operators.
+    Login identity for organisers, court operators, and players (was `User`/`users`).
     Organisers authenticate with just their own PIN. Operators are invited
     per-tournament and authenticate with a tournament-scoped invite PIN
     (see OperatorAssignment).
     """
-    __tablename__ = "users"
+    __tablename__ = "accounts"
     __table_args__ = (
         # Unique per ROLE rather than globally -- lets the same person hold an ORGANISER
         # account and a separate PLAYER account on the same email/phone (e.g. an organiser who
         # also wants to play), while still preventing two accounts of the *same* role from
         # colliding on contact info.
-        Index("ix_users_email_role", "email", "role", unique=True),
-        Index("ix_users_phone_role", "phone", "role", unique=True),
+        Index("ix_accounts_email_role", "email", "role", unique=True),
+        Index("ix_accounts_phone_role", "phone", "role", unique=True),
     )
 
     id = Column(String, primary_key=True, default=lambda: f"USR_{uuid.uuid4().hex[:8]}")
@@ -118,10 +118,12 @@ class User(Base):
     # only ever set directly in the database.
     is_superadmin = Column(Boolean, default=False, nullable=False)
 
-    # PLAYER accounts only. Links to the global athlete registry — set at login, either by
-    # claiming a pre-existing Athlete (an organiser already added them via manual add/CSV
-    # before they ever signed in) or by creating a fresh one. NULL for ORGANISER/OPERATOR rows.
-    athlete_id = Column(String, ForeignKey("athletes.id", ondelete="SET NULL"), nullable=True, index=True)
+    # PLAYER accounts only. Links to the global player registry (the `Player` model, `players`
+    # table -- was `Athlete`/`athletes`) — set at login, either by claiming a pre-existing
+    # Player row (an organiser already added them via manual add/CSV before they ever signed
+    # in) or by creating a fresh one. NULL for ORGANISER/OPERATOR rows. Column name kept as
+    # `athlete_id` for now -- renaming it to `player_id` is a separate, later cleanup.
+    athlete_id = Column(String, ForeignKey("players.id", ondelete="SET NULL"), nullable=True, index=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -132,21 +134,21 @@ class User(Base):
 
 
 class OperatorAssignment(Base):
-    """Grants a User(role=OPERATOR) the ability to log in and score matches for one tournament."""
+    """Grants an Account(role=OPERATOR) the ability to log in and score matches for one tournament."""
     __tablename__ = "operator_assignments"
     __table_args__ = (
         Index("ix_operator_assignment_unique", "operator_id", "tournament_id", unique=True),
     )
 
     id = Column(String, primary_key=True, default=lambda: f"OPA_{uuid.uuid4().hex[:8]}")
-    operator_id = Column(String, ForeignKey("users.id"), nullable=False)
+    operator_id = Column(String, ForeignKey("accounts.id"), nullable=False)
     tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
 
     pin_hash = Column(String, nullable=False)
     is_revoked = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    operator = relationship("User", back_populates="operator_assignments")
+    operator = relationship("Account", back_populates="operator_assignments")
     tournament = relationship("Tournament", back_populates="operator_assignments")
 
 
@@ -164,22 +166,22 @@ class TournamentCoOrganiser(Base):
 
     id = Column(String, primary_key=True, default=lambda: f"COORG_{uuid.uuid4().hex[:8]}")
     tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
-    organiser_id = Column(String, ForeignKey("users.id"), nullable=False)
+    organiser_id = Column(String, ForeignKey("accounts.id"), nullable=False)
     added_at = Column(DateTime, default=datetime.utcnow)
 
     tournament = relationship("Tournament", back_populates="co_organisers")
-    organiser = relationship("User")
+    organiser = relationship("Account")
 
 
 # =====================================================================
-# GLOBAL ATHLETE MODEL (PERSISTENT ACROSS ALL TOURNAMENTS)
+# GLOBAL PLAYER MODEL (PERSISTENT ACROSS ALL TOURNAMENTS) -- was `Athlete`/`athletes`
 # =====================================================================
-class Athlete(Base):
+class Player(Base):
     """
-    Global athlete registry. Stores lifetime statistics, contact info
+    Global player registry (was `Athlete`). Stores lifetime statistics, contact info
     for Google Forms / registration deduplication, and overall ranking points.
     """
-    __tablename__ = "athletes"
+    __tablename__ = "players"
 
     id = Column(String, primary_key=True, default=lambda: f"ATH_{uuid.uuid4().hex[:8]}")
     name = Column(String, nullable=False)
@@ -202,7 +204,7 @@ class Athlete(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    tournament_entries = relationship("Player", back_populates="athlete")
+    tournament_entries = relationship("Entry", back_populates="athlete")
 
     @property
     def preferred_formats(self) -> list:
@@ -258,14 +260,14 @@ class Tournament(Base):
 
     # Owning organiser. Nullable to tolerate rows created before auth existed;
     # ownership checks treat NULL as unowned/legacy rather than forbidden.
-    organiser_id = Column(String, ForeignKey("users.id"), nullable=True)
+    organiser_id = Column(String, ForeignKey("accounts.id"), nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    organiser = relationship("User", back_populates="organised_tournaments")
-    players = relationship("Player", back_populates="tournament", cascade="all, delete-orphan")
+    organiser = relationship("Account", back_populates="organised_tournaments")
+    players = relationship("Entry", back_populates="tournament", cascade="all, delete-orphan")
     teams = relationship("TournamentTeam", back_populates="tournament", cascade="all, delete-orphan")
     team_ties = relationship("TeamTie", back_populates="tournament", cascade="all, delete-orphan")
     courts = relationship("Court", back_populates="tournament", cascade="all, delete-orphan")
@@ -308,7 +310,7 @@ class TournamentTeam(Base):
     captain_player_id = Column(String, nullable=True)
 
     tournament = relationship("Tournament", back_populates="teams")
-    players = relationship("Player", back_populates="tournament_team")
+    players = relationship("Entry", back_populates="tournament_team")
 
     @property
     def player_ids(self):
@@ -356,27 +358,29 @@ class TeamTieGame(Base):
     status = Column(Enum(MatchStatus, native_enum=False), default=MatchStatus.SCHEDULED, nullable=False)
     is_completed = Column(Boolean, default=False, nullable=False)
     is_skipped = Column(Boolean, default=False, nullable=False)
-    operator_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
 
     tie = relationship("TeamTie", back_populates="games")
     court = relationship("Court")
-    operator = relationship("User")
+    operator = relationship("Account")
 
 
 # =====================================================================
-# TOURNAMENT PLAYER (ROSTER / SLOT MODEL)
+# TOURNAMENT ENTRY (ROSTER / SLOT MODEL) -- was `Player`/`players`
 # =====================================================================
-class Player(Base):
+class Entry(Base):
     """
-    Tournament-specific roster slot.
-    - If a real athlete registered, `athlete_id` points to `athletes.id`.
+    Tournament-specific roster slot (was `Player`). Column/attribute names below (`athlete_id`,
+    `.athlete`) are kept as-is for now even though they point at the renamed `Player` model
+    (was `Athlete`) -- renaming those is a separate, later cleanup.
+    - If a real player registered, `athlete_id` points to `players.id`.
     - If a TBD placeholder for elimination rounds, `athlete_id` is NULL.
     """
-    __tablename__ = "players"
+    __tablename__ = "entries"
 
     id = Column(String, primary_key=True, default=lambda: f"P_{uuid.uuid4().hex[:8]}")
     tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
-    athlete_id = Column(String, ForeignKey("athletes.id", ondelete="SET NULL"), nullable=True)
+    athlete_id = Column(String, ForeignKey("players.id", ondelete="SET NULL"), nullable=True)
 
     name = Column(String, nullable=False)  # Display name or "TBD_Seed_1"
     seed = Column(Integer, nullable=True)
@@ -401,7 +405,7 @@ class Player(Base):
 
     # Relationships
     tournament = relationship("Tournament", back_populates="players")
-    athlete = relationship("Athlete", back_populates="tournament_entries")
+    athlete = relationship("Player", back_populates="tournament_entries")
     tournament_team = relationship("TournamentTeam", back_populates="players")
 
 
@@ -418,10 +422,10 @@ class Match(Base):
     round_num = Column(Integer, nullable=False)
     group_id = Column(String, nullable=True)
 
-    # References the tournament-specific roster slot (players.id)
-    player1_id = Column(String, ForeignKey("players.id", ondelete="SET NULL"), nullable=True)
-    player2_id = Column(String, ForeignKey("players.id", ondelete="SET NULL"), nullable=True)
-    winner_id = Column(String, ForeignKey("players.id", ondelete="SET NULL"), nullable=True)
+    # References the tournament-specific roster slot (entries.id, was players.id)
+    player1_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    player2_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    winner_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
 
     # Scheduling
     court_id = Column(String, ForeignKey("courts.id", ondelete="SET NULL"), nullable=True)
@@ -443,17 +447,17 @@ class Match(Base):
 
     # Whoever tapped "Start match" on court — lets the organiser see which operator
     # is currently busy (and where) vs. idle. Left set after completion as an audit trail.
-    operator_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
 
     # Relationships
     tournament = relationship("Tournament", back_populates="matches")
     court = relationship("Court", back_populates="matches")
-    operator = relationship("User", foreign_keys=[operator_id])
+    operator = relationship("Account", foreign_keys=[operator_id])
 
     @property
     def operator_role(self):
         return self.operator.role if self.operator else None
 
-    player1 = relationship("Player", foreign_keys=[player1_id])
-    player2 = relationship("Player", foreign_keys=[player2_id])
-    winner = relationship("Player", foreign_keys=[winner_id])
+    player1 = relationship("Entry", foreign_keys=[player1_id])
+    player2 = relationship("Entry", foreign_keys=[player2_id])
+    winner = relationship("Entry", foreign_keys=[winner_id])

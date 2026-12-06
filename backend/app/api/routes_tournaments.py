@@ -570,7 +570,7 @@ def _generate_team_schedule(
 
 
 def _build_team_friendly_template_matches(
-    real_db_players: List[models.Player],
+    real_db_players: List[models.Entry],
     matches_per_player: Optional[int],
 ) -> List[EngineMatch]:
     """
@@ -630,7 +630,7 @@ def _build_team_friendly_template_matches(
 
 
 def _build_round_robin_template_matches(
-    real_db_players: List[models.Player],
+    real_db_players: List[models.Entry],
     matches_per_player: Optional[int],
 ) -> List[EngineMatch]:
     """
@@ -719,11 +719,11 @@ def generate_tournament_schedule(
             detail="Cannot regenerate — at least one match already has a recorded result, which would be lost."
         )
 
-    real_players = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False,
-        models.Player.is_withdrawn == False
-    ).order_by(models.Player.seed.asc().nullslast()).all()
+    real_players = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False,
+        models.Entry.is_withdrawn == False
+    ).order_by(models.Entry.seed.asc().nullslast()).all()
 
     if len(real_players) < 2:
         raise HTTPException(status_code=400, detail="At least 2 players are required to schedule a tournament.")
@@ -817,9 +817,9 @@ def generate_tournament_schedule(
 
     # 3. Clean up prior generated placeholder data if re-running
     db.query(models.Match).filter(models.Match.tournament_id == tournament_id).delete()
-    db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == True
+    db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == True
     ).delete()
     db.flush()
 
@@ -841,9 +841,9 @@ def generate_tournament_schedule(
                 if scoped_pid not in created_placeholder_ids:
                     created_placeholder_ids.add(scoped_pid)
                     # Check if already exists in DB to prevent re-insertion
-                    existing = db.query(models.Player).filter(models.Player.id == scoped_pid).first()
+                    existing = db.query(models.Entry).filter(models.Entry.id == scoped_pid).first()
                     if not existing:
-                        db_placeholder = models.Player(
+                        db_placeholder = models.Entry(
                             id=scoped_pid,
                             tournament_id=tournament.id,
                             name=raw_pid,  # Keep the original descriptive name
@@ -958,8 +958,8 @@ def delete_tournament(
             models.OperatorAssignment.operator_id == operator_id
         ).first()
         if not still_assigned:
-            db.query(models.User).filter(
-                models.User.id == operator_id, models.User.role == models.UserRole.OPERATOR
+            db.query(models.Account).filter(
+                models.Account.id == operator_id, models.Account.role == models.UserRole.OPERATOR
             ).delete(synchronize_session=False)
 
     db.commit()
@@ -1057,10 +1057,10 @@ def finalize_tournament_seeding(
         raise HTTPException(status_code=400, detail="Cannot alter seeding after the tournament has started or finished.")
 
     # Fetch all real players (no placeholders, no withdrawals) with their athlete data attached
-    players = db.query(models.Player).options(joinedload(models.Player.athlete)).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False,
-        models.Player.is_withdrawn == False
+    players = db.query(models.Entry).options(joinedload(models.Entry.athlete)).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False,
+        models.Entry.is_withdrawn == False
     ).all()
 
     if not players:

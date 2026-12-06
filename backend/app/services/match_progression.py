@@ -69,9 +69,9 @@ def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Ma
     manual call instead of a guessed one.
     """
     withdrawn_ids = {
-        row[0] for row in db.query(models.Player.id).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.is_withdrawn == True,
+        row[0] for row in db.query(models.Entry.id).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.is_withdrawn == True,
         ).all()
     }
     if not withdrawn_ids:
@@ -170,9 +170,9 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
     ).count()
 
     if remaining_group_matches == 0:
-        players = db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.is_placeholder == False
+        players = db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.is_placeholder == False
         ).all()
         withdrawn_ids = {p.id for p in players if p.is_withdrawn}
 
@@ -259,9 +259,9 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
     if remaining_in_round > 0:
         return  # Other matches in this round are still ongoing
 
-    real_players = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False
+    real_players = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False
     ).all()
     withdrawn_ids = {p.id for p in real_players if p.is_withdrawn}
 
@@ -405,9 +405,9 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
     Called once from end_tournament — safe to call only once since that route's own
     IN_PROGRESS guard prevents a tournament from being ended twice.
     """
-    players = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False,
+    players = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False,
     ).all()
     matches = db.query(models.Match).filter(
         models.Match.tournament_id == tournament_id,
@@ -433,7 +433,7 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
     for player in players:
         if not player.athlete_id:
             continue
-        athlete = db.query(models.Athlete).filter(models.Athlete.id == player.athlete_id).first()
+        athlete = db.query(models.Player).filter(models.Player.id == player.athlete_id).first()
         if not athlete:
             continue
         standing = standing_by_player_id.get(player.id)

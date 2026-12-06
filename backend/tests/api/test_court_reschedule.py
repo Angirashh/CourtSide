@@ -9,7 +9,7 @@ API = "/api/v1"
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -41,7 +41,7 @@ def _build_tournament(db_session, status=models.TournamentStatus.SCHEDULING):
     db_session.add_all([court_a, court_b])
     db_session.flush()
 
-    players = {name: models.Player(tournament_id=tournament.id, name=name) for name in ("P1", "P2", "P3", "P4")}
+    players = {name: models.Entry(tournament_id=tournament.id, name=name) for name in ("P1", "P2", "P3", "P4")}
     db_session.add_all(players.values())
     db_session.flush()
 

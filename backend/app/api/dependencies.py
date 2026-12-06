@@ -40,7 +40,7 @@ def get_current_user(
     except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token.")
 
-    user = db.query(models.User).filter(models.User.id == payload.get("sub")).first()
+    user = db.query(models.Account).filter(models.Account.id == payload.get("sub")).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists.")
 

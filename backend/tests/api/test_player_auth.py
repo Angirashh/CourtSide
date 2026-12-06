@@ -54,7 +54,7 @@ def _create_tournament(db_session, status=models.TournamentStatus.DRAFT):
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email="org@example.com", role=models.UserRole.ORGANISER, pin_hash="x", is_approved=True
     )
     db_session.add(organiser)
@@ -69,7 +69,7 @@ def test_signup_creates_user_and_athlete(client, db_session, mock_google_verify)
     assert body["claimed_existing_record"] is False
     assert body["role"] == "PLAYER"
 
-    user = db_session.query(models.User).filter(models.User.email == "player@example.com").first()
+    user = db_session.query(models.Account).filter(models.Account.email == "player@example.com").first()
     assert user is not None
     assert user.role == models.UserRole.PLAYER
     assert user.phone == "+919123456780"
@@ -77,27 +77,27 @@ def test_signup_creates_user_and_athlete(client, db_session, mock_google_verify)
     assert user.last_name == "Player"
     assert user.athlete_id is not None
 
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == "player@example.com").first()
+    athlete = db_session.query(models.Player).filter(models.Player.email == "player@example.com").first()
     assert athlete is not None
     assert athlete.id == user.athlete_id
 
 
 def test_signup_claims_existing_organiser_added_athlete(client, db_session, mock_google_verify):
     tournament = _create_tournament(db_session)
-    athlete = models.Athlete(name="Claimed Player", email="claimed@example.com")
+    athlete = models.Player(name="Claimed Player", email="claimed@example.com")
     db_session.add(athlete)
     db_session.flush()
-    db_session.add(models.Player(tournament_id=tournament.id, athlete_id=athlete.id, name="Claimed Player"))
+    db_session.add(models.Entry(tournament_id=tournament.id, athlete_id=athlete.id, name="Claimed Player"))
     db_session.commit()
 
     resp = _signup(client, phone="9000000001", email="claimed@example.com")
     assert resp.status_code == 200, resp.text
     assert resp.json()["claimed_existing_record"] is True
 
-    athletes = db_session.query(models.Athlete).filter(models.Athlete.email == "claimed@example.com").all()
+    athletes = db_session.query(models.Player).filter(models.Player.email == "claimed@example.com").all()
     assert len(athletes) == 1
 
-    user = db_session.query(models.User).filter(models.User.email == "claimed@example.com").first()
+    user = db_session.query(models.Account).filter(models.Account.email == "claimed@example.com").first()
     assert user.athlete_id == athlete.id
 
 
@@ -111,7 +111,7 @@ def test_login_returning_user_reuses_same_account(client, db_session, mock_googl
     assert body["account_exists"] is True
     assert body["session"]["user"]["id"] == first_user_id
 
-    users = db_session.query(models.User).filter(models.User.email == "player@example.com").all()
+    users = db_session.query(models.Account).filter(models.Account.email == "player@example.com").all()
     assert len(users) == 1
 
 
@@ -134,7 +134,7 @@ def test_google_auth_new_email_offers_signup_instead_of_logging_in(client, db_se
 def test_organiser_can_also_sign_up_as_player_on_same_email(client, db_session, mock_google_verify):
     """email/phone are unique per role, not globally, so an existing ORGANISER account on this
     email must not block a separate PLAYER signup on the same email."""
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email="shared@example.com", role=models.UserRole.ORGANISER, pin_hash="x", is_approved=True
     )
     db_session.add(organiser)
@@ -153,7 +153,7 @@ def test_organiser_can_also_sign_up_as_player_on_same_email(client, db_session, 
     assert complete.status_code == 200, complete.text
     assert complete.json()["role"] == "PLAYER"
 
-    rows = db_session.query(models.User).filter(models.User.email == "shared@example.com").all()
+    rows = db_session.query(models.Account).filter(models.Account.email == "shared@example.com").all()
     assert len(rows) == 2
     assert {r.role for r in rows} == {models.UserRole.ORGANISER, models.UserRole.PLAYER}
 
@@ -248,10 +248,10 @@ def test_ending_tournament_populates_athlete_career_stats(client, db_session, mo
     tournament = _create_tournament(db_session, status=models.TournamentStatus.DRAFT)
 
     winner_token = _signup(client, phone="9000000001", email="winner@example.com").json()["access_token"]
-    winner_user = db_session.query(models.User).filter(models.User.email == "winner@example.com").first()
+    winner_user = db_session.query(models.Account).filter(models.Account.email == "winner@example.com").first()
 
     loser_token = _signup(client, phone="9000000002", email="loser@example.com").json()["access_token"]
-    loser_user = db_session.query(models.User).filter(models.User.email == "loser@example.com").first()
+    loser_user = db_session.query(models.Account).filter(models.Account.email == "loser@example.com").first()
 
     reg1 = client.post(
         f"{API}/tournaments/{tournament.id}/players/self-register",
@@ -269,8 +269,8 @@ def test_ending_tournament_populates_athlete_career_stats(client, db_session, mo
     tournament.status = models.TournamentStatus.IN_PROGRESS
     db_session.commit()
 
-    winner_player = db_session.query(models.Player).filter(models.Player.athlete_id == winner_user.athlete_id).first()
-    loser_player = db_session.query(models.Player).filter(models.Player.athlete_id == loser_user.athlete_id).first()
+    winner_player = db_session.query(models.Entry).filter(models.Entry.athlete_id == winner_user.athlete_id).first()
+    loser_player = db_session.query(models.Entry).filter(models.Entry.athlete_id == loser_user.athlete_id).first()
 
     match = models.Match(
         tournament_id=tournament.id,
@@ -291,8 +291,8 @@ def test_ending_tournament_populates_athlete_career_stats(client, db_session, mo
     )
     assert end_resp.status_code == 200, end_resp.text
 
-    winner_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == winner_user.athlete_id).first()
-    loser_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == loser_user.athlete_id).first()
+    winner_athlete = db_session.query(models.Player).filter(models.Player.id == winner_user.athlete_id).first()
+    loser_athlete = db_session.query(models.Player).filter(models.Player.id == loser_user.athlete_id).first()
     assert winner_athlete.tournaments_played == 1
     assert winner_athlete.matches_played == 1
     assert winner_athlete.matches_won == 1
@@ -315,7 +315,7 @@ def test_ending_tournament_populates_athlete_career_stats(client, db_session, mo
 
 def test_my_athlete_profile_breaks_stats_down_by_category(client, db_session, mock_google_verify):
     player_token = _signup(client, email="category_player@example.com").json()["access_token"]
-    player_user = db_session.query(models.User).filter(models.User.email == "category_player@example.com").first()
+    player_user = db_session.query(models.Account).filter(models.Account.email == "category_player@example.com").first()
     organiser_token = _organiser_token(db_session)
 
     def _play_tournament(category, player_wins):
@@ -333,18 +333,18 @@ def test_my_athlete_profile_breaks_stats_down_by_category(client, db_session, mo
         )
         assert reg.status_code == 201, reg.text
 
-        opponent_athlete = models.Athlete(name="Opponent")
+        opponent_athlete = models.Player(name="Opponent")
         db_session.add(opponent_athlete)
         db_session.flush()
-        opponent_player = models.Player(tournament_id=tournament.id, athlete_id=opponent_athlete.id, name="Opponent")
+        opponent_player = models.Entry(tournament_id=tournament.id, athlete_id=opponent_athlete.id, name="Opponent")
         db_session.add(opponent_player)
         db_session.commit()
 
         tournament.status = models.TournamentStatus.IN_PROGRESS
         db_session.commit()
 
-        player_row = db_session.query(models.Player).filter(
-            models.Player.tournament_id == tournament.id, models.Player.athlete_id == player_user.athlete_id
+        player_row = db_session.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament.id, models.Entry.athlete_id == player_user.athlete_id
         ).first()
         winner_id = player_row.id if player_wins else opponent_player.id
         db_session.add(models.Match(

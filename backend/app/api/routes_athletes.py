@@ -35,11 +35,11 @@ def get_global_leaderboard(
     Computes real-time dynamic rank and career win-rate percentage.
     """
     athletes = (
-        db.query(models.Athlete)
+        db.query(models.Player)
         .order_by(
-            models.Athlete.ranking_points.desc(),
-            models.Athlete.matches_won.desc(),
-            models.Athlete.name.asc()
+            models.Player.ranking_points.desc(),
+            models.Player.matches_won.desc(),
+            models.Player.name.asc()
         )
         .offset(offset)
         .limit(limit)
@@ -81,19 +81,19 @@ def list_athletes(
     db: Session = Depends(get_db)
 ):
     """Lists registered athletes with optional text searching."""
-    query = db.query(models.Athlete)
+    query = db.query(models.Player)
 
     if search:
         search_fmt = f"%{search.strip()}%"
         query = query.filter(
             or_(
-                models.Athlete.name.ilike(search_fmt),
-                models.Athlete.email.ilike(search_fmt),
-                models.Athlete.club_or_city.ilike(search_fmt)
+                models.Player.name.ilike(search_fmt),
+                models.Player.email.ilike(search_fmt),
+                models.Player.club_or_city.ilike(search_fmt)
             )
         )
 
-    return query.order_by(models.Athlete.name.asc()).offset(offset).limit(limit).all()
+    return query.order_by(models.Player.name.asc()).offset(offset).limit(limit).all()
 
 
 @router.post("", response_model=AthleteResponse, status_code=status.HTTP_201_CREATED)
@@ -108,16 +108,16 @@ def create_athlete(
     future player's account-linking."""
     # Check for existing email or phone conflicts
     if payload.email:
-        existing_email = db.query(models.Athlete).filter(models.Athlete.email == payload.email).first()
+        existing_email = db.query(models.Player).filter(models.Player.email == payload.email).first()
         if existing_email:
             raise HTTPException(status_code=400, detail="An athlete with this email already exists.")
 
     if payload.phone:
-        existing_phone = db.query(models.Athlete).filter(models.Athlete.phone == payload.phone).first()
+        existing_phone = db.query(models.Player).filter(models.Player.phone == payload.phone).first()
         if existing_phone:
             raise HTTPException(status_code=400, detail="An athlete with this phone number already exists.")
 
-    athlete = models.Athlete(
+    athlete = models.Player(
         id=f"ATH_{uuid.uuid4().hex[:8]}",
         name=payload.name,
         email=payload.email,
@@ -140,9 +140,9 @@ def _compute_stats_by_category(athlete_id: str, db: Session) -> List[AthleteCate
     only one career total stored on Athlete, so a category split is derived on read.
     """
     rows = (
-        db.query(models.Player, models.Tournament)
-        .join(models.Tournament, models.Player.tournament_id == models.Tournament.id)
-        .filter(models.Player.athlete_id == athlete_id, models.Tournament.status == models.TournamentStatus.COMPLETED)
+        db.query(models.Entry, models.Tournament)
+        .join(models.Tournament, models.Entry.tournament_id == models.Tournament.id)
+        .filter(models.Entry.athlete_id == athlete_id, models.Tournament.status == models.TournamentStatus.COMPLETED)
         .all()
     )
 
@@ -173,7 +173,7 @@ def _compute_stats_by_category(athlete_id: str, db: Session) -> List[AthleteCate
 
 
 def _build_athlete_detail(athlete_id: str, db: Session) -> AthleteDetailResponse:
-    athlete = db.query(models.Athlete).filter(models.Athlete.id == athlete_id).first()
+    athlete = db.query(models.Player).filter(models.Player.id == athlete_id).first()
     if not athlete:
         raise HTTPException(status_code=404, detail="Athlete not found")
 
@@ -185,10 +185,10 @@ def _build_athlete_detail(athlete_id: str, db: Session) -> AthleteDetailResponse
     # within this same response. The frontend already filtered history to COMPLETED client-side
     # (CareerStatsSection's source data), so this just stops sending data it discarded anyway.
     roster_entries = (
-        db.query(models.Player, models.Tournament)
-        .join(models.Tournament, models.Player.tournament_id == models.Tournament.id)
+        db.query(models.Entry, models.Tournament)
+        .join(models.Tournament, models.Entry.tournament_id == models.Tournament.id)
         .filter(
-            models.Player.athlete_id == athlete_id,
+            models.Entry.athlete_id == athlete_id,
             models.Tournament.status == models.TournamentStatus.COMPLETED,
         )
         .order_by(models.Tournament.created_at.desc())
@@ -274,7 +274,7 @@ def get_my_athlete_profile(
     db: Session = Depends(get_db),
 ):
     """Returns the signed-in player's own career record and tournament history."""
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user or not user.athlete_id:
         raise HTTPException(status_code=404, detail="No athlete record linked to this account.")
     return _get_athlete_detail_cached(user.athlete_id, db)
@@ -289,11 +289,11 @@ def update_my_athlete_profile(
     """Lets the signed-in player edit their own public profile fields (gender, dominant
     hand, preferred format, bio). Deliberately a separate, authenticated endpoint from
     `PATCH /{athlete_id}` below, which has no ownership check."""
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user or not user.athlete_id:
         raise HTTPException(status_code=404, detail="No athlete record linked to this account.")
 
-    athlete = db.query(models.Athlete).filter(models.Athlete.id == user.athlete_id).first()
+    athlete = db.query(models.Player).filter(models.Player.id == user.athlete_id).first()
     if not athlete:
         raise HTTPException(status_code=404, detail="Athlete not found")
 
@@ -332,7 +332,7 @@ def update_athlete(
     rewrite a victim's contact info and get a new login bound to that victim's competitive
     history. Self-service profile edits go through the separate, ownership-scoped
     `PATCH /athletes/me`."""
-    athlete = db.query(models.Athlete).filter(models.Athlete.id == athlete_id).first()
+    athlete = db.query(models.Player).filter(models.Player.id == athlete_id).first()
     if not athlete:
         raise HTTPException(status_code=404, detail="Athlete not found")
 

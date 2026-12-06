@@ -25,28 +25,28 @@ _GOOGLE_SIGNUP_PURPOSE = "player_google_signup"
 _GOOGLE_SIGNUP_TOKEN_MINUTES = 15
 
 
-def _claim_or_create_athlete(db: Session, name: str, email: str, phone: str) -> tuple[models.Athlete, bool]:
+def _claim_or_create_athlete(db: Session, name: str, email: str, phone: str) -> tuple[models.Player, bool]:
     """
     Matches an organiser-added Athlete by phone first, falling back to email (covers an
     organiser who only had an email on file). Backfills whichever of phone/email was missing on
     a claimed record. Returns (athlete, claimed_existing).
     """
-    athlete = db.query(models.Athlete).filter(models.Athlete.phone == phone).first()
+    athlete = db.query(models.Player).filter(models.Player.phone == phone).first()
     if not athlete:
-        athlete = db.query(models.Athlete).filter(models.Athlete.email == email).first()
+        athlete = db.query(models.Player).filter(models.Player.email == email).first()
     if athlete:
         if phone and not athlete.phone:
             athlete.phone = phone
         if email and not athlete.email:
             athlete.email = email
         return athlete, True
-    athlete = models.Athlete(name=name, email=email, phone=phone)
+    athlete = models.Player(name=name, email=email, phone=phone)
     db.add(athlete)
     db.flush()
     return athlete, False
 
 
-def _sync_athlete_contact(db: Session, user: models.User, *, email: Optional[str] = None, phone: Optional[str] = None) -> None:
+def _sync_athlete_contact(db: Session, user: models.Account, *, email: Optional[str] = None, phone: Optional[str] = None) -> None:
     """Keeps the linked Athlete row (the career-stats registry, separate from login) in sync
     whenever a User's email/phone is set after the account already exists -- e.g. linking a
     Google email onto a phone-only account. Without this, _claim_or_create_athlete's
@@ -55,27 +55,27 @@ def _sync_athlete_contact(db: Session, user: models.User, *, email: Optional[str
     already owns that value."""
     if not user.athlete_id:
         return
-    athlete = db.query(models.Athlete).filter(models.Athlete.id == user.athlete_id).first()
+    athlete = db.query(models.Player).filter(models.Player.id == user.athlete_id).first()
     if not athlete:
         return
-    if email and not athlete.email and not db.query(models.Athlete).filter(
-        models.Athlete.email == email, models.Athlete.id != athlete.id
+    if email and not athlete.email and not db.query(models.Player).filter(
+        models.Player.email == email, models.Player.id != athlete.id
     ).first():
         athlete.email = email
-    if phone and not athlete.phone and not db.query(models.Athlete).filter(
-        models.Athlete.phone == phone, models.Athlete.id != athlete.id
+    if phone and not athlete.phone and not db.query(models.Player).filter(
+        models.Player.phone == phone, models.Player.id != athlete.id
     ).first():
         athlete.phone = phone
 
 
-def _finalize_player_signup(db: Session, name: str, email: str, phone: str) -> tuple[models.User, bool]:
+def _finalize_player_signup(db: Session, name: str, email: str, phone: str) -> tuple[models.Account, bool]:
     """Creates the PLAYER User row for a verified (email, phone) pair, claiming a matching
     organiser-added Athlete if one exists. Caller must have already checked for conflicting
     User rows on email/phone."""
     first_name, _, last_name = name.partition(" ")
     first_name = first_name or name
     athlete, claimed_existing = _claim_or_create_athlete(db, name, email, phone)
-    user = models.User(
+    user = models.Account(
         name=name,
         first_name=first_name,
         last_name=last_name or None,
@@ -91,7 +91,7 @@ def _finalize_player_signup(db: Session, name: str, email: str, phone: str) -> t
     return user, claimed_existing
 
 
-def _finalize_player_signup_racesafe(db: Session, name: str, email: str, phone: str) -> tuple[models.User, bool]:
+def _finalize_player_signup_racesafe(db: Session, name: str, email: str, phone: str) -> tuple[models.Account, bool]:
     """Same as _finalize_player_signup, but tolerates losing a race to a concurrent request that
     created the same account first (e.g. Google's sign-in callback firing twice, or a double
     click) by logging in as whichever row won instead of raising a raw 500 on the unique
@@ -100,7 +100,7 @@ def _finalize_player_signup_racesafe(db: Session, name: str, email: str, phone: 
         return _finalize_player_signup(db, name, email, phone)
     except IntegrityError:
         db.rollback()
-        user = db.query(models.User).filter(models.User.email == email, models.User.role == models.UserRole.PLAYER).first()
+        user = db.query(models.Account).filter(models.Account.email == email, models.Account.role == models.UserRole.PLAYER).first()
         if not user:
             raise
         return user, True
@@ -121,7 +121,7 @@ def player_google_auth(payload: PlayerGoogleAuthRequest, db: Session = Depends(g
     # `email` is unique per ROLE, not across the whole `users` table -- an organiser can also
     # hold a separate PLAYER account on the same email, so only an existing PLAYER row counts
     # as "already signed up"; an ORGANISER/OPERATOR row on this email is irrelevant here.
-    existing = db.query(models.User).filter(models.User.email == email, models.User.role == models.UserRole.PLAYER).first()
+    existing = db.query(models.Account).filter(models.Account.email == email, models.Account.role == models.UserRole.PLAYER).first()
     if existing:
         token = create_access_token({"sub": existing.id, "role": existing.role.value})
         return PlayerGoogleAuthResponse(
@@ -130,9 +130,9 @@ def player_google_auth(payload: PlayerGoogleAuthRequest, db: Session = Depends(g
         )
 
     name = profile.get("name", "") or email.split("@")[0]
-    athlete = db.query(models.Athlete).filter(models.Athlete.email == email).first()
-    if athlete and athlete.phone and not db.query(models.User).filter(
-        models.User.phone == athlete.phone, models.User.role == models.UserRole.PLAYER
+    athlete = db.query(models.Player).filter(models.Player.email == email).first()
+    if athlete and athlete.phone and not db.query(models.Account).filter(
+        models.Account.phone == athlete.phone, models.Account.role == models.UserRole.PLAYER
     ).first():
         user, _claimed = _finalize_player_signup_racesafe(db, name, email, athlete.phone)
         token = create_access_token({"sub": user.id, "role": user.role.value})
@@ -162,13 +162,13 @@ def player_google_complete_signup(payload: PlayerGoogleSignupCompleteRequest, db
     email = claims["email"]
     name = claims.get("name") or email.split("@")[0]
 
-    if db.query(models.User).filter(models.User.email == email, models.User.role == models.UserRole.PLAYER).first():
+    if db.query(models.Account).filter(models.Account.email == email, models.Account.role == models.UserRole.PLAYER).first():
         raise HTTPException(
             status_code=409, detail="An account with this email already exists. Please sign in with Google instead."
         )
 
-    phone_user = db.query(models.User).filter(
-        models.User.phone == payload.phone, models.User.role == models.UserRole.PLAYER
+    phone_user = db.query(models.Account).filter(
+        models.Account.phone == payload.phone, models.Account.role == models.UserRole.PLAYER
     ).first()
     if phone_user:
         if phone_user.email:
@@ -199,15 +199,15 @@ def player_google_complete_signup(payload: PlayerGoogleSignupCompleteRequest, db
 
 @router.get("/registrations", response_model=List[MyRegistrationResponse])
 def list_my_registrations(current_user: CurrentUser = Depends(require_player), db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user.athlete_id:
         return []
 
     rows = (
-        db.query(models.Player)
-        .options(joinedload(models.Player.tournament))
-        .filter(models.Player.athlete_id == user.athlete_id)
-        .order_by(models.Player.id.desc())
+        db.query(models.Entry)
+        .options(joinedload(models.Entry.tournament))
+        .filter(models.Entry.athlete_id == user.athlete_id)
+        .order_by(models.Entry.id.desc())
         .all()
     )
     return [

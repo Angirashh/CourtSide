@@ -7,7 +7,7 @@ API = "/api/v1"
 
 
 def _organiser(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -32,10 +32,10 @@ def _tournament(db_session, status=models.TournamentStatus.IN_PROGRESS, organise
 
 
 def _athlete_player(db_session, tournament_id, name):
-    athlete = models.Athlete(name=name)
+    athlete = models.Player(name=name)
     db_session.add(athlete)
     db_session.flush()
-    player = models.Player(
+    player = models.Entry(
         id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, athlete_id=athlete.id, name=name,
     )
     db_session.add(player)

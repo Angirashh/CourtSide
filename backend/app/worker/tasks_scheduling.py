@@ -65,10 +65,10 @@ def generate_tournament_schedule_task(self, tournament_id: str, start_time_iso: 
         tournament.status = models.TournamentStatus.SCHEDULING
         db.commit()
 
-        real_players = db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.is_placeholder == False
-        ).order_by(models.Player.seed.asc().nullslast()).all()
+        real_players = db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.is_placeholder == False
+        ).order_by(models.Entry.seed.asc().nullslast()).all()
         courts = db.query(models.Court).filter(models.Court.tournament_id == tournament_id).all()
 
         if len(real_players) < 2 or not courts:
@@ -100,8 +100,8 @@ def generate_tournament_schedule_task(self, tournament_id: str, start_time_iso: 
 
         # Purge old generated data
         db.query(models.Match).filter(models.Match.tournament_id == tournament_id).delete()
-        db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id, models.Player.is_placeholder == True
+        db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id, models.Entry.is_placeholder == True
         ).delete()
         db.flush()
 
@@ -112,7 +112,7 @@ def generate_tournament_schedule_task(self, tournament_id: str, start_time_iso: 
         for m in template_matches:
             for pid in (m.player1_id, m.player2_id):
                 if pid and str(pid).startswith("TBD") and pid not in created_placeholder_ids:
-                    db.add(models.Player(id=pid, tournament_id=tournament_id, name=pid, is_placeholder=True))
+                    db.add(models.Entry(id=pid, tournament_id=tournament_id, name=pid, is_placeholder=True))
                     created_placeholder_ids.add(pid)
         
         # Persist matches

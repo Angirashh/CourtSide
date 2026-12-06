@@ -32,8 +32,8 @@ router = APIRouter(prefix="/tournaments/{tournament_id}/players", tags=["Players
 
 
 def _active_player_count(db: Session, tournament_id: str) -> int:
-    return db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id, models.Player.is_placeholder == False
+    return db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id, models.Entry.is_placeholder == False
     ).count()
 
 
@@ -55,7 +55,7 @@ def _auto_close_registration_if_full(db: Session, tournament: models.Tournament)
 
 def _find_or_create_athlete(
     db: Session, name: str, email: Optional[str], phone: Optional[str] = None
-) -> Optional[models.Athlete]:
+) -> Optional[models.Player]:
     """Matches an existing global athlete by phone first, falling back to email, or creates one
     if neither matches -- same phone-first order the player self-registration flow already uses
     (_claim_or_create_athlete in routes_player_auth.py), so an organiser retyping a repeat
@@ -63,9 +63,9 @@ def _find_or_create_athlete(
     when neither phone nor email is given (the player just isn't linked globally)."""
     athlete = None
     if phone:
-        athlete = db.query(models.Athlete).filter(models.Athlete.phone == phone).first()
+        athlete = db.query(models.Player).filter(models.Player.phone == phone).first()
     if not athlete and email:
-        athlete = db.query(models.Athlete).filter(models.Athlete.email == email).first()
+        athlete = db.query(models.Player).filter(models.Player.email == email).first()
 
     if athlete:
         if phone and not athlete.phone:
@@ -76,7 +76,7 @@ def _find_or_create_athlete(
 
     if not phone and not email:
         return None
-    athlete = models.Athlete(name=name, email=email, phone=phone)
+    athlete = models.Player(name=name, email=email, phone=phone)
     db.add(athlete)
     db.flush()
     return athlete
@@ -114,27 +114,27 @@ def search_existing_players(
             ),
         )
     )
-    visible_athlete_ids = db.query(models.Player.athlete_id).filter(
-        models.Player.athlete_id.isnot(None),
-        models.Player.tournament_id.in_(visible_tournament_ids),
+    visible_athlete_ids = db.query(models.Entry.athlete_id).filter(
+        models.Entry.athlete_id.isnot(None),
+        models.Entry.tournament_id.in_(visible_tournament_ids),
     )
-    already_rostered_athlete_ids = db.query(models.Player.athlete_id).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.athlete_id.isnot(None),
+    already_rostered_athlete_ids = db.query(models.Entry.athlete_id).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.athlete_id.isnot(None),
     )
 
     search_fmt = f"%{q.strip()}%"
     return (
-        db.query(models.Athlete)
+        db.query(models.Player)
         .filter(
-            models.Athlete.id.in_(visible_athlete_ids),
-            models.Athlete.id.notin_(already_rostered_athlete_ids),
+            models.Player.id.in_(visible_athlete_ids),
+            models.Player.id.notin_(already_rostered_athlete_ids),
             or_(
-                models.Athlete.name.ilike(search_fmt),
-                models.Athlete.phone.ilike(search_fmt),
+                models.Player.name.ilike(search_fmt),
+                models.Player.phone.ilike(search_fmt),
             ),
         )
-        .order_by(models.Athlete.name.asc())
+        .order_by(models.Player.name.asc())
         .limit(20)
         .all()
     )
@@ -166,18 +166,18 @@ def list_import_candidates(
         raise HTTPException(status_code=404, detail="Source tournament not found")
     ensure_tournament_access(source, current_user, db)
 
-    already_rostered_athlete_ids = db.query(models.Player.athlete_id).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.athlete_id.isnot(None),
+    already_rostered_athlete_ids = db.query(models.Entry.athlete_id).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.athlete_id.isnot(None),
     )
 
     source_players = (
-        db.query(models.Player)
+        db.query(models.Entry)
         .filter(
-            models.Player.tournament_id == source_tournament_id,
-            models.Player.is_placeholder == False,
-            models.Player.athlete_id.isnot(None),
-            models.Player.athlete_id.notin_(already_rostered_athlete_ids),
+            models.Entry.tournament_id == source_tournament_id,
+            models.Entry.is_placeholder == False,
+            models.Entry.athlete_id.isnot(None),
+            models.Entry.athlete_id.notin_(already_rostered_athlete_ids),
         )
         .all()
     )
@@ -217,21 +217,21 @@ def import_players(
             raise HTTPException(status_code=400, detail="Choose a team from this tournament.")
 
     already_rostered_athlete_ids = {
-        row[0] for row in db.query(models.Player.athlete_id).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.athlete_id.isnot(None),
+        row[0] for row in db.query(models.Entry.athlete_id).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.athlete_id.isnot(None),
         )
     }
 
-    added: List[models.Player] = []
+    added: List[models.Entry] = []
     skipped_count = 0
     for athlete_id in payload.athlete_ids:
-        athlete = db.query(models.Athlete).filter(models.Athlete.id == athlete_id).first()
+        athlete = db.query(models.Player).filter(models.Player.id == athlete_id).first()
         if not athlete or athlete.id in already_rostered_athlete_ids:
             skipped_count += 1
             continue
         already_rostered_athlete_ids.add(athlete.id)
-        player = models.Player(
+        player = models.Entry(
             id=f"P_{uuid.uuid4().hex[:8]}",
             tournament_id=tournament_id,
             athlete_id=athlete.id,
@@ -281,7 +281,7 @@ def register_player(
             raise HTTPException(status_code=400, detail="Choose a team from this tournament.")
 
     if payload.athlete_id:
-        athlete = db.query(models.Athlete).filter(models.Athlete.id == payload.athlete_id).first()
+        athlete = db.query(models.Player).filter(models.Player.id == payload.athlete_id).first()
         if not athlete:
             raise HTTPException(status_code=404, detail="Athlete not found.")
     else:
@@ -289,14 +289,14 @@ def register_player(
             raise HTTPException(status_code=400, detail="Enter a phone number for this player.")
         athlete = _find_or_create_athlete(db, payload.name, payload.email, payload.phone)
     if athlete:
-        existing_entry = db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.athlete_id == athlete.id
+        existing_entry = db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.athlete_id == athlete.id
         ).first()
         if existing_entry:
             raise HTTPException(status_code=400, detail="This player is already registered for this tournament.")
 
-    player = models.Player(
+    player = models.Entry(
         id=f"P_{uuid.uuid4().hex[:8]}",
         tournament_id=tournament_id,
         athlete_id=athlete.id if athlete else None,
@@ -342,13 +342,13 @@ def self_register_player(
         detail = "This tournament is full." if is_full else "Registration is closed for this tournament."
         raise HTTPException(status_code=400, detail=detail)
 
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user.athlete_id:
         raise HTTPException(status_code=400, detail="Your account isn't linked to an athlete profile yet.")
 
-    existing_entry = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.athlete_id == user.athlete_id,
+    existing_entry = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.athlete_id == user.athlete_id,
     ).first()
     if existing_entry:
         raise HTTPException(status_code=400, detail="You're already registered for this tournament.")
@@ -356,8 +356,8 @@ def self_register_player(
     if tournament.max_players is not None and _active_player_count(db, tournament_id) >= tournament.max_players:
         raise HTTPException(status_code=400, detail="This tournament is full.")
 
-    athlete = db.query(models.Athlete).filter(models.Athlete.id == user.athlete_id).first()
-    player = models.Player(
+    athlete = db.query(models.Player).filter(models.Player.id == user.athlete_id).first()
+    player = models.Entry(
         id=f"P_{uuid.uuid4().hex[:8]}",
         tournament_id=tournament_id,
         athlete_id=athlete.id,
@@ -384,13 +384,13 @@ def get_my_next_match(
     An in-progress match always outranks a merely-scheduled one; ties break on the earliest
     scheduled time, then round number, so an unscheduled match still resolves deterministically.
     """
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user.athlete_id:
         return None
 
-    my_player = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.athlete_id == user.athlete_id,
+    my_player = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.athlete_id == user.athlete_id,
     ).first()
     if not my_player:
         return None
@@ -457,7 +457,7 @@ def register_players_batch(
     created_players = []
     for p_in in payload.players:
         athlete = _find_or_create_athlete(db, p_in.name, p_in.email, p_in.phone)
-        player = models.Player(
+        player = models.Entry(
             id=f"P_{uuid.uuid4().hex[:8]}",
             tournament_id=tournament_id,
             athlete_id=athlete.id if athlete else None,
@@ -489,11 +489,11 @@ def list_tournament_players(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    query = db.query(models.Player).filter(models.Player.tournament_id == tournament_id)
+    query = db.query(models.Entry).filter(models.Entry.tournament_id == tournament_id)
     if not include_placeholders:
-        query = query.filter(models.Player.is_placeholder == False)
+        query = query.filter(models.Entry.is_placeholder == False)
 
-    return query.order_by(models.Player.seed.asc().nullslast()).all()
+    return query.order_by(models.Entry.seed.asc().nullslast()).all()
 
 
 @router.patch("/team-assignments", response_model=List[PlayerResponse])
@@ -533,9 +533,9 @@ def update_team_assignments(
             captain_teams_seen.add(item.team)
 
     players_by_id = {
-        p.id: p for p in db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.id.in_([item.player_id for item in payload.assignments]),
+        p.id: p for p in db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.id.in_([item.player_id for item in payload.assignments]),
         ).all()
     }
 
@@ -584,9 +584,9 @@ def update_player_team_id_assignments(
     valid_team_ids = {t.id for t in tournament.teams} if is_team_type else set()
 
     players_by_id = {
-        p.id: p for p in db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.id.in_([item.player_id for item in payload.assignments]),
+        p.id: p for p in db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.id.in_([item.player_id for item in payload.assignments]),
         ).all()
     }
 
@@ -632,9 +632,9 @@ def update_player(
             detail="Cannot edit players once the tournament is in progress or completed."
         )
 
-    player = db.query(models.Player).filter(
-        models.Player.id == player_id,
-        models.Player.tournament_id == tournament_id,
+    player = db.query(models.Entry).filter(
+        models.Entry.id == player_id,
+        models.Entry.tournament_id == tournament_id,
     ).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found in this tournament.")
@@ -688,8 +688,8 @@ def delete_player(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    player = db.query(models.Player).filter(
-        models.Player.id == player_id, models.Player.tournament_id == tournament_id
+    player = db.query(models.Entry).filter(
+        models.Entry.id == player_id, models.Entry.tournament_id == tournament_id
     ).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found")
@@ -748,7 +748,7 @@ def delete_all_players(
 
     for team in db.query(models.TournamentTeam).filter(models.TournamentTeam.tournament_id == tournament_id):
         team.captain_player_id = None
-    deleted = db.query(models.Player).filter(models.Player.tournament_id == tournament_id).delete(synchronize_session=False)
+    deleted = db.query(models.Entry).filter(models.Entry.tournament_id == tournament_id).delete(synchronize_session=False)
     db.commit()
     return {"message": "Roster cleared.", "deleted_count": deleted}
 
@@ -837,9 +837,9 @@ async def upload_roster_file(
         # Look for existing athlete by email, then by phone
         athlete = None
         if email:
-            athlete = db.query(models.Athlete).filter(models.Athlete.email == email).first()
+            athlete = db.query(models.Player).filter(models.Player.email == email).first()
         if not athlete and phone:
-            athlete = db.query(models.Athlete).filter(models.Athlete.phone == phone).first()
+            athlete = db.query(models.Player).filter(models.Player.phone == phone).first()
 
         if athlete:
             stats["returning_athletes"] += 1
@@ -849,7 +849,7 @@ async def upload_roster_file(
             if club_or_city and not athlete.club_or_city: athlete.club_or_city = club_or_city
         else:
             # Create new global athlete
-            athlete = models.Athlete(
+            athlete = models.Player(
                 name=name,
                 email=email,
                 phone=phone,
@@ -860,9 +860,9 @@ async def upload_roster_file(
             stats["new_athletes_created"] += 1
 
         # 3. Check if already registered in this specific tournament
-        existing_entry = db.query(models.Player).filter(
-            models.Player.tournament_id == tournament_id,
-            models.Player.athlete_id == athlete.id
+        existing_entry = db.query(models.Entry).filter(
+            models.Entry.tournament_id == tournament_id,
+            models.Entry.athlete_id == athlete.id
         ).first()
 
         if existing_entry:
@@ -870,7 +870,7 @@ async def upload_roster_file(
             continue
 
         # 4. Add to Tournament Roster (Notice: No seed is set!)
-        player = models.Player(
+        player = models.Entry(
             id=f"P_{uuid.uuid4().hex[:8]}",
             tournament_id=tournament_id,
             athlete_id=athlete.id,
@@ -911,9 +911,9 @@ def withdraw_player(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    player = db.query(models.Player).filter(
-        models.Player.id == player_id,
-        models.Player.tournament_id == tournament_id,
+    player = db.query(models.Entry).filter(
+        models.Entry.id == player_id,
+        models.Entry.tournament_id == tournament_id,
     ).first()
     if not player:
         raise HTTPException(status_code=404, detail="Player not found in this tournament.")

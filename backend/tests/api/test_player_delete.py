@@ -7,7 +7,7 @@ API = "/api/v1"
 
 
 def _organiser(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -32,7 +32,7 @@ def _tournament(db_session, status=models.TournamentStatus.DRAFT, organiser_id=N
 
 
 def _player(db_session, tournament_id, name="Jane Doe", team_id=None):
-    player = models.Player(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, name=name, team_id=team_id)
+    player = models.Entry(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, name=name, team_id=team_id)
     db_session.add(player)
     db_session.commit()
     db_session.refresh(player)
@@ -47,7 +47,7 @@ def test_delete_player_with_no_fixtures_succeeds(client, db_session):
 
     resp = client.delete(f"{API}/tournaments/{tournament.id}/players/{player.id}", headers=headers)
     assert resp.status_code == 200, resp.text
-    assert db_session.query(models.Player).filter(models.Player.id == player.id).first() is None
+    assert db_session.query(models.Entry).filter(models.Entry.id == player.id).first() is None
 
 
 def test_delete_player_blocked_once_they_have_a_fixture(client, db_session):
@@ -66,7 +66,7 @@ def test_delete_player_blocked_once_they_have_a_fixture(client, db_session):
     resp = client.delete(f"{API}/tournaments/{tournament.id}/players/{player.id}", headers=headers)
     assert resp.status_code == 400, resp.text
     assert "withdraw" in resp.json()["detail"].lower()
-    assert db_session.query(models.Player).filter(models.Player.id == player.id).first() is not None
+    assert db_session.query(models.Entry).filter(models.Entry.id == player.id).first() is not None
 
 
 def test_delete_player_blocked_once_tournament_in_progress(client, db_session):

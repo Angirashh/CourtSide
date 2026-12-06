@@ -11,7 +11,7 @@ before this task, leave it alone).
 - [x] Switch tests to Postgres (docker service in CI)
 
 ## Phase 1 — Core schema rename/rework
-- [ ] Rename tables: `players → entries`, then `athletes → players`, then `users → accounts` (single data migration, backup first)
+- [x] Rename tables: `players → entries`, then `athletes → players`, then `users → accounts` (single data migration, backup first)
 - [ ] Convert enum columns to text + CHECK; drop native enum types
 - [ ] Move career stat columns off `players` (old `athletes`) — keep values until Phase 3 backfill verifies
 - [ ] Merge `operator_assignments` + `tournament_co_organisers` → `tournament_staff`
@@ -197,8 +197,61 @@ before this task, leave it alone).
 
 **Phase 0 is now fully complete.**
 
-- Next: start Phase 1 — the core schema rename/rework (`players → entries`,
-  `athletes → players`, `users → accounts`, enum columns to text+CHECK, etc.). This is
-  the biggest, riskiest phase so far: it touches nearly every table, every model, every schema,
-  every service and route, and the live production data in Supabase. Will propose a concrete
-  sub-ordering before writing any migration for it, given the size.
+- **2026-12-06, Phase 1 step 1 done: the three-way table rename.** Scope decision made up front:
+  this renamed TABLES and the ORM CLASSES representing them (`Player→Entry`, `Athlete→Player`,
+  `User→Account`), since leaving the class names mismatched against the renamed tables would be
+  more confusing than not renaming at all. It deliberately did **not** rename columns or
+  relationship *attribute* names (`athlete_id`, `.athlete`, `tournament.players`, etc.) — those
+  still refer to the renamed classes/tables by their old names. That's a known, deliberate,
+  deferred cleanup (not yet a checklist line below), not an oversight.
+  - **models.py**: `User→Account` (table `accounts`, index names `ix_accounts_*`), `Athlete→Player`
+    (table `players`), `Player→Entry` (table `entries`). Every `ForeignKey("athletes.id"/"users.id"
+    /"players.id")` string target and every `relationship("Athlete"/"User"/"Player")` class-name
+    string updated to match (FK targets reference *tables*, relationship strings reference
+    *classes* — two different namespaces, easy to mix up).
+  - **~30 other files** (`app/api/routes_*.py`, `app/services/*.py`, `app/worker/tasks_scheduling.py`,
+    and the equivalent test files) reference these classes only ever as `models.Player`/
+    `models.Athlete`/`models.User` — confirmed via grep first (no bare unqualified imports
+    anywhere) — so a small Python script did an ordered, word-boundary-safe rename
+    (`models.Player→models.Entry`, then `models.Athlete→models.Player`, then
+    `models.User→models.Account`; order matters so step 2's output isn't re-caught by step 1's
+    pattern). `models.py` itself was excluded and done by hand (above).
+  - **Alembic**: new revision `02e518061361` (`down_revision=1a6c6e96d107`) does the three
+    `op.rename_table` calls plus, Postgres-only, renames every constraint/index tied to these
+    three tables to match the new names (`players_pkey→entries_pkey`, `ix_athletes_email→
+    ix_players_email`, etc. — exact names read from the real DB via `pg_constraint`/`pg_indexes`
+    first, not guessed) so a *fresh* DB and this *legacy* DB end up identically named, avoiding
+    another round of the exact `compare_metadata` drift Phase 0 had to clean up. Not guarded
+    with existence checks like `1a6c6e96d107` was — unlike that revision, every environment
+    reaches this one from the identical prior state, so there's nothing to guard against.
+  - **Incidental fix, found while testing the downgrade path**: the baseline revision
+    (`bfc3216e3834`)'s `downgrade()` dropped tables but never dropped the native Postgres enum
+    *types* it created (`userrole`, `tournamentformat`, etc.) — harmless until someone downgrades
+    then upgrades again on Postgres, which then fails with "type already exists". Pre-existing,
+    unrelated to this step, but cheap to fix once found, so fixed it directly in that same file
+    rather than filing it away — added the missing `DROP TYPE IF EXISTS` calls, Postgres-only.
+  - **Hardened `tests/conftest.py`'s `_pg_engine` fixture**: switched from
+    `Base.metadata.drop_all()` to `DROP SCHEMA public CASCADE` + recreate. `drop_all` only knows
+    about tables in *current* `models.py` — a table from a previous schema iteration (like the
+    pre-rename `players` table) is invisible to it, so it's left behind with a live FK that then
+    blocks dropping whatever it still points at. Hit this firsthand mid-step (had to
+    `dropdb`/`createdb` the local test DB by hand to recover) and fixed the fixture so it can't
+    recur across any of Phase 1's remaining renames either.
+  - **Verified, in this order**: fresh SQLite `upgrade head`; fresh local Postgres `upgrade head`
+    then `compare_metadata` → 0 diffs; full `downgrade base` → `upgrade head` round trip on that
+    same Postgres DB → 0 diffs again; full pytest suite against a freshly-reset local Postgres
+    test DB (137 passed) run twice. Only then applied `alembic upgrade head` to the real Supabase
+    DB (owner approved applying as-we-go for this phase) and re-ran the read-only
+    `compare_metadata` diff against it: only the same 3 pre-existing, unrelated noise diffs from
+    Phase 0 remain (nullable quirks on `players.ranking_points`/`matches.is_no_result`, the
+    undersized `team_ties.stage varchar(9)`) — no new drift.
+  - Local scratch: a Homebrew Postgres is running via `pg_ctl` (not a system service, won't
+    survive reboot/logout — see Phase 0 notes) with a `courtside_test` database the test suite
+    now owns entirely (schema dropped/recreated every run).
+
+- Next: pick up Phase 1's second item — "Convert enum columns to text + CHECK; drop native enum
+  types". This touches every native-`Enum` column across `Account`/`Tournament`/`Match` (6 enum
+  types per the baseline-fix list above) and, combined with what's already been renamed, keeps
+  the same careful order: update models.py, update any code that constructs/compares these enums
+  if needed, write + verify the migration (fresh SQLite/Postgres + round trip), then apply to the
+  real DB, same as this step.

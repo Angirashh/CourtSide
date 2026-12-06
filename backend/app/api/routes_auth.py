@@ -25,15 +25,15 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-def _find_user_by_identifier(identifier: str, role: models.UserRole, db: Session) -> models.User:
+def _find_user_by_identifier(identifier: str, role: models.UserRole, db: Session) -> models.Account:
     """
     Scoped to a single role: email/phone are now unique per role rather than globally (an
     organiser can also hold a separate PLAYER account on the same email), so an unscoped
     lookup could non-deterministically return the wrong one of two same-email rows instead of
     the ORGANISER/OPERATOR row the caller actually wants.
     """
-    return db.query(models.User).filter(
-        or_(models.User.email == identifier, models.User.phone == identifier), models.User.role == role
+    return db.query(models.Account).filter(
+        or_(models.Account.email == identifier, models.Account.phone == identifier), models.Account.role == role
     ).first()
 
 
@@ -49,17 +49,17 @@ def organiser_signup(payload: OrganiserSignup, db: Session = Depends(get_db)):
     """
     existing = None
     if payload.email:
-        existing = db.query(models.User).filter(
-            models.User.email == payload.email, models.User.role == models.UserRole.ORGANISER
+        existing = db.query(models.Account).filter(
+            models.Account.email == payload.email, models.Account.role == models.UserRole.ORGANISER
         ).first()
     if not existing and payload.phone:
-        existing = db.query(models.User).filter(
-            models.User.phone == payload.phone, models.User.role == models.UserRole.ORGANISER
+        existing = db.query(models.Account).filter(
+            models.Account.phone == payload.phone, models.Account.role == models.UserRole.ORGANISER
         ).first()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An organiser account with this email/phone already exists.")
 
-    user = models.User(
+    user = models.Account(
         name=payload.name,
         email=payload.email,
         phone=payload.phone,
@@ -95,9 +95,9 @@ def list_pending_organisers(
 ):
     """Superadmin-only. Every organiser signup awaiting approval, oldest first."""
     return (
-        db.query(models.User)
-        .filter(models.User.role == models.UserRole.ORGANISER, models.User.is_approved == False)
-        .order_by(models.User.created_at.asc())
+        db.query(models.Account)
+        .filter(models.Account.role == models.UserRole.ORGANISER, models.Account.is_approved == False)
+        .order_by(models.Account.created_at.asc())
         .all()
     )
 
@@ -109,7 +109,7 @@ def approve_organiser(
     db: Session = Depends(get_db),
 ):
     """Superadmin-only. Grants a pending organiser signup the ability to log in."""
-    user = db.query(models.User).filter(models.User.id == user_id, models.User.role == models.UserRole.ORGANISER).first()
+    user = db.query(models.Account).filter(models.Account.id == user_id, models.Account.role == models.UserRole.ORGANISER).first()
     if not user:
         raise HTTPException(status_code=404, detail="No such organiser request.")
     user.is_approved = True
@@ -127,8 +127,8 @@ def reject_organiser(
     Superadmin-only. Declines a pending organiser signup and removes the request. Safe to
     delete outright: a pending account owns no tournaments and was never able to log in.
     """
-    user = db.query(models.User).filter(
-        models.User.id == user_id, models.User.role == models.UserRole.ORGANISER, models.User.is_approved == False
+    user = db.query(models.Account).filter(
+        models.Account.id == user_id, models.Account.role == models.UserRole.ORGANISER, models.Account.is_approved == False
     ).first()
     if not user:
         raise HTTPException(status_code=404, detail="No such organiser request.")
@@ -163,16 +163,16 @@ def invite_operator(
 
     operator = None
     if payload.email:
-        operator = db.query(models.User).filter(
-            models.User.email == payload.email, models.User.role == models.UserRole.OPERATOR
+        operator = db.query(models.Account).filter(
+            models.Account.email == payload.email, models.Account.role == models.UserRole.OPERATOR
         ).first()
     if not operator and payload.phone:
-        operator = db.query(models.User).filter(
-            models.User.phone == payload.phone, models.User.role == models.UserRole.OPERATOR
+        operator = db.query(models.Account).filter(
+            models.Account.phone == payload.phone, models.Account.role == models.UserRole.OPERATOR
         ).first()
 
     if not operator:
-        operator = models.User(
+        operator = models.Account(
             name=payload.name,
             email=payload.email,
             phone=payload.phone,
@@ -445,7 +445,7 @@ def operator_login(payload: OperatorLogin, db: Session = Depends(get_db)):
 # =====================================================================
 @router.get("/me", response_model=UserResponse)
 def read_current_user(current_user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return user

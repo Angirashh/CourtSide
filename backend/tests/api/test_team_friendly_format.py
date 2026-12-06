@@ -37,7 +37,7 @@ def _signup(client, phone="9123456780", first_name="Test", last_name="Player", e
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -221,7 +221,7 @@ def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
     matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
     assert len(matches) == 4
 
-    players = db_session.query(models.Player).filter(models.Player.tournament_id == tournament.id).all()
+    players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
     team_by_id = {p.id: p.team for p in players}
     opponents = defaultdict(set)
     for m in matches:
@@ -278,7 +278,7 @@ def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
     matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
     assert len(matches) == 12  # 4 players/side * 3 matches each = 12 cross-team edges
 
-    players = db_session.query(models.Player).filter(models.Player.tournament_id == tournament.id).all()
+    players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
     team_by_id = {p.id: p.team for p in players}
 
     for m in matches:
@@ -360,15 +360,15 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
     end = client.post(f"{API}/tournaments/{tournament.id}/end", headers=headers)
     assert end.status_code == 200, end.text
 
-    a1_user = db_session.query(models.User).filter(models.User.email == "a1@example.com").first()
-    a1_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == a1_user.athlete_id).first()
+    a1_user = db_session.query(models.Account).filter(models.Account.email == "a1@example.com").first()
+    a1_athlete = db_session.query(models.Player).filter(models.Player.id == a1_user.athlete_id).first()
     assert a1_athlete.tournaments_played == 1
     assert a1_athlete.matches_played == 2
     assert a1_athlete.matches_won == 2
     assert a1_athlete.matches_lost == 0
 
-    b1_user = db_session.query(models.User).filter(models.User.email == "b1@example.com").first()
-    b1_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == b1_user.athlete_id).first()
+    b1_user = db_session.query(models.Account).filter(models.Account.email == "b1@example.com").first()
+    b1_athlete = db_session.query(models.Player).filter(models.Player.id == b1_user.athlete_id).first()
     assert b1_athlete.matches_played == 2
     assert b1_athlete.matches_won == 0
     assert b1_athlete.matches_lost == 2
@@ -391,7 +391,7 @@ def _tournament(db_session, **kwargs):
 
 
 def _athlete(db_session, name, **kwargs):
-    athlete = models.Athlete(name=name, **kwargs)
+    athlete = models.Player(name=name, **kwargs)
     db_session.add(athlete)
     db_session.commit()
     db_session.refresh(athlete)
@@ -399,7 +399,7 @@ def _athlete(db_session, name, **kwargs):
 
 
 def _player(db_session, tournament_id, athlete, **kwargs):
-    player = models.Player(tournament_id=tournament_id, athlete_id=athlete.id, name=athlete.name, **kwargs)
+    player = models.Entry(tournament_id=tournament_id, athlete_id=athlete.id, name=athlete.name, **kwargs)
     db_session.add(player)
     db_session.commit()
     db_session.refresh(player)

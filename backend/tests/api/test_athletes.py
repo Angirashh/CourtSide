@@ -7,7 +7,7 @@ API = "/api/v1"
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -97,7 +97,7 @@ def test_get_athlete_by_id_surfaces_profile_fields_without_auth(client, db_sessi
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == "profile3@example.com").first()
+    athlete = db_session.query(models.Player).filter(models.Player.email == "profile3@example.com").first()
 
     # No Authorization header at all -- this is the "opponent/organiser looking someone up" path.
     resp = client.get(f"{API}/athletes/{athlete.id}")
@@ -115,7 +115,7 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
     # Looked up directly via the DB, not GET /athletes/me, so this test's own direct DB writes
     # below aren't shadowed by a cache entry an earlier GET would have populated (the API has no
     # way to know about a DB change made outside it, same as in real usage).
-    user = db_session.query(models.User).filter(models.User.email == "profile6@example.com").first()
+    user = db_session.query(models.Account).filter(models.Account.email == "profile6@example.com").first()
     athlete_id = user.athlete_id
 
     tournament = models.Tournament(
@@ -124,8 +124,8 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
     db_session.add(tournament)
     db_session.flush()
 
-    me_player = models.Player(id="P_hist_me", tournament_id=tournament.id, name="Me", athlete_id=athlete_id)
-    opp = models.Player(id="P_hist_opp", tournament_id=tournament.id, name="Opp")
+    me_player = models.Entry(id="P_hist_me", tournament_id=tournament.id, name="Me", athlete_id=athlete_id)
+    opp = models.Entry(id="P_hist_opp", tournament_id=tournament.id, name="Opp")
     db_session.add_all([me_player, opp])
     db_session.flush()
 
@@ -168,7 +168,7 @@ def test_update_athlete_requires_organiser_auth(client, db_session, mock_phone_v
     record. This must now require organiser auth, same as the account-takeover-adjacent
     `PATCH /athletes/me` requires player auth."""
     _signup(client, "9200000005", "victim@example.com")
-    victim = db_session.query(models.Athlete).filter(models.Athlete.email == "victim@example.com").first()
+    victim = db_session.query(models.Player).filter(models.Player.email == "victim@example.com").first()
 
     resp = client.patch(f"{API}/athletes/{victim.id}", json={"email": "attacker@example.com"})
     assert resp.status_code == 401, resp.text
@@ -179,7 +179,7 @@ def test_update_athlete_requires_organiser_auth(client, db_session, mock_phone_v
 
 def test_update_athlete_allowed_for_organiser(client, db_session, mock_phone_verify):
     _signup(client, "9200000006", "update-target@example.com")
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == "update-target@example.com").first()
+    athlete = db_session.query(models.Player).filter(models.Player.email == "update-target@example.com").first()
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
 
     resp = client.patch(f"{API}/athletes/{athlete.id}", json={"club_or_city": "Pune"}, headers=headers)

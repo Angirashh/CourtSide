@@ -2,7 +2,7 @@ import os
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
 from app.api.dependencies import get_db
@@ -48,9 +48,18 @@ def _pg_engine():
     design relies on jsonb/DISTINCT ON/partial indexes SQLite doesn't have, and Postgres
     enforces FK constraints SQLite silently lets slide). Schema is (re)created once per
     session; per-test isolation comes from db_session's SAVEPOINT rollback below, not from
-    rebuilding the schema for every one of ~140 tests."""
+    rebuilding the schema for every one of ~140 tests.
+
+    Drops the whole `public` schema and recreates it rather than `Base.metadata.drop_all()`:
+    this rework renames/restructures tables across several phases, and drop_all only knows
+    how to drop tables that are still in the *current* models.py -- a table from a previous
+    schema iteration (e.g. an old `players` table from before a rename) is invisible to it,
+    gets left behind with live FKs, and blocks dropping whatever it still points at. A schema
+    reset has no such blind spot."""
     engine = create_engine(TEST_DATABASE_URL)
-    Base.metadata.drop_all(bind=engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP SCHEMA public CASCADE"))
+        conn.execute(text("CREATE SCHEMA public"))
     Base.metadata.create_all(bind=engine)
     yield engine
     engine.dispose()

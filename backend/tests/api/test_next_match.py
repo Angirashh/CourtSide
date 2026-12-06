@@ -48,10 +48,10 @@ def _build_tournament(db_session, email, status=models.TournamentStatus.IN_PROGR
     db_session.add_all([court_a, court_b])
     db_session.flush()
 
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == email).first()
-    me = models.Player(tournament_id=tournament.id, name="Me", athlete_id=athlete.id)
-    opp1 = models.Player(tournament_id=tournament.id, name="Opponent One")
-    opp2 = models.Player(tournament_id=tournament.id, name="Opponent Two")
+    athlete = db_session.query(models.Player).filter(models.Player.email == email).first()
+    me = models.Entry(tournament_id=tournament.id, name="Me", athlete_id=athlete.id)
+    opp1 = models.Entry(tournament_id=tournament.id, name="Opponent One")
+    opp2 = models.Entry(tournament_id=tournament.id, name="Opponent Two")
     db_session.add_all([me, opp1, opp2])
     db_session.flush()
 
@@ -115,7 +115,7 @@ def test_in_progress_match_outranks_a_later_scheduled_one(client, db_session, mo
 def test_placeholder_opponent_is_flagged_for_client_prettification(client, db_session, mock_phone_verify):
     token = _signup(client, "9100000003", "next3@example.com")
     tournament, (court_a, _), (me, _, _) = _build_tournament(db_session, "next3@example.com")
-    tbd = models.Player(tournament_id=tournament.id, name="TBD_R2_M1_Win", is_placeholder=True)
+    tbd = models.Entry(tournament_id=tournament.id, name="TBD_R2_M1_Win", is_placeholder=True)
     db_session.add(tbd)
     db_session.flush()
 

@@ -38,13 +38,13 @@ def _safe_tie_response(tie: models.TeamTie, reveal_all: bool, visible_team_id: s
 
 
 def _captain_team_ids(user: CurrentUser, tournament_id: str, db: Session) -> set[str]:
-    account = db.query(models.User).filter(models.User.id == user.id).first()
+    account = db.query(models.Account).filter(models.Account.id == user.id).first()
     if not account or not account.athlete_id:
         return set()
-    captain_players = db.query(models.Player.id).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.athlete_id == account.athlete_id,
-        models.Player.is_placeholder == False,
+    captain_players = db.query(models.Entry.id).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.athlete_id == account.athlete_id,
+        models.Entry.is_placeholder == False,
     ).all()
     player_ids = [row[0] for row in captain_players]
     if not player_ids:
@@ -69,11 +69,11 @@ def _validate_lineup(tie: models.TeamTie, team_id: str, submission: TeamLineupSu
         raise HTTPException(status_code=400, detail="Submit one lineup for every game in the tie.")
 
     eligible = {
-        player.id for player in db.query(models.Player).filter(
-            models.Player.tournament_id == tie.tournament_id,
-            models.Player.team_id == team_id,
-            models.Player.is_placeholder == False,
-            models.Player.is_withdrawn == False,
+        player.id for player in db.query(models.Entry).filter(
+            models.Entry.tournament_id == tie.tournament_id,
+            models.Entry.team_id == team_id,
+            models.Entry.is_placeholder == False,
+            models.Entry.is_withdrawn == False,
         ).all()
     }
     counts = {"SINGLES": {}, "DOUBLES": {}, "MIXED_DOUBLES": {}}
@@ -136,10 +136,10 @@ def list_captain_ties(
     current_user: CurrentUser = Depends(require_player),
     db: Session = Depends(get_db),
 ):
-    account = db.query(models.User).filter(models.User.id == current_user.id).first()
+    account = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not account or not account.athlete_id:
         return []
-    player_ids = db.query(models.Player.id).filter(models.Player.athlete_id == account.athlete_id).all()
+    player_ids = db.query(models.Entry.id).filter(models.Entry.athlete_id == account.athlete_id).all()
     ids = [row[0] for row in player_ids]
     team_ids = [row[0] for row in db.query(models.TournamentTeam.id).filter(
         models.TournamentTeam.captain_player_id.in_(ids)
@@ -254,12 +254,12 @@ def start_team_game(
     if not game.team1_player_ids or not game.team2_player_ids:
         raise HTTPException(status_code=400, detail="Both captains must submit a lineup before this game starts.")
     for team_id, player_ids in ((tie.team1_id, game.team1_player_ids), (tie.team2_id, game.team2_player_ids)):
-        eligible_count = db.query(models.Player.id).filter(
-            models.Player.tournament_id == tie.tournament_id,
-            models.Player.team_id == team_id,
-            models.Player.is_placeholder == False,
-            models.Player.is_withdrawn == False,
-            models.Player.id.in_(player_ids),
+        eligible_count = db.query(models.Entry.id).filter(
+            models.Entry.tournament_id == tie.tournament_id,
+            models.Entry.team_id == team_id,
+            models.Entry.is_placeholder == False,
+            models.Entry.is_withdrawn == False,
+            models.Entry.id.in_(player_ids),
         ).count()
         expected_count = 1 if game.match_type == "SINGLES" else 2
         if eligible_count != expected_count:
