@@ -71,7 +71,30 @@ before this task, leave it alone).
     those stay until the next step removes them. Local/existing dev DBs (including prod) should be
     `alembic stamp head` (not `upgrade head`) the first time, since their tables already exist;
     only a genuinely fresh empty DB should `upgrade head` to create tables via Alembic.
-  - Next step: "Remove `ensure_*` calls from `app/main.py`; drop legacy columns
-    (`tournaments.registration_open`, `users.google_sub`)" — note neither of those two legacy
-    columns actually exists in current `models.py`/`migrations.py`, so that part of the item may
-    already be moot; will confirm when picking this up.
+- **2026-12-06, baseline verified against real Supabase DB.** `.env`'s `DATABASE_URL` is a real
+  Supabase instance the owner uses for testing. Fixed a bug in `alembic/env.py` first:
+  `config.set_main_option("sqlalchemy.url", ...)` broke on this DB's password containing a
+  URL-encoded `%40` — ConfigParser treats `%` as interpolation syntax. Fixed by passing the URL
+  straight to `create_engine()`/`context.configure(url=...)` instead of through `config` at all.
+  Then ran a **read-only** `alembic.autogenerate.compare_metadata()` diff (reflects the live
+  schema, compares to `Base.metadata`, writes nothing) — `alembic revision --autogenerate`
+  itself refuses to run until the DB is stamped to a revision, so this bypassed that and talked
+  to the lower-level API directly. Findings, superseding the "may already be moot" guess below:
+  - **`tournaments.registration_open` and `users.google_sub` (+ its unique index
+    `ix_users_google_sub`) are still physically present in the live DB**, just dropped from
+    `models.py` already — so this checklist item is real, not moot. Also found a third orphan
+    column in the same vein not mentioned in architecture.md: `courts.available_until_minutes`.
+  - The live DB is also **missing** some things `models.py` declares: indexes `ix_players_team_id`,
+    `ix_users_email`, `ix_users_phone`, and FKs `players.team_id → tournament_teams.id` /
+    `users.athlete_id → athletes.id`. `create_all()` never retrofits constraints onto tables that
+    already existed, so these silently never got created.
+  - A few more diffs (`modify_nullable` on `athletes.ranking_points` / `matches.is_no_result`,
+    `modify_type` on `team_ties.stage`) look like reflection noise (server-default/enum-repr
+    comparison quirks) rather than real drift — not touching these without a closer look.
+  - Nothing was written to this DB — diff only.
+
+- Next step: write a follow-up revision that drops the three orphan columns (and
+  `ix_users_google_sub`) and adds the missing indexes/FKs found above, so prod actually matches
+  the baseline before anyone stamps it to this revision. **Will confirm with the owner before
+  applying anything to the real Supabase DB** — diffing it is safe/read-only, but `ALTER TABLE`
+  against it is not something to run without an explicit go-ahead.

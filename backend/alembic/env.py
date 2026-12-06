@@ -1,6 +1,6 @@
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
+from sqlalchemy import create_engine
 from sqlalchemy import pool
 
 from alembic import context
@@ -22,10 +22,11 @@ target_metadata = Base.metadata
 # DATABASE_URL comes from the app's own settings (same env var the app uses), not from
 # alembic.ini, so migrations always run against whatever DB the app is pointed at. Mirrors
 # the postgres:// -> postgresql:// fixup in app/db/session.py for Supabase connection strings.
+# Kept as a plain variable rather than config.set_main_option(): ConfigParser treats '%' as
+# interpolation syntax, which breaks on a URL-encoded '%40' (@) in a Supabase password.
 _database_url = settings.DATABASE_URL
 if _database_url.startswith("postgres://"):
     _database_url = _database_url.replace("postgres://", "postgresql://", 1)
-config.set_main_option("sqlalchemy.url", _database_url)
 
 
 def run_migrations_offline() -> None:
@@ -40,9 +41,8 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
     context.configure(
-        url=url,
+        url=_database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -59,11 +59,7 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    connectable = create_engine(_database_url, poolclass=pool.NullPool)
 
     with connectable.connect() as connection:
         context.configure(
