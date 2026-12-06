@@ -114,6 +114,23 @@ before this task, leave it alone).
   - DB is now at head (`1a6c6e96d107`). The still-outstanding "remove `ensure_*` calls from
     `app/main.py`" checklist item is unblocked — prod now matches what Alembic expects.
 
+- **2026-12-06, fixed a real bug in `1a6c6e96d107` before moving on.** As written, it only made
+  sense for the one messy legacy Supabase DB it was applied to — on a *fresh* DB (local SQLite,
+  future CI, a future deploy), the baseline revision's own `create_table` calls already include
+  these indexes/FKs, and the orphan columns never existed there at all. Unguarded
+  `drop_column`/`create_foreign_key` calls would crash on first `alembic upgrade head` against
+  any new environment. Fixed by guarding every operation with an inspector existence check
+  (same idea as the old `ensure_*` functions, but as one reviewable Alembic revision instead of
+  sixteen scattered ones) — on a fresh DB every branch is now a no-op. FK checks are by
+  column+referred-table, not constraint name, since SQLite doesn't preserve names on inline FKs.
+  Also found `downgrade()` shouldn't touch the indexes/FKs at all — they're permanent
+  `models.py` schema, not something unique to this revision to reverse, and trying to drop them
+  conflicted with the baseline revision's own `downgrade()` dropping the same objects. Verified
+  by running the full `upgrade head` → `downgrade base` → `upgrade head` cycle against a
+  throwaway fresh SQLite DB (clean both directions) and the real Supabase DB is unaffected by
+  this file edit (already past this revision, guards are no-ops there too since it already
+  satisfies every condition). Backend test suite green (139 passed) throughout.
+
 - Next: pick up the next unchecked Phase 0 item — "Remove `ensure_*` calls from `app/main.py`;
   drop legacy columns" (the two legacy columns named in architecture.md are now confirmed gone
   from prod; what's left here is retiring `app/db/migrations.py`'s `ensure_*` functions and the
