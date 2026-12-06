@@ -103,7 +103,7 @@ class Account(Base):
     last_name = Column(String, nullable=True)
     email = Column(String, index=True, nullable=True)
     phone = Column(String, index=True, nullable=True)
-    role = Column(Enum(UserRole), nullable=False)
+    role = Column(Enum(UserRole, native_enum=False, create_constraint=True), nullable=False)
 
     # Only set for ORGANISER accounts; operators log in via OperatorAssignment.pin_hash instead.
     # PLAYER accounts authenticate via Google sign-in and never set this.
@@ -223,12 +223,12 @@ class Tournament(Base):
     id = Column(String, primary_key=True, default=lambda: f"TOURN_{uuid.uuid4().hex[:8]}")
     name = Column(String, nullable=False)
     # TEAM_FRIENDLY remains the legacy two-side individual event.
-    tournament_type = Column(Enum(TournamentType, native_enum=False), default=TournamentType.INDIVIDUAL, nullable=False)
-    format = Column(Enum(TournamentFormat), nullable=False)
+    tournament_type = Column(Enum(TournamentType, native_enum=False, create_constraint=True), default=TournamentType.INDIVIDUAL, nullable=False)
+    format = Column(Enum(TournamentFormat, native_enum=False, create_constraint=True), nullable=False)
     event_formats = Column(JSON, nullable=True)
     team_config = Column(JSON, nullable=True)
-    status = Column(Enum(TournamentStatus), default=TournamentStatus.DRAFT)
-    category = Column(Enum(TournamentCategory), nullable=True)
+    status = Column(Enum(TournamentStatus, native_enum=False, create_constraint=True), default=TournamentStatus.DRAFT)
+    category = Column(Enum(TournamentCategory, native_enum=False, create_constraint=True), nullable=True)
 
     venue = Column(String, nullable=True)
     venue_link = Column(String, nullable=True)
@@ -323,7 +323,7 @@ class TeamTie(Base):
 
     id = Column(String, primary_key=True, default=lambda: f"TIE_{uuid.uuid4().hex[:8]}")
     tournament_id = Column(String, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False, index=True)
-    stage = Column(Enum(MatchStage, native_enum=False), nullable=False)
+    stage = Column(Enum(MatchStage, native_enum=False, create_constraint=True), nullable=False)
     round_num = Column(Integer, nullable=False)
     group_id = Column(String, nullable=True)
     # Strings intentionally allow unresolved knockout placeholders (TBD_*).
@@ -355,7 +355,7 @@ class TeamTieGame(Base):
     scheduled_end_time = Column(DateTime, nullable=True)
     actual_start_time = Column(DateTime, nullable=True)
     actual_end_time = Column(DateTime, nullable=True)
-    status = Column(Enum(MatchStatus, native_enum=False), default=MatchStatus.SCHEDULED, nullable=False)
+    status = Column(Enum(MatchStatus, native_enum=False, create_constraint=True), default=MatchStatus.SCHEDULED, nullable=False)
     is_completed = Column(Boolean, default=False, nullable=False)
     is_skipped = Column(Boolean, default=False, nullable=False)
     operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
@@ -418,7 +418,7 @@ class Match(Base):
     id = Column(String, primary_key=True, default=lambda: f"M_{uuid.uuid4().hex[:8]}")
     tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
 
-    stage = Column(Enum(MatchStage), nullable=False)
+    stage = Column(Enum(MatchStage, native_enum=False, create_constraint=True), nullable=False)
     round_num = Column(Integer, nullable=False)
     group_id = Column(String, nullable=True)
 
@@ -433,7 +433,7 @@ class Match(Base):
     scheduled_end_time = Column(DateTime, nullable=True)
 
     # Match state
-    status = Column(Enum(MatchStatus), default=MatchStatus.SCHEDULED, nullable=False)
+    status = Column(Enum(MatchStatus, native_enum=False, create_constraint=True), default=MatchStatus.SCHEDULED, nullable=False)
     actual_start_time = Column(DateTime, nullable=True)  # Set when an operator starts the match on court
     actual_end_time = Column(DateTime, nullable=True)    # Set when the score is submitted
     is_completed = Column(Boolean, default=False)

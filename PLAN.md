@@ -12,7 +12,7 @@ before this task, leave it alone).
 
 ## Phase 1 — Core schema rename/rework
 - [x] Rename tables: `players → entries`, then `athletes → players`, then `users → accounts` (single data migration, backup first)
-- [ ] Convert enum columns to text + CHECK; drop native enum types
+- [x] Convert enum columns to text + CHECK; drop native enum types
 - [ ] Move career stat columns off `players` (old `athletes`) — keep values until Phase 3 backfill verifies
 - [ ] Merge `operator_assignments` + `tournament_co_organisers` → `tournament_staff`
 - [ ] Matches: split `COMPLETED` tournaments' rows into `matches` (archive, names filled) vs `live_matches`; `scores` JSON → `games`; `is_bye/is_walkover/is_no_result/is_completed` → `status` + `result_type`; `player*_id` → `side*_entry1_id`
@@ -249,9 +249,50 @@ before this task, leave it alone).
     survive reboot/logout — see Phase 0 notes) with a `courtside_test` database the test suite
     now owns entirely (schema dropped/recreated every run).
 
-- Next: pick up Phase 1's second item — "Convert enum columns to text + CHECK; drop native enum
-  types". This touches every native-`Enum` column across `Account`/`Tournament`/`Match` (6 enum
-  types per the baseline-fix list above) and, combined with what's already been renamed, keeps
-  the same careful order: update models.py, update any code that constructs/compares these enums
-  if needed, write + verify the migration (fresh SQLite/Postgres + round trip), then apply to the
-  real DB, same as this step.
+- **2026-12-06, Phase 1 step 2 done: enums → text + CHECK.** Scope turned out much smaller than
+  expected once I checked how SQLAlchemy actually renders `Enum(X, native_enum=False)`: it was
+  **already** the exact app-level type decorator used for the 3 enum columns that predated this
+  step (`Tournament.tournament_type`, `TeamTie.stage`, `TeamTieGame.status`) — binding/reading
+  Python enum members works identically whether `native_enum` is `True` or `False`, so flipping
+  the flag needed **zero changes to any route/service/test** that compares or constructs these
+  enums. Confirmed this empirically (DDL inspection) before touching anything, rather than
+  assuming it and finding out via 100+ broken comparisons later.
+  - **models.py**: added `native_enum=False, create_constraint=True` to all 9 `Enum(...)`
+    columns (the 6 still-native ones — `Account.role`, `Tournament.format`/`status`/`category`,
+    `Match.stage`/`status` — plus the 3 that were already text but, it turns out, were missing
+    the CHECK constraint too: this SQLAlchemy version (2.1.5) defaults `create_constraint` to
+    `False` even for non-native enums, confirmed by inspecting generated DDL directly rather than
+    assuming from memory).
+  - **Migration `50c8ecc9479e`** (Postgres-only, no-ops on SQLite — same reasoning as before:
+    SQLite has no native enum types to convert and can't `ADD CONSTRAINT` without a table
+    rebuild, so validation there stays ORM-only): `ALTER COLUMN ... TYPE VARCHAR(n) USING
+    col::text` + `ADD CONSTRAINT ... CHECK (col IN (...))` for each of the 6 native columns,
+    then `ADD CONSTRAINT` only (no type change needed) for the 3 already-text ones, then
+    `DROP TYPE` for all 6 native enum types once nothing references them.
+  - **Incidental fix, bundled into the same migration since it's the same column**:
+    `team_ties.stage` was `varchar(9)` — too short for `'ROUND_ROBIN'` (11 chars), a latent
+    truncation bug flagged back in Phase 0 and left alone then as out of scope. Widened to
+    `varchar(11)` here since this step was already touching that exact column's type for the
+    CHECK-constraint addition.
+  - **Verified, same order as every step so far**: fresh SQLite `upgrade head`; fresh Postgres
+    `upgrade head` → `compare_metadata` 0 diffs; full `downgrade base`/`upgrade head` round trip
+    → 0 diffs again; full pytest suite (137 passed) against a freshly-reset local Postgres.
+    Applied to the real Supabase DB, re-diffed: **2 remaining diffs, down from 3** — this step's
+    `team_ties.stage` fix happened to resolve the `modify_type` noise diff Phase 0 had flagged
+    and left alone. The 2 that remain (`matches.is_no_result` / `players.ranking_points`
+    nullable quirks) are unrelated and still out of scope.
+
+## Phase 1 progress note
+Two of nine Phase 1 checklist items done. The remaining seven are larger and more
+interdependent (career-stat column moves, the `operator_assignments`/`tournament_co_organisers`
+merge, the `matches`↔`live_matches` split, folding in `team_tie_games`, removing TBD
+placeholders, CSV→array/date→timestamp column changes, and the final models/schemas/routes
+alignment pass) — expect each to need the same write→verify→apply discipline, and some will be
+considerably bigger than either step so far.
+
+- Next: pick up Phase 1's third item — "Move career stat columns off `players` (old `athletes`)
+  — keep values until Phase 3 backfill verifies". This is really a Phase-3-dependent step (the
+  architecture doc itself says the values stay until the Phase 3 backfill confirms them), so
+  before writing any migration for it, worth confirming with the owner whether to do the
+  column move now (and carry the old values forward unused until Phase 3) or defer this specific
+  item until Phase 3 is actually being built, to avoid a long-dormant half-migrated state.
