@@ -172,8 +172,9 @@ def list_tournaments(
     db: Session = Depends(get_db),
 ):
     """Lists tournaments the current organiser owns, co-organises, or (legacy) are unowned."""
-    co_organised_ids = db.query(models.TournamentCoOrganiser.tournament_id).filter(
-        models.TournamentCoOrganiser.organiser_id == current_user.id
+    co_organised_ids = db.query(models.TournamentStaff.tournament_id).filter(
+        models.TournamentStaff.account_id == current_user.id,
+        models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
     )
     return db.query(models.Tournament).filter(
         (models.Tournament.organiser_id == current_user.id)
@@ -947,15 +948,18 @@ def delete_tournament(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    operator_ids = {a.operator_id for a in tournament.operator_assignments}
+    operator_ids = {
+        s.account_id for s in tournament.staff if s.role == models.TournamentStaffRole.OPERATOR
+    }
 
     db.delete(tournament)
     db.flush()
 
     # Operator accounts exist only to score one tournament's matches; drop the ones left with no invites.
     for operator_id in operator_ids:
-        still_assigned = db.query(models.OperatorAssignment).filter(
-            models.OperatorAssignment.operator_id == operator_id
+        still_assigned = db.query(models.TournamentStaff).filter(
+            models.TournamentStaff.account_id == operator_id,
+            models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
         ).first()
         if not still_assigned:
             db.query(models.Account).filter(

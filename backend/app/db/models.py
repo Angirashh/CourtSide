@@ -75,6 +75,11 @@ class UserRole(enum.Enum):
     PLAYER = "PLAYER"
 
 
+class TournamentStaffRole(enum.Enum):
+    CO_ORGANISER = "CO_ORGANISER"
+    OPERATOR = "OPERATOR"
+
+
 # =====================================================================
 # AUTH: USERS & OPERATOR ASSIGNMENTS
 # =====================================================================
@@ -83,7 +88,7 @@ class Account(Base):
     Login identity for organisers, court operators, and players (was `User`/`users`).
     Organisers authenticate with just their own PIN. Operators are invited
     per-tournament and authenticate with a tournament-scoped invite PIN
-    (see OperatorAssignment).
+    (see TournamentStaff).
     """
     __tablename__ = "accounts"
     __table_args__ = (
@@ -105,7 +110,7 @@ class Account(Base):
     phone = Column(String, index=True, nullable=True)
     role = Column(Enum(UserRole, native_enum=False, create_constraint=True), nullable=False)
 
-    # Only set for ORGANISER accounts; operators log in via OperatorAssignment.pin_hash instead.
+    # Only set for ORGANISER accounts; operators log in via TournamentStaff.pin_hash instead.
     # PLAYER accounts authenticate via Google sign-in and never set this.
     pin_hash = Column(String, nullable=True)
 
@@ -127,50 +132,31 @@ class Account(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    operator_assignments = relationship(
-        "OperatorAssignment", back_populates="operator", cascade="all, delete-orphan"
-    )
     organised_tournaments = relationship("Tournament", back_populates="organiser")
 
 
-class OperatorAssignment(Base):
-    """Grants an Account(role=OPERATOR) the ability to log in and score matches for one tournament."""
-    __tablename__ = "operator_assignments"
-    __table_args__ = (
-        Index("ix_operator_assignment_unique", "operator_id", "tournament_id", unique=True),
-    )
+class TournamentStaff(Base):
+    """
+    Grants an Account access to one tournament, as either role:
+    - OPERATOR: tournament-scoped PIN (`pin_hash`), can log in and score matches.
+    - CO_ORGANISER: full standing as the tournament's owner -- fixtures/roster/schedule/operator
+      management, no PIN (co-organisers already have their own login).
+    Was two separate tables (`OperatorAssignment`/`operator_assignments` and
+    `TournamentCoOrganiser`/`tournament_co_organisers`) with the same (tournament, account)
+    shape; merged since an account only ever needs one role per tournament -- the composite
+    primary key enforces that directly rather than needing an application-level check.
+    """
+    __tablename__ = "tournament_staff"
 
-    id = Column(String, primary_key=True, default=lambda: f"OPA_{uuid.uuid4().hex[:8]}")
-    operator_id = Column(String, ForeignKey("accounts.id"), nullable=False)
-    tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
-
-    pin_hash = Column(String, nullable=False)
-    is_revoked = Column(Boolean, default=False)
+    tournament_id = Column(String, ForeignKey("tournaments.id", ondelete="CASCADE"), primary_key=True)
+    account_id = Column(String, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    role = Column(Enum(TournamentStaffRole, native_enum=False, create_constraint=True), nullable=False)
+    pin_hash = Column(String, nullable=True)  # OPERATOR only
+    is_revoked = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
-    operator = relationship("Account", back_populates="operator_assignments")
-    tournament = relationship("Tournament", back_populates="operator_assignments")
-
-
-class TournamentCoOrganiser(Base):
-    """
-    Grants a second ORGANISER account the same standing as the tournament's creator: full
-    fixtures/roster/schedule/operator management, not a reduced role. Unlike OperatorAssignment,
-    there's no PIN here — co-organisers already have their own login, this just links their
-    existing account to someone else's tournament.
-    """
-    __tablename__ = "tournament_co_organisers"
-    __table_args__ = (
-        Index("ix_tournament_co_organiser_unique", "tournament_id", "organiser_id", unique=True),
-    )
-
-    id = Column(String, primary_key=True, default=lambda: f"COORG_{uuid.uuid4().hex[:8]}")
-    tournament_id = Column(String, ForeignKey("tournaments.id"), nullable=False)
-    organiser_id = Column(String, ForeignKey("accounts.id"), nullable=False)
-    added_at = Column(DateTime, default=datetime.utcnow)
-
-    tournament = relationship("Tournament", back_populates="co_organisers")
-    organiser = relationship("Account")
+    tournament = relationship("Tournament", back_populates="staff")
+    account = relationship("Account")
 
 
 # =====================================================================
@@ -272,12 +258,7 @@ class Tournament(Base):
     team_ties = relationship("TeamTie", back_populates="tournament", cascade="all, delete-orphan")
     courts = relationship("Court", back_populates="tournament", cascade="all, delete-orphan")
     matches = relationship("Match", back_populates="tournament", cascade="all, delete-orphan")
-    operator_assignments = relationship(
-        "OperatorAssignment", back_populates="tournament", cascade="all, delete-orphan"
-    )
-    co_organisers = relationship(
-        "TournamentCoOrganiser", back_populates="tournament", cascade="all, delete-orphan"
-    )
+    staff = relationship("TournamentStaff", back_populates="tournament", cascade="all, delete-orphan")
 
 
 class Court(Base):

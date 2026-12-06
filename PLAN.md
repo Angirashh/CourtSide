@@ -13,8 +13,12 @@ before this task, leave it alone).
 ## Phase 1 — Core schema rename/rework
 - [x] Rename tables: `players → entries`, then `athletes → players`, then `users → accounts` (single data migration, backup first)
 - [x] Convert enum columns to text + CHECK; drop native enum types
-- [ ] Move career stat columns off `players` (old `athletes`) — keep values until Phase 3 backfill verifies
-- [ ] Merge `operator_assignments` + `tournament_co_organisers` → `tournament_staff`
+- [ ] **Deferred to Phase 3** (owner decision 2026-12-06): Move career stat columns off `players`
+  (old `athletes`) — keep values until Phase 3 backfill verifies. This item is explicitly tied to
+  Phase 3's backfill in architecture.md itself; doing it now would leave moved-but-unused columns
+  sitting around with nothing consuming them for an unknown number of sessions. Revisit when
+  Phase 3 (read models + close pipeline) is actually being built.
+- [x] Merge `operator_assignments` + `tournament_co_organisers` → `tournament_staff`
 - [ ] Matches: split `COMPLETED` tournaments' rows into `matches` (archive, names filled) vs `live_matches`; `scores` JSON → `games`; `is_bye/is_walkover/is_no_result/is_completed` → `status` + `result_type`; `player*_id` → `side*_entry1_id`
 - [ ] `team_tie_games` → `live_matches`/`matches` with `tie_id`; team player ids → side entry columns
 - [ ] TBD placeholder entries → `side*_source` on matches; delete placeholder entries
@@ -290,9 +294,49 @@ placeholders, CSV→array/date→timestamp column changes, and the final models/
 alignment pass) — expect each to need the same write→verify→apply discipline, and some will be
 considerably bigger than either step so far.
 
-- Next: pick up Phase 1's third item — "Move career stat columns off `players` (old `athletes`)
-  — keep values until Phase 3 backfill verifies". This is really a Phase-3-dependent step (the
-  architecture doc itself says the values stay until the Phase 3 backfill confirms them), so
-  before writing any migration for it, worth confirming with the owner whether to do the
-  column move now (and carry the old values forward unused until Phase 3) or defer this specific
-  item until Phase 3 is actually being built, to avoid a long-dormant half-migrated state.
+- **2026-12-06, Phase 1 step 4 done: `operator_assignments` + `tournament_co_organisers` →
+  `tournament_staff`.** Owner confirmed deferring the career-stats item (above) to Phase 3 and
+  moving straight to this one.
+  - Checked real usage first: neither table's own `id` column is ever read/returned anywhere in
+    the app (every lookup goes by the (tournament, account) pair) — confirms the target schema's
+    composite `primary key (tournament_id, account_id)` (no separate `id`) is a safe, faithful
+    match for current behavior, not a loss of anything in use.
+  - That composite key does mean **one account can only hold one staff role per tournament now**
+    (previously two separate tables, so technically an account could have been both an operator
+    and a co-organiser on the same tournament, even though nothing in the UI/flow ever does
+    that intentionally). Checked the real data first: zero overlap between the two tables.
+    `invite_operator` now raises a clear 400 instead of letting a future conflicting insert hit
+    a raw PK-violation, though in practice this can't currently be reached — operator accounts
+    and organiser accounts are always different `Account` rows even sharing an email (accounts
+    are unique per role), so the same person's co-organiser row and operator row are always
+    different `account_id`s.
+  - **models.py**: new `TournamentStaffRole` enum (`CO_ORGANISER`, `OPERATOR`); new
+    `TournamentStaff` model replaces `OperatorAssignment` + `TournamentCoOrganiser`;
+    `Tournament.operator_assignments`/`.co_organisers` collapsed into one `Tournament.staff`.
+  - Updated the 5 call sites across `dependencies.py`/`routes_auth.py`/`routes_tournaments.py`/
+    `routes_players.py` that queried either old table, filtering by `role` where the old table
+    name itself used to imply it. Kept response field names (`operator_id`, `added_at`, etc.)
+    stable even though the underlying column is now `account_id`/`created_at` — same "keep API
+    shapes stable" policy as the rest of Phase 1.
+  - **Found a real test-coverage gap while doing this**: zero existing tests exercised
+    operator-invite/revoke or co-organiser add/remove at all. Added
+    `tests/api/test_tournament_staff.py` (4 tests: invite→list→revoke, operator login
+    succeeding then failing after revoke, re-invite restoring a revoked operator, and
+    add→list→remove co-organiser including the access-control effect) rather than relying on
+    manual spot-checks for a rewrite this size with no safety net.
+  - Migration `0937a71e9b70`: creates `tournament_staff`, copies both old tables' rows across
+    (role-tagged), drops both old tables. Downgrade recreates both and splits the data back by
+    role. Verified with a seeded-data round trip this time (not just empty-schema) — inserted a
+    fake operator + co-organiser row, downgraded, confirmed they landed back in the right old
+    table with the right columns, upgraded again, confirmed they re-merged correctly — on top of
+    the usual fresh-SQLite/fresh-Postgres/zero-drift checks.
+  - Applied to the real Supabase DB: all 5 real `operator_assignments` rows (0 co-organisers)
+    carried over correctly; re-diffed afterward, same 2 pre-existing diffs as before, no new
+    drift. Full suite: 141 passed (137 + the 4 new tests).
+
+- Next: pick up Phase 1's fifth item — the `matches` ↔ `live_matches` split (plus `scores`→
+  `games`, the `is_bye`/`is_walkover`/`is_no_result`/`is_completed` flags collapsing into
+  `status`+`result_type`, and `player*_id`→`side*_entry1_id`). This is one of the largest and
+  riskiest remaining items — it changes the live-scoring data path, not just a rename, and
+  touches `match_progression.py`, the fixture engines, and every route that reads/writes a
+  match. Worth a scoping pass before starting, same as this step got.

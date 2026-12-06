@@ -108,8 +108,9 @@ def search_existing_players(
             models.Tournament.organiser_id == current_user.id,
             models.Tournament.organiser_id.is_(None),
             models.Tournament.id.in_(
-                db.query(models.TournamentCoOrganiser.tournament_id).filter(
-                    models.TournamentCoOrganiser.organiser_id == current_user.id
+                db.query(models.TournamentStaff.tournament_id).filter(
+                    models.TournamentStaff.account_id == current_user.id,
+                    models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
                 )
             ),
         )
