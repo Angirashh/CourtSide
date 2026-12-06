@@ -90,8 +90,7 @@ class User(Base):
         # Unique per ROLE rather than globally -- lets the same person hold an ORGANISER
         # account and a separate PLAYER account on the same email/phone (e.g. an organiser who
         # also wants to play), while still preventing two accounts of the *same* role from
-        # colliding on contact info. See ensure_user_contact_unique_per_role in migrations.py
-        # for the matching index rename on already-deployed databases.
+        # colliding on contact info.
         Index("ix_users_email_role", "email", "role", unique=True),
         Index("ix_users_phone_role", "phone", "role", unique=True),
     )

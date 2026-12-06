@@ -7,7 +7,7 @@ before this task, leave it alone).
 
 ## Phase 0 — Foundations
 - [x] Add Alembic; revision 0001 = baseline of current prod schema (autogenerate, then verify against prod)
-- [ ] Remove `ensure_*` calls from `app/main.py`; drop legacy columns (`tournaments.registration_open`, `users.google_sub`)
+- [x] Remove `ensure_*` calls from `app/main.py`; drop legacy columns (`tournaments.registration_open`, `users.google_sub`)
 - [ ] Switch tests to Postgres (docker service in CI)
 
 ## Phase 1 — Core schema rename/rework
@@ -131,7 +131,33 @@ before this task, leave it alone).
   this file edit (already past this revision, guards are no-ops there too since it already
   satisfies every condition). Backend test suite green (139 passed) throughout.
 
-- Next: pick up the next unchecked Phase 0 item — "Remove `ensure_*` calls from `app/main.py`;
-  drop legacy columns" (the two legacy columns named in architecture.md are now confirmed gone
-  from prod; what's left here is retiring `app/db/migrations.py`'s `ensure_*` functions and the
-  `create_all()` call in `app/main.py`'s lifespan, now that Alembic covers schema changes).
+- **2026-12-06, Phase 0 step 2 done.** `app/main.py`'s `lifespan` no longer calls
+  `Base.metadata.create_all()` or any `ensure_*` function — schema is Alembic's job entirely
+  now. Deleted `app/db/migrations.py` (all 16 `ensure_*` functions, now dead code) and
+  `tests/test_migrations.py` (tested one of them, specifically the `ALTER TYPE ... ADD VALUE`
+  pattern architecture.md calls out as the thing to stop doing). Removed the one comment in
+  `models.py` (`users` table) pointing at the now-deleted file.
+  - **This changes how schema reaches a running environment** — previously automatic on every
+    app startup, now it requires `alembic upgrade head` to run first. Updated both places that
+    start the server: `backend/Dockerfile`'s default `CMD` and `backend/docker-compose.yml`'s
+    `web` service `command` now both run `alembic upgrade head &&` before `uvicorn`. Render
+    deploys via that Dockerfile, so this covers production without touching `render.yaml`.
+  - **Not covered: running `uvicorn app.main:app --reload` directly** (the bare-metal local-dev
+    path CLAUDE.md §3 documents, not through Docker). Anyone using that path needs to run
+    `alembic upgrade head` once by hand first on a fresh DB file, or after pulling a new
+    migration. Didn't update CLAUDE.md §3 itself — it has unrelated uncommitted edits on this
+    branch from other in-progress work; flagging here instead so it isn't lost, and because
+    CLAUDE.md should probably get a broader pass once more of this rework has landed rather than
+    a one-line patch now.
+  - Verified: backend test suite still green (137 passed — down from 139 only because the 2
+    deleted `test_migrations.py` tests are gone, no other regressions); `app.main.app` still
+    imports cleanly; ran the full fresh-environment sequence end to end (`alembic upgrade head`
+    against a throwaway empty SQLite file, then booted the app and hit `/health` → 200) to
+    simulate what a new deploy or a new developer's first run actually does now.
+
+- Next: pick up the third and last Phase 0 item — "Switch tests to Postgres (docker service in
+  CI)". This is a bigger behavior change than the first two: `tests/conftest.py`'s `db_session`
+  fixture currently creates a fresh in-memory SQLite DB per test; moving to Postgres means either
+  a local Postgres (docker) for this session to test against, and a CI workflow change
+  (`.github/workflows/ci.yml`) to add a Postgres service container. Will look at both before
+  touching anything.

@@ -17,7 +17,7 @@ services:
   web:
     build: .
     container_name: tournament_api
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     volumes:
       # Mount current folder to enable instant hot-reloading when editing code
       - .:/app
