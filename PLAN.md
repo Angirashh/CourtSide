@@ -93,8 +93,28 @@ before this task, leave it alone).
     comparison quirks) rather than real drift — not touching these without a closer look.
   - Nothing was written to this DB — diff only.
 
-- Next step: write a follow-up revision that drops the three orphan columns (and
-  `ix_users_google_sub`) and adds the missing indexes/FKs found above, so prod actually matches
-  the baseline before anyone stamps it to this revision. **Will confirm with the owner before
-  applying anything to the real Supabase DB** — diffing it is safe/read-only, but `ALTER TABLE`
-  against it is not something to run without an explicit go-ahead.
+- **2026-12-06, reconciliation migration written and applied.** Owner confirmed applying directly.
+  Revision `1a6c6e96d107` (`down_revision = bfc3216e3834`): drops `tournaments.registration_open`,
+  `users.google_sub` (+ `ix_users_google_sub`), `courts.available_until_minutes`; adds
+  `ix_players_team_id`, `ix_users_email`, `ix_users_phone`, and FKs `players_team_id_fkey` /
+  `users_athlete_id_fkey` (both `ON DELETE SET NULL`, matching `models.py`). Column defaults for
+  the downgrade path were read from `information_schema` first (`registration_open` was
+  `NOT NULL DEFAULT true`).
+  - Applied against the real Supabase DB: `alembic stamp bfc3216e3834` first (DB already had that
+    schema, baseline's own `upgrade()` would have tried to `CREATE TABLE` on existing tables),
+    then `alembic upgrade head`. Both ran cleanly.
+  - Re-ran the read-only `compare_metadata` diff afterward: the 9 real drift items are gone.
+    3 remain, all pre-existing and out of scope for this step (not touched):
+    `athletes.ranking_points` / `matches.is_no_result` are `NOT NULL` in the DB but nullable in
+    the model (DB stricter, harmless); `team_ties.stage` is `varchar(9)` in the DB, which is too
+    short to ever hold `'ROUND_ROBIN'` (11 chars) if that stage were assigned to a team tie — a
+    latent bug worth a separate look someday, not something this migration should silently
+    "fix" by widening a live column without checking why it's narrow.
+  - Backend test suite still green (139 passed) after applying.
+  - DB is now at head (`1a6c6e96d107`). The still-outstanding "remove `ensure_*` calls from
+    `app/main.py`" checklist item is unblocked — prod now matches what Alembic expects.
+
+- Next: pick up the next unchecked Phase 0 item — "Remove `ensure_*` calls from `app/main.py`;
+  drop legacy columns" (the two legacy columns named in architecture.md are now confirmed gone
+  from prod; what's left here is retiring `app/db/migrations.py`'s `ensure_*` functions and the
+  `create_all()` call in `app/main.py`'s lifespan, now that Alembic covers schema changes).
