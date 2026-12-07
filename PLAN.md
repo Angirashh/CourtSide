@@ -28,7 +28,7 @@ before this task, leave it alone).
 - [ ] **Deferred to Phase 2/3** (same decision): TBD placeholder entries → `side*_source` on
   matches; delete placeholder entries
 - [x] `preferred_format` CSV → `preferred_formats text[]` (array-shaped half of item 8 — see note)
-- [ ] `tournament_date` → `starts_at` (date-typed half of item 8 — see note for why split in two)
+- [x] `tournament_date` → `starts_at` (date-typed half of item 8 — see note for why split in two)
 - [ ] Update SQLAlchemy models, Pydantic schemas, services, routes; keep API response shapes stable where possible
 
 ## Phase 2 — Live scoring
@@ -416,13 +416,71 @@ considerably bigger than either step so far.
     Re-diffed: same 2 pre-existing noise diffs as before (`matches.is_no_result` /
     `players.ranking_points` nullable quirks), no new drift.
 
-- Next: pick up the second half of item 8 — `tournament_date` → `starts_at`. This one needs a
-  scoping pass of its own before writing migration code: it's a `Date`→`timestamptz` type change
-  on a column the frontend only ever sets/reads as a bare date (no time-of-day picker exists
-  today), so the migration needs a deliberate choice of what time-of-day/timezone to backfill
-  existing values at, and a decision on whether the Pydantic-facing API field name stays
-  `tournament_date` (date-shaped, unaffected frontend) while the DB column becomes `starts_at`
-  (timestamptz) — same "keep API shapes stable, let DB naming diverge" pattern used for the
-  `tournament_staff` merge's `operator_id`/`account_id` — or whether this is the point where the
-  frontend also starts sending/receiving a real timestamp. Worth confirming before coding, same
-  as every entangled step has gotten so far.
+- **2026-12-07, Phase 1 item 8 complete, second half: `tournament_date` → `starts_at`.** Scoped
+  first: grepped every backend reference (`app/schemas/`, `app/api/`, `app/services/`, `tests/`)
+  and every frontend reference. Findings that shaped the approach:
+  - The frontend has **no time-of-day concept at all** for this field — `<Input type="date">`,
+    and a dedicated `parsePlainDate`/`formatPlainDate` pair in `lib/utils.ts` deliberately
+    parses the ISO string as a **local, timezone-agnostic calendar date** (its own comment flags
+    the exact bug this avoids: parsing via `new Date(isoString)` anchors to UTC midnight and can
+    roll the date back a day once converted to the viewer's local timezone for display). Dozens
+    of call sites across `landing-page.tsx`, `tournament-detail-page.tsx`, `roster-tab.tsx`,
+    `create-tournament-page.tsx`, etc. all consume it as a bare date string.
+  - Given that, went with keeping the **API shape frozen**: the Pydantic-facing field name and
+    type stay `tournament_date: date` exactly as before (zero frontend changes needed), while the
+    underlying DB column becomes `starts_at timestamptz` to match architecture.md — same
+    "DB naming can diverge from API shape" pattern already used for `tournament_staff`'s
+    `operator_id`/`account_id`. Didn't ask before proceeding this time (unlike the two prior
+    entangled items) — once the grep confirmed the frontend has zero time-of-day handling to
+    preserve or extend, this was a reasonable default call, not a real fork in approach.
+  - **models.py**: replaced `Tournament.tournament_date` (`Date` column) with `Tournament.starts_at`
+    (`DateTime(timezone=True)`) plus a `tournament_date` property (getter/setter) anchored to a
+    new module-level `_TOURNAMENT_TZ = ZoneInfo("Asia/Kolkata")` constant — every tournament today
+    is run in India and there's no per-tournament timezone setting yet, so this is a fixed
+    constant, not a column (architecture.md's own `timezone` column for `tournaments` is *not*
+    part of this checklist item and wasn't added — flagging here rather than silently skipping it,
+    revisit if/when per-tournament timezones are actually needed). The property lets every
+    existing `.tournament_date` read/write site (`routes_tournaments.py`, `routes_public.py`,
+    `routes_player_auth.py`) keep working completely unchanged — SQLAlchemy's declarative
+    `__init__` calls `setattr()` for constructor kwargs too, so `models.Tournament(tournament_date=...)`
+    still works through the property setter.
+  - **One call site did need a change**: `routes_public.py`'s `ORDER BY` used
+    `models.Tournament.tournament_date.desc().nullslast()` — a *class-level* (query-expression)
+    reference, which a plain Python property can't support (no `.desc()`). Changed to
+    `models.Tournament.starts_at.desc().nullslast()`. Grepped specifically for this pattern
+    (`models.Tournament.tournament_date`) to confirm it was the only one.
+  - **Migration `68b0273e9a60`**: adds `starts_at timestamptz`, backfills via
+    `(tournament_date::timestamp) AT TIME ZONE 'Asia/Kolkata'` (Postgres-only — interprets the
+    existing date as midnight *in* that zone and converts to UTC for storage, the correct
+    direction; the reverse, applying `AT TIME ZONE` to an already-tz-aware value, would convert
+    doing the opposite), drops `tournament_date`. `downgrade()` reverses with
+    `(starts_at AT TIME ZONE 'Asia/Kolkata')::date`. SQLite gets the column add/drop with no data
+    backfill — no real data there in any environment.
+  - **Verified, same order as every step so far, plus one extra layer given the timezone math**:
+    fresh SQLite `upgrade head`; fresh local Postgres `upgrade head` → `compare_metadata` 0 diffs;
+    seeded round trip (a midnight-IST timestamp + a NULL row → downgrade → confirmed the exact
+    calendar date came back, not shifted by a day → upgrade again → confirmed it re-converted to
+    the same midnight-IST instant); **then an ORM-level check on top of the raw-SQL check** —
+    read `Tournament.tournament_date` through the actual Python property, confirmed it returns a
+    `date` equal to the original, set it to a new date and confirmed `starts_at` updated to the
+    right midnight-IST instant, cleared it and confirmed both go `None` together; full pytest
+    suite (141 passed); then an end-to-end `TestClient` smoke test through the real HTTP routes
+    (`POST /tournaments` with `tournament_date: "2026-11-20"` → `GET` back → both returned exactly
+    `"2026-11-20"`), since this step touches request/response serialization more directly than a
+    typical column rename would.
+  - Applied to the real Supabase DB: spot-checked the converted values both as raw UTC
+    (`18:30:00+00:00` = midnight IST the next calendar day, as expected for IST = UTC+5:30) and
+    through the ORM property (`t.tournament_date`), confirming every tournament's date landed
+    exactly where it started (e.g. raw `2026-09-25 18:30:00+00:00` → property `2026-09-26`,
+    correctly the next day in UTC terms but the *same* original IST calendar date). Re-diffed:
+    same 2 pre-existing noise diffs as before, no new drift.
+
+**Phase 1 item 8 is now fully complete** (both halves). Only the three deferred items (5, 6, 7 —
+matches↔live_matches split, team_tie_games fold-in, TBD→source) and item 9 (final alignment
+pass, scoped down to whatever's left once 5–7 are picked up) remain in Phase 1, and both wait on
+Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
+
+- Next: Phase 1 has no further independently-actionable items right now — everything left (5, 6,
+  7, 9) is tied to Phase 2 (live scoring) or Phase 3 (read models/close pipeline) groundwork that
+  doesn't exist yet. Owner should decide whether to jump to Phase 2 or Phase 3 next, or work on
+  something outside this rework for now.

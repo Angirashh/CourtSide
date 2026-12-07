@@ -1,13 +1,14 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
+from typing import Optional
+from zoneinfo import ZoneInfo
 from sqlalchemy import (
     Column,
     String,
     Integer,
     Float,
     Boolean,
-    Date,
     DateTime,
     ForeignKey,
     Enum,
@@ -19,6 +20,10 @@ from sqlalchemy.orm import declarative_base, relationship
 from sqlalchemy.types import TypeDecorator
 
 Base = declarative_base()
+
+# Every tournament today is run in India; the frontend has no per-tournament timezone
+# setting (or time-of-day picker) yet, so this is the fixed zone `starts_at` is anchored to.
+_TOURNAMENT_TZ = ZoneInfo("Asia/Kolkata")
 
 
 class StringList(TypeDecorator):
@@ -225,7 +230,21 @@ class Tournament(Base):
 
     venue = Column(String, nullable=True)
     venue_link = Column(String, nullable=True)
-    tournament_date = Column(Date, nullable=True)
+    starts_at = Column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def tournament_date(self) -> Optional[date]:
+        """Date-only view of `starts_at`, anchored to Asia/Kolkata. The frontend has no
+        time-of-day picker yet -- it only ever sends/reads a bare calendar date -- so this
+        keeps that contract unchanged while the column itself matches architecture.md's
+        `starts_at timestamptz` target."""
+        if self.starts_at is None:
+            return None
+        return self.starts_at.astimezone(_TOURNAMENT_TZ).date()
+
+    @tournament_date.setter
+    def tournament_date(self, value: Optional[date]) -> None:
+        self.starts_at = datetime.combine(value, time.min, tzinfo=_TOURNAMENT_TZ) if value else None
 
     match_duration_minutes = Column(Integer, default=15)
     rest_time_minutes = Column(Integer, default=10)

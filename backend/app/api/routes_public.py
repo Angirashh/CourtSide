@@ -84,7 +84,7 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
             selectinload(models.Tournament.teams),
             selectinload(models.Tournament.team_ties).selectinload(models.TeamTie.games),
         )
-        .order_by(models.Tournament.tournament_date.desc().nullslast(), models.Tournament.created_at.desc())
+        .order_by(models.Tournament.starts_at.desc().nullslast(), models.Tournament.created_at.desc())
         .all()
     )
 
