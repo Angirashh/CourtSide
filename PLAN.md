@@ -19,9 +19,14 @@ before this task, leave it alone).
   sitting around with nothing consuming them for an unknown number of sessions. Revisit when
   Phase 3 (read models + close pipeline) is actually being built.
 - [x] Merge `operator_assignments` + `tournament_co_organisers` → `tournament_staff`
-- [ ] Matches: split `COMPLETED` tournaments' rows into `matches` (archive, names filled) vs `live_matches`; `scores` JSON → `games`; `is_bye/is_walkover/is_no_result/is_completed` → `status` + `result_type`; `player*_id` → `side*_entry1_id`
-- [ ] `team_tie_games` → `live_matches`/`matches` with `tie_id`; team player ids → side entry columns
-- [ ] TBD placeholder entries → `side*_source` on matches; delete placeholder entries
+- [ ] **Deferred to Phase 2/3** (owner decision 2026-12-07, see note below): Matches: split
+  `COMPLETED` tournaments' rows into `matches` (archive, names filled) vs `live_matches`; `scores`
+  JSON → `games`; `is_bye/is_walkover/is_no_result/is_completed` → `status` + `result_type`;
+  `player*_id` → `side*_entry1_id`
+- [ ] **Deferred to Phase 2/3** (same decision): `team_tie_games` → `live_matches`/`matches` with
+  `tie_id`; team player ids → side entry columns
+- [ ] **Deferred to Phase 2/3** (same decision): TBD placeholder entries → `side*_source` on
+  matches; delete placeholder entries
 - [ ] `preferred_format` CSV → `preferred_formats text[]`; `tournament_date` → `starts_at`
 - [ ] Update SQLAlchemy models, Pydantic schemas, services, routes; keep API response shapes stable where possible
 
@@ -334,9 +339,40 @@ considerably bigger than either step so far.
     carried over correctly; re-diffed afterward, same 2 pre-existing diffs as before, no new
     drift. Full suite: 141 passed (137 + the 4 new tests).
 
-- Next: pick up Phase 1's fifth item — the `matches` ↔ `live_matches` split (plus `scores`→
-  `games`, the `is_bye`/`is_walkover`/`is_no_result`/`is_completed` flags collapsing into
-  `status`+`result_type`, and `player*_id`→`side*_entry1_id`). This is one of the largest and
-  riskiest remaining items — it changes the live-scoring data path, not just a rename, and
-  touches `match_progression.py`, the fixture engines, and every route that reads/writes a
-  match. Worth a scoping pass before starting, same as this step got.
+- **2026-12-07, scoped the `matches`↔`live_matches` split, decided to defer it (+ items 6 and 7)
+  to Phase 2/3.** Before writing any migration code, mapped every current usage of
+  `Match.scores`/`is_bye`/`is_walkover`/`is_no_result`/`is_completed`/`player1_id`/`player2_id`/
+  `winner_id` across the backend (grep-first, same discipline as every prior step). Findings that
+  changed the plan:
+  - **`live_matches` (architecture.md §3.8) isn't a rename target, it's a Phase 2/3 schema.** It
+    bakes in `tie_id`/`order_in_tie` (folds in `team_tie_games` — checklist item 6),
+    `side1_source`/`side2_source` (replaces TBD placeholder rows — item 7), `side1_entry2_id`
+    (doubles-partner slots — doubles currently only exists inside `TeamTieGame.match_type`, never
+    as an individual-tournament match), and `last_seq` (Phase 2's `match_points` point-log table,
+    doesn't exist yet).
+  - **Items 5, 6, 7 are not independently separable** the way items 1–4 were — doing #5 alone
+    (just `matches`→`live_matches`, `scores`→`games`, flags→`status`) while leaving
+    `team_tie_games` and TBD-as-rows in place produces a table whose own schema promises things
+    (`tie_id`, `side*_source`) that nothing populates — worse than today's split, not better.
+  - **The live/archive split has no mover yet.** Rows only move `live_matches`→`matches` at
+    tournament close (§7), which is a Phase 3 deliverable (`rebuild_tournament_read_models` +
+    close pipeline) that doesn't exist. Without it the split is structural only — every match
+    would sit in `live_matches` forever.
+  - Blast radius if done in full now, for reference when this is picked back up:
+    `match_progression.py` (~450 lines, heavy TBD string-matching across ~15 call sites), both
+    fixture engines, `team_competition.py`, `team_progression.py`, `standings.py`, `podium.py`,
+    `court_queues.py`, `athlete_insights.py`, `cp_sat_solver.py`, and every match-touching route
+    (`routes_matches.py`, `routes_tournaments.py`, `routes_team_ties.py`, `routes_public.py`,
+    `routes_courts.py`).
+  - **Owner decision**: defer all three (same reasoning as the career-stats deferral) — building
+    this schema now with nothing to consume `last_seq`/`tie_id`/`side*_source`/doubles-on-
+    individual just leaves it sitting unused, and risks drifting from what Phase 2 actually needs
+    once that design is nailed down in detail. Revisit when Phase 2 (live scoring) or Phase 3
+    (close pipeline) is actually being built — whichever comes first will force the real shape of
+    this table.
+  - Nothing coded or migrated for this item — scoping only, no commit for this note.
+
+- Next: pick up Phase 1's remaining non-deferred item — `preferred_format` CSV →
+  `preferred_formats text[]`; `tournament_date` → `starts_at`. Then the final models/schemas/
+  routes alignment pass (checklist item 9), scoped down to whatever's left once items 5–7 are
+  deferred out of it.
