@@ -47,10 +47,13 @@ infra for an existing feature."
 built without this; see the 2026-12-07 deferral note above for why those were pushed here)
 - [x] 2.0.1 Additive DDL: `match_points`, `live_matches`, `matches_v2` tables (§3.8/3.10/3.11) —
   see note below for details and the `matches_v2` staging-name decision
-- [ ] 2.0.2 One-time backfill: existing `Match`/`TeamTieGame` rows → `matches_v2` (if
-  tournament `COMPLETED`) or `live_matches` (otherwise); fold in `team_tie_games` via `tie_id`;
-  `scores`→`games`; 4 boolean flags→`status`+`result_type`; `player*_id`→`side*_entry1_id`; TBD
-  placeholder `Entry` rows → `side*_source` strings, then delete those placeholder rows
+- [x] 2.0.2a One-time backfill: existing `Match` rows → `matches_v2` (if tournament
+  `COMPLETED`) or `live_matches` (otherwise) — see note below for the full field mapping and
+  a sequencing correction found while scoping it
+- [ ] 2.0.2b Same for `TeamTieGame` rows, folding in via `tie_id` (split from 2.0.2a: a
+  materially different code path — joins through `TeamTie`, converts `team*_player_ids` lists,
+  handles `is_skipped` — and the real DB currently has 0 `team_tie_games` rows to migrate, so
+  this needs synthetic seeded-data verification same as 2.0.2a got)
 - [ ] 2.0.3 Rewire SQLAlchemy models + every match-touching service/route to the new tables
   (`match_progression.py`, both fixture engines, `team_competition.py`, `team_progression.py`,
   `standings.py`, `podium.py`, `court_queues.py`, `athlete_insights.py`, `cp_sat_solver.py`,
@@ -567,12 +570,69 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - Applied to the real Supabase DB cleanly, re-diffed: same 6+2 = 8, matching the fresh-DB
     result exactly — no unexpected drift.
 
-- Next: Phase 2 step 2.0.2 — the one-time backfill migrating every existing `Match`/
-  `TeamTieGame` row into `matches_v2` (if its tournament is `COMPLETED`) or `live_matches`
-  (otherwise), folding in `team_tie_games` via `tie_id` and converting TBD placeholder `Entry`
-  rows into `side*_source` strings. This is a real data migration (not additive-only like
-  2.0.1) touching every historical match the app has — worth a careful scoping pass on the
-  exact field-by-field mapping (especially `is_bye`/`is_walkover`/`is_no_result`/`is_completed`
-  → `status`+`result_type`, and the TBD string-matching logic already spread across
-  `match_progression.py`/`team_progression.py`) before writing it, same discipline as every
-  risky step so far.
+- **2026-12-07, Phase 2 step 2.0.2a done: backfill `Match` rows into `live_matches`/
+  `matches_v2`.** Scoped the exact field mapping before writing anything, since this touches
+  every historical match the app has.
+  - **Sequencing bug caught while scoping, before any code**: the original roadmap grouped
+    "delete placeholder entries" into this step (mirroring architecture.md's own item-7
+    wording). But the app is still exclusively reading/writing the *old* `matches`/`entries`
+    tables until 2.0.3 lands — deleting placeholder `Entry` rows now would trigger their
+    `ON DELETE SET NULL` FK and null out `matches.player1_id`/`player2_id` on the **live,
+    currently-running app** (the real DB has one `IN_PROGRESS` tournament right now). Moved
+    placeholder-entry deletion to 2.0.4 instead, once 2.0.3's cutover means nothing reads the
+    old schema anymore. This step is now purely a non-destructive COPY — old tables stay fully
+    intact and functional throughout.
+  - **Field mapping** (migration `315d5d189d8a`): `player1_id`/`player2_id` → `side1_entry1_id`/
+    `side2_entry1_id` directly if they reference a non-placeholder `Entry`; if they reference a
+    placeholder, the placeholder's `Entry.name` (which already holds the original descriptive
+    string, e.g. `"TBD_SF2_Win"` — see `routes_tournaments.py`'s placeholder-creation step) becomes
+    `side*_source` instead, leaving `side*_entry*_id` `NULL`. `is_bye`/`is_walkover`/
+    `is_no_result`/`is_completed` collapse into `status`+`result_type` (`COMPLETED`+`BYE`/
+    `WALKOVER`/`NO_RESULT`/`NORMAL`, or re-derived `IN_PROGRESS`/`SCHEDULED`/`PENDING` for
+    unfinished matches). **Judgment call**: today's `MatchStatus` defaults every non-completed
+    match to `SCHEDULED` regardless of whether a court/time was ever actually assigned, so
+    carrying that over verbatim would lose real information — re-derived `PENDING` vs
+    `SCHEDULED` from whether `scheduled_start_time`/`court_id` is actually set, which is more
+    faithful to the new schema's intent even though it's not a literal 1:1 carry-over.
+    `scores` → `games` (`[{"p1":21,"p2":18}]` → `[{"g":1,"s1":21,"s2":18,"winner":1}]`).
+    `winner_side` derived by comparing `winner_id` to `player1_id`/`player2_id`. Existing naive
+    datetimes treated as already-UTC (`.replace(tzinfo=utc)`, no conversion — `datetime.utcnow()`
+    is used everywhere in this codebase) rather than the Asia/Kolkata interpretation the
+    `tournament_date` step needed (that was a date-only field with no stored time; these already
+    have real UTC instants). Archive-only `side1_names`/`side2_names`/`court_name` resolved from
+    `Entry.name`/`Court.name` lookups, with a `"TBD"` fallback that should be unreachable for a
+    genuinely `COMPLETED` tournament.
+  - **Implementation bug caught during verification, not before**: the ad-hoc `sa.table()`
+    used to bulk-insert into the new tables declared every column as a bare `sa.column()`,
+    which left `games` untyped — psycopg then couldn't adapt the Python list/dict directly
+    ("cannot adapt type 'dict'"). Fixed by explicitly typing that one column `sa.JSON()` in the
+    table helper; everything else didn't need it.
+  - **Verified far more thoroughly than a pure-DDL step needs**: fresh SQLite/Postgres
+    `upgrade head` on empty data (no crashes); then seeded **8 synthetic matches on local
+    Postgres** covering every branch — a normal completed match (multi-game scores), a bye, a
+    walkover, a no-result, an in-progress match, a scheduled-not-started match, a pending
+    unresolved-TBD match (to exercise `side*_source`), and one match in a `COMPLETED`
+    tournament (to exercise the archive path + denormalized names) — then inspected the actual
+    inserted rows column-by-column and confirmed every single one mapped exactly as designed,
+    not just that the migration ran without erroring. Full `downgrade`/`upgrade` round trip
+    confirmed the old `matches` table (8 rows) was untouched throughout and the new tables
+    came back identically. Full pytest suite (141 passed).
+  - Applied to the real Supabase DB: all 191 existing matches landed (45 → `live_matches`, 146
+    → `matches_v2`), counts sum correctly, status/result_type breakdown looks sane (138 NORMAL +
+    4 BYE + 4 WALKOVER completed in the archive; 3 NORMAL completed + 42 SCHEDULED still live),
+    zero matches needed `side*_source` (every currently-scheduled match already has resolved
+    players — the CP-SAT solver schedules courts/times for future-round slots too, so
+    `PENDING` turned out to be a mapping this data doesn't currently exercise, not a bug),
+    denormalized `side1_names`/`side2_names`/`court_name` spot-checked against real player/court
+    names. Re-diffed: same 8 as before (6 expected temporary + 2 pre-existing noise) — no new
+    drift, confirming this step changed only data, not schema.
+
+- Next: Phase 2 step 2.0.2b — the same backfill for `TeamTieGame` rows, folding them into
+  `live_matches`/`matches_v2` via `tie_id`. Real DB currently has 0 `team_ties`/`team_tie_games`
+  rows, so this needs its own synthetic-data verification (singles game, doubles game, a
+  skipped game, an unresolved-lineup game) rather than anything to check against real data.
+  Mapping questions to settle while writing it: what `stage` value a folded-in game gets (no
+  per-game stage exists today, only the tie's own `stage` — likely the literal constant
+  `'FRIENDLY'`, matching architecture.md's CHECK constraint having that value with no other
+  apparent source), and what `round_num`/`group_id` it inherits (the tie's, since
+  `TeamTieGame` has none of its own).
