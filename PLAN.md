@@ -32,10 +32,53 @@ before this task, leave it alone).
 - [ ] Update SQLAlchemy models, Pydantic schemas, services, routes; keep API response shapes stable where possible
 
 ## Phase 2 — Live scoring
-- [ ] New `app/live/` package: `state.py`, `store.py`, `broadcaster.py`, `point_buffer.py`, `recovery.py`, `routes.py`
-- [ ] Operator endpoints (§6.2) + viewer snapshot/SSE endpoints (§6.5)
-- [ ] Frontend: operator scoring screen (IndexedDB outbox + seq), viewer page on SSE
-- [ ] Retire `services/live_listener.py` / `live_updates.py` (Postgres NOTIFY) — not needed with one process
+Resolved owner decision (2026-12-07): game-end requires **explicit operator confirmation**
+(not auto-complete on reaching a legal winning score) — architecture.md §6.2's recommended
+default, resolving open decision #2.
+
+**Scoping finding that reshaped this phase**: today's scoring flow is *not* point-by-point —
+`score-dialog.tsx` + `POST /matches/{id}/score` enter a match's final set scores once, after
+the fact, in one submission. No running point entry, no per-game confirmation, no live push of
+in-progress scores exists today. So Phase 2 is a from-scratch real-time system (operator point
+taps → `seq`-based optimistic sync → 500ms-batched SSE deltas to spectators), not "wire up
+infra for an existing feature."
+
+**2.0 — Schema prerequisite** (resurrects Phase 1's deferred items 5–7 — nothing below can be
+built without this; see the 2026-12-07 deferral note above for why those were pushed here)
+- [x] 2.0.1 Additive DDL: `match_points`, `live_matches`, `matches_v2` tables (§3.8/3.10/3.11) —
+  see note below for details and the `matches_v2` staging-name decision
+- [ ] 2.0.2 One-time backfill: existing `Match`/`TeamTieGame` rows → `matches_v2` (if
+  tournament `COMPLETED`) or `live_matches` (otherwise); fold in `team_tie_games` via `tie_id`;
+  `scores`→`games`; 4 boolean flags→`status`+`result_type`; `player*_id`→`side*_entry1_id`; TBD
+  placeholder `Entry` rows → `side*_source` strings, then delete those placeholder rows
+- [ ] 2.0.3 Rewire SQLAlchemy models + every match-touching service/route to the new tables
+  (`match_progression.py`, both fixture engines, `team_competition.py`, `team_progression.py`,
+  `standings.py`, `podium.py`, `court_queues.py`, `athlete_insights.py`, `cp_sat_solver.py`,
+  `routes_matches.py`, `routes_tournaments.py`, `routes_team_ties.py`, `routes_public.py`,
+  `routes_courts.py`) — the big one, likely needs its own further breakdown
+- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables + models; rename `matches_v2` → `matches`
+
+**2.1 — Backend live engine**
+- [ ] New `app/live/` package: `state.py`, `store.py`, `broadcaster.py`, `point_buffer.py`, `recovery.py`, `routes.py` (§6.4)
+- [ ] Operator API (§6.2): start, `PUT .../score`, explicit `POST .../games/{n}/complete`
+  (needs open decision #3 — default scoring rules per category — resolved first; no
+  `tournaments.scoring`-equivalent column exists today), walkover, no-result, correction
+- [ ] Viewer API (§6.5): snapshot + SSE delta stream
+
+**2.2 — Frontend operator scoring UI**
+- [ ] Point-by-point tapper (replaces/extends `score-dialog.tsx`'s after-the-fact entry)
+- [ ] IndexedDB outbox keyed by `match_id`, latest-payload-only, resend on reconnect
+- [ ] Explicit "End game"/"End match" actions, disabled offline
+
+**2.3 — Frontend viewer live page**
+- [ ] `tournament-live-page.tsx`: NOTIFY-based SSE + polling backstop → snapshot+delta stream
+
+**2.4 — Retire/scope down the old push mechanism**
+- [ ] Judgment call made 2026-12-07 (flagging, not re-deciding, when we get here):
+  `notify_tournament_changed` also fires from non-score routes (schedule regen, tournament
+  start/end, player withdraw, court reschedule, operator revoke) that the new broadcaster
+  doesn't cover (§6.5 scopes it to live *match* state only). Current plan: keep Postgres NOTIFY
+  for those, move only match-score push to the new SSE channel. Revisit if this turns out wrong.
 
 ## Phase 3 — Read models
 - [ ] Create Layer B tables: `player_profile`, `player_tournament_results`, `player_match_history`, `tournament_summary`
@@ -480,7 +523,56 @@ matches↔live_matches split, team_tie_games fold-in, TBD→source) and item 9 (
 pass, scoped down to whatever's left once 5–7 are picked up) remain in Phase 1, and both wait on
 Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
 
-- Next: Phase 1 has no further independently-actionable items right now — everything left (5, 6,
-  7, 9) is tied to Phase 2 (live scoring) or Phase 3 (read models/close pipeline) groundwork that
-  doesn't exist yet. Owner should decide whether to jump to Phase 2 or Phase 3 next, or work on
-  something outside this rework for now.
+- **2026-12-07, owner asked to start Phase 2.** Resolved blocking open decision #2 first
+  (explicit game-end confirmation — see Phase 2 section above). Planned the full Phase 2
+  sub-phase breakdown (2.0–2.4, see checklist above) via Plan mode and got sign-off before
+  writing anything, given the size — comparable to all of Phase 0+1 combined. Flagged two
+  things explicitly in the plan rather than silently deciding them: open decision #3 (scoring
+  rules per category) blocks 2.1, not 2.0, so not resolved yet; and keeping old Postgres NOTIFY
+  for non-score admin events in 2.4 is a judgment call, not architecture.md's literal text.
+
+- **2026-12-07, Phase 2 step 2.0.1 done: additive DDL for `match_points`, `live_matches`,
+  `matches_v2`.** Pure schema creation, no data move, no model/route changes — these tables sit
+  alongside today's `matches`/`team_tie_games` until 2.0.3's cutover.
+  - **Naming collision resolved**: architecture.md's archive table is literally named
+    `matches`, but that name is already owned by today's `Match` ORM class/table. Staged the
+    new archive table as `matches_v2` for now; 2.0.4 drops the old table and renames this one
+    once nothing references the old shape.
+  - **Migration `b50bc6b38f38`**: `live_matches` and `matches_v2` share an identical column set
+    (`_LIVE_MATCH_COLUMNS`, reused via `sa.Column.copy()` — confirmed this correctly duplicates
+    embedded `ForeignKey` constraints too, not just the column itself, by inspecting the actual
+    generated DDL rather than assuming) plus `matches_v2`'s own `side1_names`/`side2_names`/
+    `court_name`/`archived_at`. `status`/`stage`/`match_type`/`result_type` are plain
+    `String` + `CheckConstraint` (not native Postgres enums) — consistent with the
+    `native_enum=False, create_constraint=True` convention Phase 1's enum-conversion step
+    established, just written by hand here since there's no Python `Enum` class yet (that
+    comes in 2.0.3). `match_points.match_id` deliberately has no FK (architecture.md §3.10:
+    must survive its match moving from `live_matches` to the archive table later).
+  - No `app/db/models.py` changes in this step, deliberately — creating ORM classes for tables
+    the app doesn't read/write yet, while a same-named legacy `Match` class already exists,
+    risks exactly the half-wired state Phase 1's original deferral was trying to avoid. Models
+    land in 2.0.3 once there's an actual cutover to wire them into.
+  - **Verified, same order as every migration so far**: fresh SQLite `upgrade head`; fresh
+    local Postgres `upgrade head`, then inspected the actual generated DDL by eye (`\d
+    live_matches` etc.) to confirm every FK/CHECK/index landed correctly, not just that the
+    migration ran without erroring; full `downgrade base`/`upgrade head` round trip; full
+    pytest suite (141 passed — expected to be a pure regression guard here, since nothing in
+    `app/` reads these tables yet).
+  - **`compare_metadata` diff looked different from every prior step and that's expected**: 6
+    diffs (`remove_table`/`remove_index` ×3 tables) because these 3 tables aren't in
+    `Base.metadata` yet (no models.py classes) — not real drift, just "DB has tables the ORM
+    doesn't know about yet," exactly as predicted in the plan before writing the migration.
+    Plus the same 2 pre-existing noise diffs as always. 8 total, 6 of them intentional and
+    temporary until 2.0.3.
+  - Applied to the real Supabase DB cleanly, re-diffed: same 6+2 = 8, matching the fresh-DB
+    result exactly — no unexpected drift.
+
+- Next: Phase 2 step 2.0.2 — the one-time backfill migrating every existing `Match`/
+  `TeamTieGame` row into `matches_v2` (if its tournament is `COMPLETED`) or `live_matches`
+  (otherwise), folding in `team_tie_games` via `tie_id` and converting TBD placeholder `Entry`
+  rows into `side*_source` strings. This is a real data migration (not additive-only like
+  2.0.1) touching every historical match the app has — worth a careful scoping pass on the
+  exact field-by-field mapping (especially `is_bye`/`is_walkover`/`is_no_result`/`is_completed`
+  → `status`+`result_type`, and the TBD string-matching logic already spread across
+  `match_progression.py`/`team_progression.py`) before writing it, same discipline as every
+  risky step so far.
