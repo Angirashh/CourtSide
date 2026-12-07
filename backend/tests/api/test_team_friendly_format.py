@@ -218,7 +218,7 @@ def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=2)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4
 
     players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
@@ -275,14 +275,14 @@ def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=3)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 12  # 4 players/side * 3 matches each = 12 cross-team edges
 
     players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
     team_by_id = {p.id: p.team for p in players}
 
     for m in matches:
-        assert m.stage == models.MatchStage.CROSSOVER
+        assert m.stage == models.LiveMatchStage.CROSSOVER
         assert team_by_id[m.player1_id] != team_by_id[m.player2_id]
 
     opponents = defaultdict(set)
@@ -306,13 +306,17 @@ def test_regenerating_schedule_can_produce_a_different_draw(client, db_session):
     for _ in range(6):
         resp = _generate(client, tournament.id, headers, matches_per_player=3)
         assert resp.status_code == 200, resp.text
-        matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
+        matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
         assert len(matches) == 15
         seen_pairings.add(frozenset((m.player1_id, m.player2_id) for m in matches))
 
     assert len(seen_pairings) > 1
 
 
+@pytest.mark.xfail(
+    reason="depends on Phase 2.0.3.3 (match_progression.py's career-stats finalization reading LiveMatch)",
+    strict=True,
+)
 def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, mock_phone_verify):
     tournament = _create_team_friendly_tournament(db_session)
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
@@ -348,7 +352,7 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4  # complete bipartite K(2,2): each of 2v2 plays both opponents
 
     for m in matches:

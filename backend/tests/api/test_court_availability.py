@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.core.security import create_access_token
 from app.db import models
@@ -64,15 +64,17 @@ def test_generate_schedule_honours_per_court_available_from(client, db_session):
     assert gen.status_code == 200, gen.text
 
     detail = client.get(f"{API}/tournaments/{tid}", headers=headers).json()
+    # scheduled_start_time is timestamptz now (Phase 2.0.3's LiveMatch) -- compare tz-aware.
     court_d_matches = [m for m in detail["matches"] if m["court_id"] == court_d_id and m["scheduled_start_time"]]
     assert court_d_matches, "expected Court D to actually be used given 8 players"
     for m in court_d_matches:
-        assert datetime.fromisoformat(m["scheduled_start_time"]) >= datetime(2026, 1, 1, 13, 30)
+        assert datetime.fromisoformat(m["scheduled_start_time"]) >= datetime(2026, 1, 1, 13, 30, tzinfo=timezone.utc)
 
     other_courts = {c["id"] for c in tournament["courts"][:3]}
     other_matches = [m for m in detail["matches"] if m["court_id"] in other_courts and m["scheduled_start_time"]]
     assert any(
-        datetime.fromisoformat(m["scheduled_start_time"]) == datetime(2026, 1, 1, 13, 0) for m in other_matches
+        datetime.fromisoformat(m["scheduled_start_time"]) == datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc)
+        for m in other_matches
     ), "the other 3 courts shouldn't be held back by Court D's later opening"
 
 

@@ -653,6 +653,23 @@ class LiveMatch(Base):
             return self.side2_entry1_id
         return None
 
+    # Old column-name aliases (MatchResponse/TeamTieGameResponse still use the "_time" suffix)
+    @property
+    def scheduled_start_time(self):
+        return self.scheduled_start
+
+    @property
+    def scheduled_end_time(self):
+        return self.scheduled_end
+
+    @property
+    def actual_start_time(self):
+        return self.actual_start
+
+    @property
+    def actual_end_time(self):
+        return self.actual_end
+
 
 class Match(Base):
     """Archive of a `LiveMatch` row, copied over when its tournament closes (Phase 3's close
@@ -747,3 +764,19 @@ class Match(Base):
         if self.winner_side == 2:
             return self.side2_entry1_id
         return None
+
+    @property
+    def scheduled_start_time(self):
+        return self.scheduled_start
+
+    @property
+    def scheduled_end_time(self):
+        return self.scheduled_end
+
+    @property
+    def actual_start_time(self):
+        return self.actual_start
+
+    @property
+    def actual_end_time(self):
+        return self.actual_end
