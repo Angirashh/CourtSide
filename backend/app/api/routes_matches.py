@@ -35,20 +35,20 @@ def list_tournament_matches(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    query = db.query(models.Match).filter(models.Match.tournament_id == tournament_id)
+    query = db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id)
 
     if stage:
-        query = query.filter(models.Match.stage == stage)
+        query = query.filter(models.LegacyMatch.stage == stage)
     if round_num is not None:
-        query = query.filter(models.Match.round_num == round_num)
+        query = query.filter(models.LegacyMatch.round_num == round_num)
     if court_id:
-        query = query.filter(models.Match.court_id == court_id)
+        query = query.filter(models.LegacyMatch.court_id == court_id)
     if is_completed is not None:
-        query = query.filter(models.Match.is_completed == is_completed)
+        query = query.filter(models.LegacyMatch.is_completed == is_completed)
     if match_status is not None:
-        query = query.filter(models.Match.status == match_status)
+        query = query.filter(models.LegacyMatch.status == match_status)
 
-    return query.order_by(models.Match.scheduled_start_time.asc().nullslast(), models.Match.id.asc()).all()
+    return query.order_by(models.LegacyMatch.scheduled_start_time.asc().nullslast(), models.LegacyMatch.id.asc()).all()
 
 
 @router.get("/matches/{match_id}", response_model=MatchResponse)
@@ -58,7 +58,7 @@ def get_match(
     db: Session = Depends(get_db),
 ):
     """Fetches details for a single match."""
-    match = db.query(models.Match).filter(models.Match.id == match_id).first()
+    match = db.query(models.LegacyMatch).filter(models.LegacyMatch.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
@@ -77,7 +77,7 @@ def start_match(
     db: Session = Depends(get_db),
 ):
     """Marks a match as underway on its assigned court."""
-    match = db.query(models.Match).filter(models.Match.id == match_id).first()
+    match = db.query(models.LegacyMatch).filter(models.LegacyMatch.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
@@ -102,7 +102,7 @@ def start_match(
     return match
 
 
-def _ensure_scores_favor_winner(payload: MatchScoreSubmission, match: models.Match) -> None:
+def _ensure_scores_favor_winner(payload: MatchScoreSubmission, match: models.LegacyMatch) -> None:
     p1_sets = sum(1 for s in payload.scores if s.p1 > s.p2)
     p2_sets = sum(1 for s in payload.scores if s.p2 > s.p1)
     winner_sets, loser_sets = (p1_sets, p2_sets) if payload.winner_id == match.player1_id else (p2_sets, p1_sets)
@@ -128,7 +128,7 @@ def submit_match_score(
     Triggers dynamic winner advancement, group stage transitions,
     and automatic Swiss round pairing generation.
     """
-    match = db.query(models.Match).filter(models.Match.id == match_id).first()
+    match = db.query(models.LegacyMatch).filter(models.LegacyMatch.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
@@ -179,7 +179,7 @@ def mark_no_result(
     progression depending on a winner, unlike Group/Swiss/Knockout, where a winnerless
     match would leave nothing to advance.
     """
-    match = db.query(models.Match).filter(models.Match.id == match_id).first()
+    match = db.query(models.LegacyMatch).filter(models.LegacyMatch.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 
@@ -217,7 +217,7 @@ def correct_match_score(
     have advanced into a bracket, a Swiss pairing, or standings, so flipping it isn't a safe
     field-level edit -- only the recorded scores can be corrected, same winner as before.
     """
-    match = db.query(models.Match).filter(models.Match.id == match_id).first()
+    match = db.query(models.LegacyMatch).filter(models.LegacyMatch.id == match_id).first()
     if not match:
         raise HTTPException(status_code=404, detail="Match not found")
 

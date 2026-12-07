@@ -54,12 +54,30 @@ built without this; see the 2026-12-07 deferral note above for why those were pu
   materially different code path — joins through `TeamTie`, converts `team*_player_ids` lists,
   handles `is_skipped` — and the real DB currently has 0 `team_tie_games` rows to migrate, so
   this needs synthetic seeded-data verification same as 2.0.2a got)
-- [ ] 2.0.3 Rewire SQLAlchemy models + every match-touching service/route to the new tables
-  (`match_progression.py`, both fixture engines, `team_competition.py`, `team_progression.py`,
-  `standings.py`, `podium.py`, `court_queues.py`, `athlete_insights.py`, `cp_sat_solver.py`,
-  `routes_matches.py`, `routes_tournaments.py`, `routes_team_ties.py`, `routes_public.py`,
-  `routes_courts.py`) — the big one, likely needs its own further breakdown
-- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables + models; rename `matches_v2` → `matches`
+**2.0.3 — rewire models/services/routes to `live_matches`/`matches_v2`** (scoped via Plan mode
++ 3 parallel Explore agents on 2026-12-07, see note below for the findings that shrank it —
+most of the "big rewrite" fear turned out not to apply):
+- [x] 2.0.3.1 Models: `LiveMatch`/`Match` (new shape) + `MatchPoint` added to `models.py`;
+  old `Match`/`TeamTieGame` renamed to `LegacyMatch`/`LegacyTeamTieGame` (unchanged otherwise)
+  so every current caller keeps working verbatim — see note below
+- [ ] 2.0.3.2 Persistence cutover: `generate_tournament_schedule` (+ `tasks_scheduling.py`
+  duplicate) write `side*_source`/`LiveMatch` instead of placeholder `Entry`/old `Match`/
+  `TeamTieGame`. Biggest behavioral-risk sub-step — schedule generation is the most complex
+  single route in the app.
+- [ ] 2.0.3.3 Resolution rewrite: `match_progression.py` (+ a new shared `LiveMatch`→
+  `datatypes.Match` converter, replacing two separate inline `EngineMatch(...)` constructions)
+  retargeted at `LiveMatch`/`side*_source`/`side*_entry1_id`
+- [ ] 2.0.3.4 Remaining read-side consumers: `podium.py`, `court_queues.py`,
+  `athlete_insights.py`, `team_competition.py`'s `tie.games` data access (→ `tie_id` query),
+  `routes_public.py`
+- [ ] 2.0.3.5 Routes + schemas: `routes_matches.py`, `routes_team_ties.py`,
+  `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch;
+  confirm `schemas/match.py`/`schemas/tournament.py` need no changes (property shims should
+  make this a no-op)
+- [ ] 2.0.3.6 Cleanup: delete `LegacyMatch`/`LegacyTeamTieGame` once grep confirms nothing
+  references them; confirm the app never touches the old `matches`/`team_tie_games` *tables*
+  either (sets up 2.0.4's drop)
+- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches`
 
 **2.1 — Backend live engine**
 - [ ] New `app/live/` package: `state.py`, `store.py`, `broadcaster.py`, `point_buffer.py`, `recovery.py`, `routes.py` (§6.4)
@@ -663,12 +681,92 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
 
 **Phase 2.0.2 (both halves) is now complete.**
 
-- Next: Phase 2 step 2.0.3 — rewire `app/db/models.py` and every match-touching service/route
-  to read/write the new `live_matches`/`matches_v2` tables instead of `Match`/`TeamTieGame`.
-  This is the largest remaining step in the whole rework so far (bigger than any single Phase
-  0/1 step) — touches `match_progression.py`, both fixture engines, `team_competition.py`,
-  `team_progression.py`, `standings.py`, `podium.py`, `court_queues.py`, `athlete_insights.py`,
-  `cp_sat_solver.py`, and every match-related route. Needs a dedicated scoping/sequencing pass
-  (likely its own further breakdown into sub-steps, e.g. models+progression first, read-only
-  consumers second, routes last) before any code — same discipline as Phase 2 itself got via
-  Plan mode, given the size.
+- **2026-12-07, Phase 2.0.3 scoped via Plan mode + 3 parallel Explore agents** (one each on:
+  `match_progression.py`/`team_progression.py`'s TBD-propagation mechanics; the fixture
+  engines' placeholder-generation patterns; every remaining service/route's exact field
+  usage). Findings that **substantially shrank** what first looked like the biggest step in
+  the whole rework:
+  - **The fixture-engine package (`fixture_engine/` — all 5 generators + `datatypes.py`) and
+    `cp_sat_solver.py` never touch the database at all.** They operate purely on in-memory
+    dataclasses built and consumed entirely inside `routes_tournaments.py`'s
+    `generate_tournament_schedule` (and its Celery duplicate in `tasks_scheduling.py`) before
+    anything is persisted. **Neither needs to change** — the cutover only happens at the
+    persistence boundary (writing template matches to the DB) and the read-back boundary
+    (loading DB rows into that same dataclass shape for standings/podium).
+  - **`side1_source`/`side2_source` don't need a new string format.** Today's
+    `"TBD_R1_M1_Win"`/`"TBD_Seed_3"` convention already round-trips correctly — the only
+    problem is *where* it lives (faked into `player1_id` via a throwaway placeholder `Entry`
+    row so an FK is satisfiable). Moving the exact same strings into a plain `side*_source`
+    text column (no FK needed) removes the placeholder-`Entry` machinery without touching the
+    candidate-string-building logic in `match_progression.py` at all — same `{"TBD_...",
+    "{tournament_id}_TBD_..."}` sets, just filtered against a different column.
+  - **Team ties' own placeholder handling (`TeamTie.team1_id`/`team2_id`,
+    `team_progression.py`) needs zero changes** — confirmed out of scope back when Phase 1
+    originally deferred this (only `entries`/`matches` move to `side*_source`, never
+    `team_ties`). Only the *game* level folds in via `tie_id`, and `TeamTieGame.team*_player_ids`
+    are confirmed to never be TBD placeholders (always real, already-locked roster entries).
+  - **Keep API response shapes stable via property shims**, same pattern as `tournament_staff`'s
+    `operator_id`/`account_id` and `tournament_date`'s Asia/Kolkata property. New models expose
+    `is_completed`/`is_bye`/`is_walkover`/`is_no_result`/`scores`/`player1_id`/`player2_id`/
+    `winner_id` as computed properties so `routes_matches.py`'s existing final-score-submission
+    flow needs zero frontend coordination in this step — Phase 2.1 is where genuinely new,
+    differently-shaped live-scoring endpoints get added alongside, not where these get replaced.
+  - Full sub-step breakdown written into the checklist above (2.0.3.1–2.0.3.6); committed only
+    to 2.0.3.1 this round, same "plan the whole thing, implement one piece" discipline as
+    Phase 2's own kickoff and the 2.0.2a/b split.
+
+- **2026-12-07, Phase 2.0.3.1 done: models.** Added `LiveMatch` (table `live_matches`), `Match`
+  (new shape, table `matches_v2` — stays staged under that name until 2.0.4 physically renames
+  the table; the *class* is named `Match` from the start so nothing downstream needs a second
+  rename later), and `MatchPoint` (table `match_points`, no model existed for it until now) to
+  `models.py`. Two new enums (`LiveMatchStage` adds `FRIENDLY`, `LiveMatchStatus` adds
+  `PENDING`) deliberately **not** extending the existing `MatchStage`/`MatchStatus` — those
+  back `LegacyMatch`/`TeamTie`'s already-applied 5/3-value CHECK constraints from Phase 1, and
+  growing the enum would change what SQLAlchemy renders for *their* DDL too. Plus
+  `MatchResultType` (NORMAL/BYE/WALKOVER/NO_RESULT) and `MatchType` (SINGLES/DOUBLES), both new.
+  - **Hit exactly the predicted "can't land in isolation" problem, same session**: removing
+    the old `Match`/`TeamTieGame` classes outright broke every import across ~24 files.
+    Resolved it the way the plan's option (a) suggested: renamed them to `LegacyMatch`/
+    `LegacyTeamTieGame` (tables, columns, behavior all unchanged) instead of deleting them,
+    then mechanically renamed every `models.Match`/`models.TeamTieGame` reference across the
+    app (13 files) and tests (12 files) to `models.LegacyMatch`/`models.LegacyTeamTieGame` —
+    word-boundary-safe script, same technique as Phase 1's table rename. This keeps the app
+    fully working throughout 2.0.3.2–6 while each caller migrates off `Legacy*` one sub-step
+    at a time; `LegacyMatch`/`LegacyTeamTieGame` get deleted in 2.0.3.6 once nothing references
+    them. One reference the original explore pass missed and caught by grep instead:
+    `routes_auth.py`'s operator-dashboard query (`models.Match.operator_id.isnot(None)` to show
+    an operator's current match) — not in any of the three agents' scoped file lists, found by
+    re-grepping for `models.Match\b` directly before writing the rename script.
+  - **`Tournament.matches`/`Court.matches` relationships repoint at `LegacyMatch`** (string
+    target updated), not at the new `LiveMatch` — repointing now, before any route queries
+    `LiveMatch` directly, would make `tournament.matches` return empty/stale data for every
+    currently-running tournament (only the one-time 2.0.2 backfill populated `LiveMatch`;
+    nothing keeps it in sync with ongoing app activity until 2.0.3.2+ lands). `LiveMatch`/
+    `Match` get a plain `tournament`/`tie` relationship (pointing up, no back-populated
+    collection) since future callers are expected to query by `tournament_id`/`tie_id`
+    directly, matching how `routes_matches.py` already queries today rather than walking
+    relationships.
+  - **Verified**: `python -c "from app.main import app"` boots cleanly and the full pytest
+    suite stays at 141 passed — the `Legacy*` rename avoided any (a)/(b) fork in practice, no
+    sub-steps had to land together. `compare_metadata` against a fresh local Postgres DB went
+    from the 6 "DB has tables the ORM doesn't know about" diffs (expected since 2.0.1) to
+    **0** — caught and fixed 3 real mismatches against the already-applied migration along the
+    way, not just naive "add a class and hope": a missing `MatchPoint` model entirely (the
+    migration's `match_points` table had never gotten one), `updated_at`/`archived_at` missing
+    `nullable=False` (DB has `NOT NULL DEFAULT now()`), and three missing index declarations
+    (`ix_live_matches_tournament`, `ix_live_matches_court`, `ix_matches_v2_tournament`) that
+    the migration created but nothing in `models.py` declared. Then did a direct ORM round
+    trip against the **real Supabase DB's actual backfilled data** (read-only: queried a real
+    completed `LiveMatch`, a real archived bye, a real archived normal match) and confirmed
+    every property shim computed the right value off real production data, not just synthetic
+    rows; a separate write round trip on the local scratch DB confirmed inserting a new
+    `LiveMatch` with an unresolved `side2_source` (`"TBD_SF2_Win"`) works and the `player2_id`
+    shim correctly surfaces it. No migration needed or written — models now exactly describe
+    tables 2.0.1 already created.
+
+- Next: Phase 2.0.3.2 — the persistence cutover (`generate_tournament_schedule` +
+  `tasks_scheduling.py`'s duplicate) writing `side*_source`/`LiveMatch` instead of placeholder
+  `Entry` rows/old `Match`/`TeamTieGame`. Flagged as the biggest behavioral-risk sub-step in
+  the whole 2.0.3 breakdown, since schedule generation is the most complex single route in the
+  app — worth its own close read of the exact current step-by-step flow before changing it,
+  same discipline as every risky step so far.

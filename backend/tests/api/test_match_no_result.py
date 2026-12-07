@@ -44,7 +44,7 @@ def _athlete_player(db_session, tournament_id, name):
 
 
 def _match(db_session, tournament_id, stage, player1, player2):
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, stage=stage, round_num=1,
         player1_id=player1.id, player2_id=player2.id,
     )

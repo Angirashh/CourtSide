@@ -50,7 +50,7 @@ def _round_datetime_down_to_grid(dt: datetime, grid_minutes: int = TIME_GRID_MIN
     return dt if remainder == 0 else dt - timedelta(minutes=remainder)
 
 
-def _derive_schedule_summary(matches: List[models.Match], courts: List[models.Court]) -> Optional[dict]:
+def _derive_schedule_summary(matches: List[models.LegacyMatch], courts: List[models.Court]) -> Optional[dict]:
     """
     Reconstructs a cost/savings summary from persisted match times, for tournaments
     scheduled before schedule_summary existed (or if it's ever missing/stale).
@@ -64,7 +64,7 @@ def _derive_schedule_summary(matches: List[models.Match], courts: List[models.Co
     if not scheduled:
         return None
 
-    by_court: Dict[str, List[models.Match]] = {}
+    by_court: Dict[str, List[models.LegacyMatch]] = {}
     for m in scheduled:
         by_court.setdefault(m.court_id, []).append(m)
 
@@ -436,13 +436,13 @@ def _generate_team_schedule(
     if not fixtures:
         raise HTTPException(status_code=400, detail="No team fixtures could be generated.")
 
-    db.query(models.TeamTieGame).filter(
-        models.TeamTieGame.tie_id.in_(
+    db.query(models.LegacyTeamTieGame).filter(
+        models.LegacyTeamTieGame.tie_id.in_(
             db.query(models.TeamTie.id).filter(models.TeamTie.tournament_id == tournament.id)
         )
     ).delete(synchronize_session=False)
     db.query(models.TeamTie).filter(models.TeamTie.tournament_id == tournament.id).delete(synchronize_session=False)
-    db.query(models.Match).filter(models.Match.tournament_id == tournament.id).delete(synchronize_session=False)
+    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).delete(synchronize_session=False)
     db.flush()
 
     start_time = _round_datetime_down_to_grid(payload.start_time)
@@ -513,7 +513,7 @@ def _generate_team_schedule(
         for order_num, match_type in enumerate(order, start=1):
             game_id = f"{tie_id}_G{order_num}"
             scheduled = schedule_lookup.get(game_id)
-            game = models.TeamTieGame(
+            game = models.LegacyTeamTieGame(
                 id=game_id, tie=tie, order_num=order_num, match_type=match_type,
             )
             if scheduled:
@@ -703,16 +703,16 @@ def generate_tournament_schedule(
     # somehow already been recorded — regenerating would silently erase it. Byes and
     # withdrawal walkovers are auto-resolved bookkeeping, not played results, so they're
     # fine to wipe — in fact a withdrawal walkover is exactly what regeneration is for.
-    has_recorded_result = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.is_completed == True,
-        models.Match.is_bye == False,
-        models.Match.is_walkover == False,
+    has_recorded_result = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.is_completed == True,
+        models.LegacyMatch.is_bye == False,
+        models.LegacyMatch.is_walkover == False,
     ).first()
-    has_recorded_team_game = db.query(models.TeamTieGame).join(models.TeamTie).filter(
+    has_recorded_team_game = db.query(models.LegacyTeamTieGame).join(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,
-        models.TeamTieGame.is_completed == True,
-        models.TeamTieGame.is_skipped == False,
+        models.LegacyTeamTieGame.is_completed == True,
+        models.LegacyTeamTieGame.is_skipped == False,
     ).first()
     if has_recorded_result or has_recorded_team_game:
         raise HTTPException(
@@ -817,7 +817,7 @@ def generate_tournament_schedule(
         )
 
     # 3. Clean up prior generated placeholder data if re-running
-    db.query(models.Match).filter(models.Match.tournament_id == tournament_id).delete()
+    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).delete()
     db.query(models.Entry).filter(
         models.Entry.tournament_id == tournament_id,
         models.Entry.is_placeholder == True
@@ -864,7 +864,7 @@ def generate_tournament_schedule(
         # Scope the match ID
         match_id = f"{tournament_id}_{m.id}" if not m.id.startswith(tournament_id) else m.id
         
-        db_match = models.Match(
+        db_match = models.LegacyMatch(
             id=match_id,
             tournament_id=tournament_id,
             stage=models.MatchStage(m.stage.value),
@@ -1015,9 +1015,9 @@ def end_tournament(
 
     # Byes and walkovers are already marked is_completed at creation/resolution time, so this
     # only blocks on matches — including the final — that genuinely haven't been played yet.
-    incomplete_match = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.is_completed == False,
+    incomplete_match = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.is_completed == False,
     ).first()
     incomplete_team_tie = db.query(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,

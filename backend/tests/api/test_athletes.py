@@ -129,12 +129,12 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
     db_session.add_all([me_player, opp])
     db_session.flush()
 
-    won_match = models.Match(
+    won_match = models.LegacyMatch(
         id="M_hist_won", tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=me_player.id, player2_id=opp.id, winner_id=me_player.id, is_completed=True,
     )
     # A no-result match shouldn't count as played, same as the standings rule it mirrors.
-    no_result_match = models.Match(
+    no_result_match = models.LegacyMatch(
         id="M_hist_nr", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN, round_num=1,
         player1_id=me_player.id, player2_id=opp.id, is_completed=True, is_no_result=True,
     )

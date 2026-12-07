@@ -40,7 +40,7 @@ def _player(db_session, tournament_id, name):
 
 
 def _completed_match(db_session, tournament_id, p1, p2, winner, scores, **kwargs):
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=p1.id, player2_id=p2.id, winner_id=winner.id, is_completed=True, scores=scores, **kwargs,
     )
@@ -108,7 +108,7 @@ def test_correct_score_rejects_not_yet_completed_match(client, db_session):
     tournament = _tournament(db_session, organiser_id=org.id)
     p1 = _player(db_session, tournament.id, "P1")
     p2 = _player(db_session, tournament.id, "P2")
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=p1.id, player2_id=p2.id,
     )
@@ -145,7 +145,7 @@ def test_correct_score_rejects_no_result_match(client, db_session):
     tournament = _tournament(db_session, organiser_id=org.id)
     p1 = _player(db_session, tournament.id, "P1")
     p2 = _player(db_session, tournament.id, "P2")
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN, round_num=1,
         player1_id=p1.id, player2_id=p2.id, is_completed=True, is_no_result=True,
     )

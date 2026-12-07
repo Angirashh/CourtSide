@@ -14,7 +14,7 @@ from app.services import athlete_cache
 
 
 def finalize_match_result(
-    match: models.Match,
+    match: models.LegacyMatch,
     winner_id: str,
     db: Session,
     scores: Optional[List[dict]] = None,
@@ -40,7 +40,7 @@ def finalize_match_result(
         _check_and_transition_swiss(match.tournament_id, match.round_num, db)
 
 
-def mark_match_no_result(match: models.Match, db: Session) -> None:
+def mark_match_no_result(match: models.LegacyMatch, db: Session) -> None:
     """
     Resolves a match where neither player showed up to play it: no winner, no scores,
     excluded entirely from standings/career stats (see StandingsEngine). Deliberately
@@ -57,7 +57,7 @@ def mark_match_no_result(match: models.Match, db: Session) -> None:
     db.flush()
 
 
-def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Match]:
+def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.LegacyMatch]:
     """
     Auto-completes any pending match where both participants are resolved (non-TBD)
     players and exactly one of them has withdrawn. Runs to a fixed point, since
@@ -77,13 +77,13 @@ def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Ma
     if not withdrawn_ids:
         return []
 
-    resolved: List[models.Match] = []
+    resolved: List[models.LegacyMatch] = []
     while True:
-        pending = db.query(models.Match).filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.is_completed == False,
-            models.Match.player1_id.isnot(None),
-            models.Match.player2_id.isnot(None),
+        pending = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.is_completed == False,
+            models.LegacyMatch.player1_id.isnot(None),
+            models.LegacyMatch.player2_id.isnot(None),
         ).all()
 
         progressed = False
@@ -113,7 +113,7 @@ def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Ma
 # =====================================================================
 # WINNER PROPAGATION & GROUP STAGE TRANSITION
 # =====================================================================
-def _propagate_knockout_winner(completed_match: models.Match, db: Session):
+def _propagate_knockout_winner(completed_match: models.LegacyMatch, db: Session):
     """Replaces downstream knockout placeholders with the winner of the completed match."""
     tournament_id = completed_match.tournament_id
 
@@ -135,21 +135,21 @@ def _propagate_knockout_winner(completed_match: models.Match, db: Session):
 
     # Map Semifinals (Knockout Round 1) to TBD_SF1_Win / TBD_SF2_Win
     if completed_match.stage == models.MatchStage.KNOCKOUT and completed_match.round_num == 1:
-        ko_r1_matches = db.query(models.Match).filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.stage == models.MatchStage.KNOCKOUT,
-            models.Match.round_num == 1
-        ).order_by(models.Match.id.asc()).all()
+        ko_r1_matches = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
+            models.LegacyMatch.round_num == 1
+        ).order_by(models.LegacyMatch.id.asc()).all()
 
         for m_idx, m in enumerate(ko_r1_matches, start=1):
             if m.id == completed_match.id:
                 candidates.add(f"TBD_SF{m_idx}_Win")
                 candidates.add(f"{tournament_id}_TBD_SF{m_idx}_Win")
 
-    downstream_matches = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.stage == models.MatchStage.KNOCKOUT,
-        (models.Match.player1_id.in_(candidates)) | (models.Match.player2_id.in_(candidates))
+    downstream_matches = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
+        (models.LegacyMatch.player1_id.in_(candidates)) | (models.LegacyMatch.player2_id.in_(candidates))
     ).all()
 
     for d_match in downstream_matches:
@@ -163,10 +163,10 @@ def _propagate_knockout_winner(completed_match: models.Match, db: Session):
 
 def _check_and_transition_groups(tournament_id: str, db: Session):
     """Calculates pool standings and advances top 2 of each group (excluding withdrawals) to Knockout."""
-    remaining_group_matches = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.stage == models.MatchStage.GROUP,
-        models.Match.is_completed == False
+    remaining_group_matches = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.stage == models.MatchStage.GROUP,
+        models.LegacyMatch.is_completed == False
     ).count()
 
     if remaining_group_matches == 0:
@@ -176,9 +176,9 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
         ).all()
         withdrawn_ids = {p.id for p in players if p.is_withdrawn}
 
-        all_group_matches = db.query(models.Match).filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.stage == models.MatchStage.GROUP
+        all_group_matches = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.stage == models.MatchStage.GROUP
         ).all()
 
         groups = set(m.group_id for m in all_group_matches if m.group_id)
@@ -222,11 +222,11 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
                 f"{tournament_id}_TBD_Seed{idx}",
             ]
 
-            ko_matches = db.query(models.Match).filter(
-                models.Match.tournament_id == tournament_id,
-                models.Match.stage == models.MatchStage.KNOCKOUT,
-                (models.Match.player1_id.in_(seed_placeholders)) |
-                (models.Match.player2_id.in_(seed_placeholders))
+            ko_matches = db.query(models.LegacyMatch).filter(
+                models.LegacyMatch.tournament_id == tournament_id,
+                models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
+                (models.LegacyMatch.player1_id.in_(seed_placeholders)) |
+                (models.LegacyMatch.player2_id.in_(seed_placeholders))
             ).all()
 
             for km in ko_matches:
@@ -249,11 +249,11 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
     Withdrawn players are excluded from future pairing/qualification, but their already
     -completed matches still feed everyone else's Buchholz/Sonneborn-Berger tiebreaks.
     """
-    remaining_in_round = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.stage == models.MatchStage.SWISS,
-        models.Match.round_num == current_round,
-        models.Match.is_completed == False
+    remaining_in_round = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.stage == models.MatchStage.SWISS,
+        models.LegacyMatch.round_num == current_round,
+        models.LegacyMatch.is_completed == False
     ).count()
 
     if remaining_in_round > 0:
@@ -265,10 +265,10 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
     ).all()
     withdrawn_ids = {p.id for p in real_players if p.is_withdrawn}
 
-    completed_swiss_matches = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.stage == models.MatchStage.SWISS,
-        models.Match.is_completed == True
+    completed_swiss_matches = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.stage == models.MatchStage.SWISS,
+        models.LegacyMatch.is_completed == True
     ).all()
 
     engine_players = [
@@ -291,10 +291,10 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
 
     standings = StandingsEngine.calculate_swiss_standings(engine_players, engine_matches)
 
-    max_round_row = db.query(models.Match.round_num).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.stage == models.MatchStage.SWISS
-    ).order_by(models.Match.round_num.desc()).first()
+    max_round_row = db.query(models.LegacyMatch.round_num).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.stage == models.MatchStage.SWISS
+    ).order_by(models.LegacyMatch.round_num.desc()).first()
 
     if not max_round_row:
         return
@@ -338,11 +338,11 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
             key=lambda f: min(standing_order.get(f.player1_id, 999), standing_order.get(f.player2_id, 999)),
         )
 
-        round_slots = db.query(models.Match).filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.stage == models.MatchStage.SWISS,
-            models.Match.round_num == next_round
-        ).order_by(models.Match.scheduled_start_time.asc(), models.Match.id.asc()).all()
+        round_slots = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.stage == models.MatchStage.SWISS,
+            models.LegacyMatch.round_num == next_round
+        ).order_by(models.LegacyMatch.scheduled_start_time.asc(), models.LegacyMatch.id.asc()).all()
         play_slots = [m for m in round_slots if not m.is_bye]
         bye_slots = [m for m in round_slots if m.is_bye]
         if bye_fixture and not bye_slots and len(play_slots) > len(played_fixtures):
@@ -383,11 +383,11 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
                 f"{tournament_id}_TBD_Seed_{rank_idx}",
             ]
 
-            ko_matches = db.query(models.Match).filter(
-                models.Match.tournament_id == tournament_id,
-                models.Match.stage == models.MatchStage.KNOCKOUT,
-                (models.Match.player1_id.in_(seed_placeholders)) |
-                (models.Match.player2_id.in_(seed_placeholders))
+            ko_matches = db.query(models.LegacyMatch).filter(
+                models.LegacyMatch.tournament_id == tournament_id,
+                models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
+                (models.LegacyMatch.player1_id.in_(seed_placeholders)) |
+                (models.LegacyMatch.player2_id.in_(seed_placeholders))
             ).all()
 
             for km in ko_matches:
@@ -409,9 +409,9 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
         models.Entry.tournament_id == tournament_id,
         models.Entry.is_placeholder == False,
     ).all()
-    matches = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.is_completed == True,
+    matches = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.is_completed == True,
     ).all()
 
     engine_players = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 99) for p in players]

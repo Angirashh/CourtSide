@@ -45,19 +45,19 @@ def _build_tournament(db_session, status=models.TournamentStatus.SCHEDULING):
     db_session.add_all(players.values())
     db_session.flush()
 
-    m1 = models.Match(
+    m1 = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=players["P1"].id, player2_id=players["P2"].id, court_id=court_a.id,
         scheduled_start_time=_dt("2026-01-01T09:00:00"), scheduled_end_time=_dt("2026-01-01T09:15:00"),
         status=models.MatchStatus.SCHEDULED,
     )
-    m2 = models.Match(
+    m2 = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=players["P3"].id, player2_id=players["P4"].id, court_id=court_a.id,
         scheduled_start_time=_dt("2026-01-01T09:15:00"), scheduled_end_time=_dt("2026-01-01T09:30:00"),
         status=models.MatchStatus.SCHEDULED,
     )
-    m3 = models.Match(
+    m3 = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=2,
         player1_id=players["P1"].id, player2_id=players["P3"].id, court_id=court_b.id,
         scheduled_start_time=_dt("2026-01-01T09:40:00"), scheduled_end_time=_dt("2026-01-01T09:55:00"),

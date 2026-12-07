@@ -236,7 +236,7 @@ def start_team_game(
     current_user: CurrentUser = Depends(require_operator_or_organiser),
     db: Session = Depends(get_db),
 ):
-    game = db.query(models.TeamTieGame).filter(models.TeamTieGame.id == game_id).first()
+    game = db.query(models.LegacyTeamTieGame).filter(models.LegacyTeamTieGame.id == game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Team game not found.")
     tie = _load_tie(game.tie_id, db)
@@ -280,7 +280,7 @@ def submit_team_game_score(
     current_user: CurrentUser = Depends(require_operator_or_organiser),
     db: Session = Depends(get_db),
 ):
-    game = db.query(models.TeamTieGame).filter(models.TeamTieGame.id == game_id).first()
+    game = db.query(models.LegacyTeamTieGame).filter(models.LegacyTeamTieGame.id == game_id).first()
     if not game:
         raise HTTPException(status_code=404, detail="Team game not found.")
     tie = _load_tie(game.tie_id, db)

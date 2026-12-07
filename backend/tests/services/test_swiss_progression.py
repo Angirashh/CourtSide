@@ -29,7 +29,7 @@ def _persist_swiss_tournament(db, num_players: int, num_rounds: int):
                 db.add(models.Entry(id=scoped(pid), tournament_id=TID, name=pid, is_placeholder=True))
     db.flush()
     for m in template:
-        db.add(models.Match(
+        db.add(models.LegacyMatch(
             id=f"{TID}_{m.id}", tournament_id=TID, stage=models.MatchStage(m.stage.value),
             round_num=m.round_num, player1_id=scoped(m.player1_id), player2_id=scoped(m.player2_id),
             is_bye=m.is_bye, is_completed=m.is_completed,
@@ -40,8 +40,8 @@ def _persist_swiss_tournament(db, num_players: int, num_rounds: int):
 
 
 def _round(db, n):
-    return db.query(models.Match).filter(
-        models.Match.tournament_id == TID, models.Match.stage == models.MatchStage.SWISS, models.Match.round_num == n
+    return db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == TID, models.LegacyMatch.stage == models.MatchStage.SWISS, models.LegacyMatch.round_num == n
     ).all()
 
 

@@ -56,7 +56,7 @@ def test_delete_player_blocked_once_they_have_a_fixture(client, db_session):
     tournament = _tournament(db_session, status=models.TournamentStatus.SCHEDULING, organiser_id=org.id)
     player = _player(db_session, tournament.id)
     opponent = _player(db_session, tournament.id, name="Opponent")
-    match = models.Match(
+    match = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=player.id, player2_id=opponent.id,
     )

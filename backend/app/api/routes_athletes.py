@@ -153,9 +153,9 @@ def _compute_stats_by_category(athlete_id: str, db: Session) -> List[AthleteCate
     stats = []
     for category, player_ids in buckets.items():
         id_set = set(player_ids)
-        matches = db.query(models.Match).filter(
-            models.Match.is_completed == True,
-            or_(models.Match.player1_id.in_(player_ids), models.Match.player2_id.in_(player_ids)),
+        matches = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.is_completed == True,
+            or_(models.LegacyMatch.player1_id.in_(player_ids), models.LegacyMatch.player2_id.in_(player_ids)),
         ).all()
         matches_played = len(matches)
         # Byes/walkovers are already resolved to a winner_id before a match is marked
@@ -199,13 +199,13 @@ def _build_athlete_detail(athlete_id: str, db: Session) -> AthleteDetailResponse
     # then grouped per-tournament below — avoids an N+1 query per roster entry.
     tournament_ids = [tourn.id for _, tourn in roster_entries]
     player_ids = [player.id for player, _ in roster_entries]
-    matches_by_tournament: Dict[str, List[models.Match]] = {}
+    matches_by_tournament: Dict[str, List[models.LegacyMatch]] = {}
     if tournament_ids:
-        all_matches = db.query(models.Match).filter(
-            models.Match.tournament_id.in_(tournament_ids),
-            models.Match.is_completed == True,
-            models.Match.is_no_result == False,
-            or_(models.Match.player1_id.in_(player_ids), models.Match.player2_id.in_(player_ids)),
+        all_matches = db.query(models.LegacyMatch).filter(
+            models.LegacyMatch.tournament_id.in_(tournament_ids),
+            models.LegacyMatch.is_completed == True,
+            models.LegacyMatch.is_no_result == False,
+            or_(models.LegacyMatch.player1_id.in_(player_ids), models.LegacyMatch.player2_id.in_(player_ids)),
         ).all()
         for m in all_matches:
             matches_by_tournament.setdefault(m.tournament_id, []).append(m)

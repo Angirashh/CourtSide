@@ -99,7 +99,7 @@ def generate_tournament_schedule_task(self, tournament_id: str, start_time_iso: 
             return {"error": f"Solver failed: {solver_result['status']}", "status": "FAILED"}
 
         # Purge old generated data
-        db.query(models.Match).filter(models.Match.tournament_id == tournament_id).delete()
+        db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).delete()
         db.query(models.Entry).filter(
             models.Entry.tournament_id == tournament_id, models.Entry.is_placeholder == True
         ).delete()
@@ -121,7 +121,7 @@ def generate_tournament_schedule_task(self, tournament_id: str, start_time_iso: 
 
         for m in template_matches:
             sched_item = schedule_lookup.get(m.id)
-            db_match = models.Match(
+            db_match = models.LegacyMatch(
                 id=f"{tournament_id}_{m.id}", tournament_id=tournament_id, stage=models.MatchStage(m.stage.value),
                 round_num=m.round_num, group_id=m.group_id, player1_id=m.player1_id, player2_id=m.player2_id,
             )

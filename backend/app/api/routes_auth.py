@@ -248,12 +248,12 @@ def list_tournament_operators(
     # Whichever match(es) are currently in progress on this tournament, keyed by the
     # operator who started them — that's how we tell "on Court 2" apart from "idle".
     active_matches = (
-        db.query(models.Match)
-        .options(joinedload(models.Match.court))
+        db.query(models.LegacyMatch)
+        .options(joinedload(models.LegacyMatch.court))
         .filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.status == models.MatchStatus.IN_PROGRESS,
-            models.Match.operator_id.isnot(None),
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.status == models.MatchStatus.IN_PROGRESS,
+            models.LegacyMatch.operator_id.isnot(None),
         )
         .all()
     )

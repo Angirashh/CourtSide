@@ -7,13 +7,16 @@ from sqlalchemy import (
     Column,
     String,
     Integer,
+    BigInteger,
+    SmallInteger,
     Float,
     Boolean,
     DateTime,
     ForeignKey,
     Enum,
     JSON,
-    Index
+    Index,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import declarative_base, relationship
@@ -80,6 +83,47 @@ class MatchStatus(enum.Enum):
     SCHEDULED = "SCHEDULED"      # Has a court/time slot, not yet underway
     IN_PROGRESS = "IN_PROGRESS"  # An operator has started it on court
     COMPLETED = "COMPLETED"      # Score submitted (or resolved as a bye)
+
+
+class LiveMatchStage(enum.Enum):
+    """`LiveMatch`/`Match` (Phase 2.0.3) stage tag -- a separate enum from `MatchStage`
+    rather than extending it, so the already-applied CHECK constraint on `matches`/
+    `team_ties` (5 values, from Phase 1's enum-conversion migration) never drifts from what
+    `Enum(MatchStage, ...)` would generate for `LegacyMatch`/`TeamTie` if this enum grew a
+    6th member. The 2.0.1 migration already created `live_matches`/`matches_v2`'s CHECK with
+    this exact 6-value list."""
+    GROUP = "GROUP"
+    SWISS = "SWISS"
+    KNOCKOUT = "KNOCKOUT"
+    CROSSOVER = "CROSSOVER"
+    ROUND_ROBIN = "ROUND_ROBIN"
+    # Tag for a row folded in from a team tie's game -- the tie's own bracket/group position
+    # lives on TeamTie.stage via tie_id, so this is a constant, not a real stage, for games
+    # that have no bracket progression of their own.
+    FRIENDLY = "FRIENDLY"
+
+
+class LiveMatchStatus(enum.Enum):
+    """Separate enum from `MatchStatus` for the same reason as `LiveMatchStage` -- adds
+    PENDING, which `LegacyMatch`/`LegacyTeamTieGame` never set."""
+    PENDING = "PENDING"           # No court/time slot yet and not resolved
+    SCHEDULED = "SCHEDULED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+
+
+class MatchResultType(enum.Enum):
+    """Why a COMPLETED LiveMatch/Match has no normal score, if it doesn't -- replaces
+    LegacyMatch's separate is_bye/is_walkover/is_no_result booleans (Phase 2.0.3)."""
+    NORMAL = "NORMAL"
+    BYE = "BYE"
+    WALKOVER = "WALKOVER"
+    NO_RESULT = "NO_RESULT"
+
+
+class MatchType(enum.Enum):
+    SINGLES = "SINGLES"
+    DOUBLES = "DOUBLES"
 
 
 class RegistrationStatus(str, enum.Enum):
@@ -283,7 +327,11 @@ class Tournament(Base):
     teams = relationship("TournamentTeam", back_populates="tournament", cascade="all, delete-orphan")
     team_ties = relationship("TeamTie", back_populates="tournament", cascade="all, delete-orphan")
     courts = relationship("Court", back_populates="tournament", cascade="all, delete-orphan")
-    matches = relationship("Match", back_populates="tournament", cascade="all, delete-orphan")
+    # Points at the legacy `matches` table -- every route/service still reads/writes this
+    # exclusively until Phase 2.0.3's later sub-steps cut each caller over to `LiveMatch`/
+    # `Match` (queried directly by tournament_id, not through a relationship -- see those
+    # classes below). Repoint or remove once nothing uses it (Phase 2.0.3.6).
+    matches = relationship("LegacyMatch", back_populates="tournament", cascade="all, delete-orphan")
     staff = relationship("TournamentStaff", back_populates="tournament", cascade="all, delete-orphan")
 
 
@@ -304,7 +352,7 @@ class Court(Base):
 
     # Relationships
     tournament = relationship("Tournament", back_populates="courts")
-    matches = relationship("Match", back_populates="court")
+    matches = relationship("LegacyMatch", back_populates="court")
 
 
 class TournamentTeam(Base):
@@ -342,11 +390,16 @@ class TeamTie(Base):
     lineups_locked = Column(Boolean, default=False, nullable=False)
 
     tournament = relationship("Tournament", back_populates="team_ties")
-    games = relationship("TeamTieGame", back_populates="tie", cascade="all, delete-orphan", order_by="TeamTieGame.order_num")
+    games = relationship("LegacyTeamTieGame", back_populates="tie", cascade="all, delete-orphan", order_by="LegacyTeamTieGame.order_num")
 
 
-class TeamTieGame(Base):
-    """One scheduled singles/doubles game inside a team tie."""
+class LegacyTeamTieGame(Base):
+    """One scheduled singles/doubles game inside a team tie. Renamed from `TeamTieGame`
+    (table unchanged: `team_tie_games`) as part of the Phase 2.0.3 cutover -- the new
+    `LiveMatch`/`Match` models (below) fold this table's role in via `tie_id`, but every
+    route/service still reads and writes this table exclusively until later 2.0.3 sub-steps
+    migrate each caller off it one at a time. Delete this class once nothing references it
+    (Phase 2.0.3.6) -- do not add new functionality here."""
     __tablename__ = "team_tie_games"
 
     id = Column(String, primary_key=True, default=lambda: f"TG_{uuid.uuid4().hex[:8]}")
@@ -417,9 +470,13 @@ class Entry(Base):
 
 
 # =====================================================================
-# MATCH MODEL
+# LEGACY MATCH MODEL -- being replaced by LiveMatch/Match (see below), Phase 2.0.3
 # =====================================================================
-class Match(Base):
+class LegacyMatch(Base):
+    """Renamed from `Match` (table unchanged: `matches`) as part of the Phase 2.0.3 cutover.
+    Every route/service still reads and writes this table exclusively until later 2.0.3
+    sub-steps migrate each caller onto `LiveMatch`/`Match` below one at a time. Delete this
+    class once nothing references it (Phase 2.0.3.6) -- do not add new functionality here."""
     __tablename__ = "matches"
 
     id = Column(String, primary_key=True, default=lambda: f"M_{uuid.uuid4().hex[:8]}")
@@ -468,3 +525,225 @@ class Match(Base):
     player1 = relationship("Entry", foreign_keys=[player1_id])
     player2 = relationship("Entry", foreign_keys=[player2_id])
     winner = relationship("Entry", foreign_keys=[winner_id])
+
+
+class MatchPoint(Base):
+    """Append-only point log for live scoring (Phase 2.1), batched every ~5s/on game end --
+    see architecture.md S:3.10. `match_id` deliberately has no FK: a point row must survive
+    its match moving from `live_matches` to the archive table at tournament close."""
+    __tablename__ = "match_points"
+    __table_args__ = (UniqueConstraint("match_id", "seq", name="uq_match_points_match_seq"),)
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    match_id = Column(String, nullable=False)
+    seq = Column(Integer, nullable=False)
+    game_no = Column(SmallInteger, nullable=False)
+    s1 = Column(SmallInteger, nullable=False)
+    s2 = Column(SmallInteger, nullable=False)
+    recorded_at = Column(DateTime(timezone=True), nullable=False)
+    operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
+
+    operator = relationship("Account")
+
+
+# =====================================================================
+# LIVE MATCH / MATCH (ARCHIVE) -- Phase 2.0.3, architecture.md S:3.8/3.11
+# =====================================================================
+# Shared by both classes below: everything a match needs while a tournament is running.
+# `Match` (the archive) adds only denormalized names/court/archived_at on top. Written out in
+# full on both classes rather than factored into a mixin -- four FKs to the same `entries`
+# table need per-class `foreign_keys=` disambiguation on their relationships, which gets
+# fragile through declarative mixins; plain duplication is simpler to get right here, same
+# spirit as the migration's own `_LIVE_MATCH_COLUMNS` list (alembic/versions/b50bc6b38f38_...).
+#
+# Property shims (`is_completed`/`is_bye`/`is_walkover`/`is_no_result`/`scores`/`player1_id`/
+# `player2_id`/`winner_id`) keep today's API response shapes (MatchResponse, routes_matches.py)
+# working unchanged while callers migrate onto the real columns one sub-step at a time -- see
+# PLAN.md's Phase 2.0.3 breakdown. They're read-only; new code writes `status`/`result_type`/
+# `side*_entry1_id`/`winner_side`/`games` directly instead of through them.
+class LiveMatch(Base):
+    """A match (individual format) or one game of a team tie, for a tournament that hasn't
+    closed yet. Replaces LegacyMatch's role for new tournaments and LegacyTeamTieGame's role
+    for team ties (folded in via `tie_id`) -- see architecture.md S:3.8."""
+    __tablename__ = "live_matches"
+    __table_args__ = (
+        Index("ix_live_matches_tournament", "tournament_id", "status"),
+        Index("ix_live_matches_court", "court_id", "scheduled_start"),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: f"M_{uuid.uuid4().hex[:8]}")
+    tournament_id = Column(String, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False)
+    tie_id = Column(String, ForeignKey("team_ties.id", ondelete="CASCADE"), nullable=True)
+    order_in_tie = Column(Integer, nullable=True)
+    match_type = Column(Enum(MatchType, native_enum=False, create_constraint=True), default=MatchType.SINGLES, nullable=False)
+
+    stage = Column(Enum(LiveMatchStage, native_enum=False, create_constraint=True), nullable=False)
+    round_num = Column(Integer, nullable=False)
+    group_id = Column(String, nullable=True)
+    bracket_pos = Column(Integer, nullable=True)
+
+    side1_entry1_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side1_entry2_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side2_entry1_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side2_entry2_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    # Descriptive placeholder for an unresolved slot (e.g. "TBD_R1_M1_Win", "TBD_Seed_3") --
+    # reuses today's exact TBD-string convention, just moved off a fake placeholder Entry row
+    # and onto a plain text column with no FK. NULL once side*_entry1_id is resolved.
+    side1_source = Column(String, nullable=True)
+    side2_source = Column(String, nullable=True)
+
+    status = Column(Enum(LiveMatchStatus, native_enum=False, create_constraint=True), default=LiveMatchStatus.PENDING, nullable=False)
+    result_type = Column(Enum(MatchResultType, native_enum=False, create_constraint=True), nullable=True)
+    winner_side = Column(SmallInteger, nullable=True)  # 1 or 2 -- which side won, not an entry id
+    games = Column(JSON, nullable=False, default=list)  # [{"g":1,"s1":21,"s2":18,"winner":1}, ...]
+    last_seq = Column(Integer, nullable=False, default=0)  # highest durable point-log seq (Phase 2.1)
+
+    court_id = Column(String, ForeignKey("courts.id", ondelete="SET NULL"), nullable=True)
+    scheduled_start = Column(DateTime(timezone=True), nullable=True)
+    scheduled_end = Column(DateTime(timezone=True), nullable=True)
+    actual_start = Column(DateTime(timezone=True), nullable=True)
+    actual_end = Column(DateTime(timezone=True), nullable=True)
+    operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+
+    tournament = relationship("Tournament")
+    tie = relationship("TeamTie")
+    court = relationship("Court")
+    operator = relationship("Account")
+    side1_entry1 = relationship("Entry", foreign_keys=[side1_entry1_id])
+    side1_entry2 = relationship("Entry", foreign_keys=[side1_entry2_id])
+    side2_entry1 = relationship("Entry", foreign_keys=[side2_entry1_id])
+    side2_entry2 = relationship("Entry", foreign_keys=[side2_entry2_id])
+
+    @property
+    def is_completed(self) -> bool:
+        return self.status == LiveMatchStatus.COMPLETED
+
+    @property
+    def is_bye(self) -> bool:
+        return self.result_type == MatchResultType.BYE
+
+    @property
+    def is_walkover(self) -> bool:
+        return self.result_type == MatchResultType.WALKOVER
+
+    @property
+    def is_no_result(self) -> bool:
+        return self.result_type == MatchResultType.NO_RESULT
+
+    @property
+    def scores(self):
+        if not self.games:
+            return None
+        return [{"p1": g["s1"], "p2": g["s2"]} for g in self.games]
+
+    @property
+    def player1_id(self):
+        return self.side1_entry1_id or self.side1_source
+
+    @property
+    def player2_id(self):
+        return self.side2_entry1_id or self.side2_source
+
+    @property
+    def winner_id(self):
+        if self.winner_side == 1:
+            return self.side1_entry1_id
+        if self.winner_side == 2:
+            return self.side2_entry1_id
+        return None
+
+
+class Match(Base):
+    """Archive of a `LiveMatch` row, copied over when its tournament closes (Phase 3's close
+    pipeline) -- same shape plus denormalized names so the archive reads standalone, no joins
+    needed. Table name is `matches_v2` only until Phase 2.0.4 drops the legacy `matches` table
+    and renames this one; the class is named `Match` from the start so nothing downstream needs
+    a second rename later. See architecture.md S:3.11."""
+    __tablename__ = "matches_v2"
+    __table_args__ = (Index("ix_matches_v2_tournament", "tournament_id"),)
+
+    id = Column(String, primary_key=True, default=lambda: f"M_{uuid.uuid4().hex[:8]}")
+    tournament_id = Column(String, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False)
+    tie_id = Column(String, ForeignKey("team_ties.id", ondelete="CASCADE"), nullable=True)
+    order_in_tie = Column(Integer, nullable=True)
+    match_type = Column(Enum(MatchType, native_enum=False, create_constraint=True), default=MatchType.SINGLES, nullable=False)
+
+    stage = Column(Enum(LiveMatchStage, native_enum=False, create_constraint=True), nullable=False)
+    round_num = Column(Integer, nullable=False)
+    group_id = Column(String, nullable=True)
+    bracket_pos = Column(Integer, nullable=True)
+
+    side1_entry1_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side1_entry2_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side2_entry1_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side2_entry2_id = Column(String, ForeignKey("entries.id", ondelete="SET NULL"), nullable=True)
+    side1_source = Column(String, nullable=True)
+    side2_source = Column(String, nullable=True)
+
+    status = Column(Enum(LiveMatchStatus, native_enum=False, create_constraint=True), default=LiveMatchStatus.PENDING, nullable=False)
+    result_type = Column(Enum(MatchResultType, native_enum=False, create_constraint=True), nullable=True)
+    winner_side = Column(SmallInteger, nullable=True)
+    games = Column(JSON, nullable=False, default=list)
+    last_seq = Column(Integer, nullable=False, default=0)
+
+    court_id = Column(String, ForeignKey("courts.id", ondelete="SET NULL"), nullable=True)
+    scheduled_start = Column(DateTime(timezone=True), nullable=True)
+    scheduled_end = Column(DateTime(timezone=True), nullable=True)
+    actual_start = Column(DateTime(timezone=True), nullable=True)
+    actual_end = Column(DateTime(timezone=True), nullable=True)
+    operator_id = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
+
+    # Archive-only: readable standalone, without joining back to entries/courts that may
+    # themselves get cleaned up long after the tournament closes.
+    side1_names = Column(String, nullable=False, default="")
+    side2_names = Column(String, nullable=False, default="")
+    court_name = Column(String, nullable=True)
+    archived_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+
+    tournament = relationship("Tournament")
+    tie = relationship("TeamTie")
+    court = relationship("Court")
+    operator = relationship("Account")
+    side1_entry1 = relationship("Entry", foreign_keys=[side1_entry1_id])
+    side1_entry2 = relationship("Entry", foreign_keys=[side1_entry2_id])
+    side2_entry1 = relationship("Entry", foreign_keys=[side2_entry1_id])
+    side2_entry2 = relationship("Entry", foreign_keys=[side2_entry2_id])
+
+    @property
+    def is_completed(self) -> bool:
+        return self.status == LiveMatchStatus.COMPLETED
+
+    @property
+    def is_bye(self) -> bool:
+        return self.result_type == MatchResultType.BYE
+
+    @property
+    def is_walkover(self) -> bool:
+        return self.result_type == MatchResultType.WALKOVER
+
+    @property
+    def is_no_result(self) -> bool:
+        return self.result_type == MatchResultType.NO_RESULT
+
+    @property
+    def scores(self):
+        if not self.games:
+            return None
+        return [{"p1": g["s1"], "p2": g["s2"]} for g in self.games]
+
+    @property
+    def player1_id(self):
+        return self.side1_entry1_id or self.side1_source
+
+    @property
+    def player2_id(self):
+        return self.side2_entry1_id or self.side2_source
+
+    @property
+    def winner_id(self):
+        if self.winner_side == 1:
+            return self.side1_entry1_id
+        if self.winner_side == 2:
+            return self.side2_entry1_id
+        return None

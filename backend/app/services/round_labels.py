@@ -4,7 +4,7 @@ from app.db import models
 
 
 def build_round_label_fn(
-    matches: List[models.Match],
+    matches: List[models.LegacyMatch],
 ) -> Callable[[models.MatchStage, int, Optional[str]], str]:
     """
     Returns a function labelling a match's round, e.g. "Swiss Round 2", "Group A Round 1",

@@ -60,7 +60,7 @@ def test_public_summary_shows_round_robin_champion_once_decided(client, db_sessi
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
     assert len(matches) == 6  # C(4, 2)
 
     # Lower-index player always wins -- P0 sweeps every opponent (3 wins), P1 beats P2/P3 (2
@@ -94,7 +94,7 @@ def test_public_summary_round_robin_champion_none_until_all_matches_decided(clie
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
     # Complete all but one match.
     for m in matches[:-1]:
         m.winner_id = m.player1_id

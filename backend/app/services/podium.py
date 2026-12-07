@@ -3,7 +3,7 @@ from typing import List, Optional, Tuple
 from app.db import models
 
 
-def compute_podium(matches: List[models.Match]) -> Tuple[Optional[str], Optional[str]]:
+def compute_podium(matches: List[models.LegacyMatch]) -> Tuple[Optional[str], Optional[str]]:
     """
     Reads 1st/2nd place player ids off the completed final (the last-round KNOCKOUT match) —
     both supported formats (GROUP_KNOCKOUT, SWISS_KNOCKOUT) always end in a single knockout

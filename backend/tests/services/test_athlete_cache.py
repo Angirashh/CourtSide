@@ -53,7 +53,7 @@ def test_ending_tournament_busts_cached_profile_immediately(client, db_session):
     p2 = models.Entry(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, name="Opp")
     db_session.add_all([p1, p2])
     db_session.flush()
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN,
         round_num=1, player1_id=p1.id, player2_id=p2.id, winner_id=p1.id, is_completed=True,
     )

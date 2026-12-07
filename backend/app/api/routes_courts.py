@@ -100,13 +100,13 @@ def remove_court(
     if not court:
         raise HTTPException(status_code=404, detail="Court not found in this tournament.")
 
-    pending = db.query(models.Match).filter(
-        models.Match.court_id == court_id, models.Match.is_completed == False
+    pending = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.court_id == court_id, models.LegacyMatch.is_completed == False
     ).first()
-    pending_team_game = db.query(models.TeamTieGame).join(models.TeamTie).filter(
+    pending_team_game = db.query(models.LegacyTeamTieGame).join(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,
-        models.TeamTieGame.court_id == court_id,
-        models.TeamTieGame.is_completed == False,
+        models.LegacyTeamTieGame.court_id == court_id,
+        models.LegacyTeamTieGame.is_completed == False,
     ).first()
     if pending or pending_team_game:
         raise HTTPException(
@@ -152,7 +152,7 @@ def reschedule_court(
         raise HTTPException(status_code=404, detail="Court not found in this tournament.")
 
     is_team = tournament.tournament_type == models.TournamentType.TEAM
-    row_model = models.TeamTieGame if is_team else models.Match
+    row_model = models.LegacyTeamTieGame if is_team else models.LegacyMatch
     movable_query = db.query(row_model)
     if is_team:
         movable_query = movable_query.join(models.TeamTie)
@@ -176,7 +176,7 @@ def reschedule_court(
         other_query = other_query.join(models.TeamTie)
         other_query = other_query.filter(models.TeamTie.tournament_id == tournament_id)
     else:
-        other_query = other_query.filter(models.Match.tournament_id == tournament_id)
+        other_query = other_query.filter(models.LegacyMatch.tournament_id == tournament_id)
     others = other_query.filter(
         row_model.id.notin_(movable_ids),
         row_model.status != models.MatchStatus.COMPLETED,
@@ -234,10 +234,10 @@ def reschedule_court(
     db.flush()
 
     all_matches = (
-        db.query(models.TeamTieGame).join(models.TeamTie)
+        db.query(models.LegacyTeamTieGame).join(models.TeamTie)
         .filter(models.TeamTie.tournament_id == tournament_id).all()
         if is_team else
-        db.query(models.Match).filter(models.Match.tournament_id == tournament_id).all()
+        db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).all()
     )
     all_courts = db.query(models.Court).filter(models.Court.tournament_id == tournament_id).all()
     tournament.schedule_summary = _derive_schedule_summary(all_matches, all_courts)

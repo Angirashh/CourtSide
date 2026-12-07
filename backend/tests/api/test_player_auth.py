@@ -272,7 +272,7 @@ def test_ending_tournament_populates_athlete_career_stats(client, db_session, mo
     winner_player = db_session.query(models.Entry).filter(models.Entry.athlete_id == winner_user.athlete_id).first()
     loser_player = db_session.query(models.Entry).filter(models.Entry.athlete_id == loser_user.athlete_id).first()
 
-    match = models.Match(
+    match = models.LegacyMatch(
         tournament_id=tournament.id,
         stage=models.MatchStage.KNOCKOUT,
         round_num=1,
@@ -347,7 +347,7 @@ def test_my_athlete_profile_breaks_stats_down_by_category(client, db_session, mo
             models.Entry.tournament_id == tournament.id, models.Entry.athlete_id == player_user.athlete_id
         ).first()
         winner_id = player_row.id if player_wins else opponent_player.id
-        db_session.add(models.Match(
+        db_session.add(models.LegacyMatch(
             tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
             player1_id=player_row.id, player2_id=opponent_player.id, winner_id=winner_id, is_completed=True,
         ))

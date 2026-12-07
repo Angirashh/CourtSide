@@ -701,12 +701,12 @@ def delete_player(
             detail="Cannot remove players once the tournament is in progress or completed."
         )
 
-    has_fixture = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
+    has_fixture = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
         or_(
-            models.Match.player1_id == player_id,
-            models.Match.player2_id == player_id,
-            models.Match.winner_id == player_id,
+            models.LegacyMatch.player1_id == player_id,
+            models.LegacyMatch.player2_id == player_id,
+            models.LegacyMatch.winner_id == player_id,
         ),
     ).first()
     if has_fixture:
@@ -744,7 +744,7 @@ def delete_all_players(
             detail="Cannot remove players once the tournament is in progress or completed."
         )
 
-    if db.query(models.Match).filter(models.Match.tournament_id == tournament_id).first():
+    if db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).first():
         raise HTTPException(status_code=400, detail="Cannot remove players while fixtures exist for this tournament.")
 
     for team in db.query(models.TournamentTeam).filter(models.TournamentTeam.tournament_id == tournament_id):

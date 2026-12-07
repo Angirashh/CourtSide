@@ -218,7 +218,7 @@ def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=2)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4
 
     players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
@@ -275,7 +275,7 @@ def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=3)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
     assert len(matches) == 12  # 4 players/side * 3 matches each = 12 cross-team edges
 
     players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
@@ -306,7 +306,7 @@ def test_regenerating_schedule_can_produce_a_different_draw(client, db_session):
     for _ in range(6):
         resp = _generate(client, tournament.id, headers, matches_per_player=3)
         assert resp.status_code == 200, resp.text
-        matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+        matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
         assert len(matches) == 15
         seen_pairings.add(frozenset((m.player1_id, m.player2_id) for m in matches))
 
@@ -348,7 +348,7 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4  # complete bipartite K(2,2): each of 2v2 plays both opponents
 
     for m in matches:
@@ -461,8 +461,8 @@ def test_lineup_rejects_player_exceeding_mixed_doubles_cap(db_session):
     db_session.add(tie)
     db_session.commit()
 
-    game1 = models.TeamTieGame(tie_id=tie.id, order_num=1, match_type="MIXED_DOUBLES")
-    game2 = models.TeamTieGame(tie_id=tie.id, order_num=2, match_type="MIXED_DOUBLES")
+    game1 = models.LegacyTeamTieGame(tie_id=tie.id, order_num=1, match_type="MIXED_DOUBLES")
+    game2 = models.LegacyTeamTieGame(tie_id=tie.id, order_num=2, match_type="MIXED_DOUBLES")
     db_session.add_all([game1, game2])
     db_session.commit()
     db_session.refresh(tie)

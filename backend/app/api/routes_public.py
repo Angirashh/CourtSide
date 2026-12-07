@@ -256,7 +256,7 @@ async def stream_tournament_events(tournament_id: str, request: Request):
 # =====================================================================
 # STANDINGS (derived live from persisted matches, not stored)
 # =====================================================================
-def _to_engine_match(m: models.Match) -> EngineMatch:
+def _to_engine_match(m: models.LegacyMatch) -> EngineMatch:
     engine_match = EngineMatch(
         id=m.id,
         round_num=m.round_num,
