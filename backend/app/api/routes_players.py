@@ -701,12 +701,23 @@ def delete_player(
             detail="Cannot remove players once the tournament is in progress or completed."
         )
 
+    # Checked against both the legacy table and LiveMatch -- a tournament's real fixtures
+    # live in whichever one it was (re)generated into (Phase 2.0.3 transition; see
+    # generate_tournament_schedule's own has_recorded_result comment for the full reasoning).
+    # winner_id isn't filterable at this level (a derived property, not a column) but is
+    # always one of side1_entry1_id/side2_entry1_id anyway, so checking both sides covers it.
     has_fixture = db.query(models.LegacyMatch).filter(
         models.LegacyMatch.tournament_id == tournament_id,
         or_(
             models.LegacyMatch.player1_id == player_id,
             models.LegacyMatch.player2_id == player_id,
             models.LegacyMatch.winner_id == player_id,
+        ),
+    ).first() or db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        or_(
+            models.LiveMatch.side1_entry1_id == player_id,
+            models.LiveMatch.side2_entry1_id == player_id,
         ),
     ).first()
     if has_fixture:
@@ -744,7 +755,12 @@ def delete_all_players(
             detail="Cannot remove players once the tournament is in progress or completed."
         )
 
-    if db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).first():
+    has_fixtures = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id
+    ).first() or db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id
+    ).first()
+    if has_fixtures:
         raise HTTPException(status_code=400, detail="Cannot remove players while fixtures exist for this tournament.")
 
     for team in db.query(models.TournamentTeam).filter(models.TournamentTeam.tournament_id == tournament_id):

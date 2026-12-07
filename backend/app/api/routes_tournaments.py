@@ -934,11 +934,17 @@ def generate_tournament_schedule(
             side1_source=m.player1_id if side1_resolved is None else None,
             side2_source=m.player2_id if (m.player2_id and side2_resolved is None) else None,
             status=live_status,
-            result_type=models.MatchResultType.BYE if m.is_bye else None,
+            # Gated on is_completed too, not just is_bye: a future-round TBD bye slot (e.g.
+            # Swiss round 2's "TBD_R2_BYE", built before the actual bye recipient is known)
+            # also has player2_id=None (hence is_bye=True) but isn't resolved yet -- only an
+            # already-decided bye (round 1's, auto-resolved at generation time) gets a result
+            # here. The still-unresolved one gets result_type=None/winner_side=None like any
+            # other pending match, and is finalized later by _check_and_transition_swiss.
+            result_type=models.MatchResultType.BYE if (m.is_bye and m.is_completed) else None,
             # A bye's "winner" is always side 1 -- is_bye means there was never a side 2 at
             # all (datatypes.Match.is_bye is defined as player2_id is None), not an unresolved
             # opponent, so side 1 advances automatically by definition.
-            winner_side=1 if m.is_bye else None,
+            winner_side=1 if (m.is_bye and m.is_completed) else None,
         )
 
         if sched_item:

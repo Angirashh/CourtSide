@@ -313,10 +313,6 @@ def test_regenerating_schedule_can_produce_a_different_draw(client, db_session):
     assert len(seen_pairings) > 1
 
 
-@pytest.mark.xfail(
-    reason="depends on Phase 2.0.3.3 (match_progression.py's career-stats finalization reading LiveMatch)",
-    strict=True,
-)
 def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, mock_phone_verify):
     tournament = _create_team_friendly_tournament(db_session)
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
@@ -356,9 +352,9 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
     assert len(matches) == 4  # complete bipartite K(2,2): each of 2v2 plays both opponents
 
     for m in matches:
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
-        m.winner_id = m.player1_id  # Team A always wins, for a deterministic assertion below
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
+        m.winner_side = 1  # Team A (side 1) always wins, for a deterministic assertion below
     db_session.commit()
 
     end = client.post(f"{API}/tournaments/{tournament.id}/end", headers=headers)

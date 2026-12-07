@@ -64,9 +64,10 @@ most of the "big rewrite" fear turned out not to apply):
   `LiveMatch` instead of placeholder `Entry`/old `Match`/`TeamTieGame`; `tasks_scheduling.py`
   deliberately left on the old scheme (confirmed dead code, never enqueued) — see note below
   for why this sub-step grew to also touch `get_tournament` and two Pydantic schema fields
-- [ ] 2.0.3.3 Resolution rewrite: `match_progression.py` (+ a new shared `LiveMatch`→
-  `datatypes.Match` converter, replacing two separate inline `EngineMatch(...)` constructions)
-  retargeted at `LiveMatch`/`side*_source`/`side*_entry1_id`
+- [x] 2.0.3.3 Resolution rewrite: `match_progression.py` retargeted at `LiveMatch`/
+  `side*_source`/`side*_entry1_id`, grown to also include `routes_matches.py` and two
+  `routes_players.py` safety guards once verification showed they couldn't stay separate —
+  see note below
 - [ ] 2.0.3.4 Remaining read-side consumers: `podium.py`, `court_queues.py`,
   `athlete_insights.py`, `team_competition.py`'s `tie.games` data access (→ `tie_id` query),
   `routes_public.py`'s standings/podium computation (`_to_engine_match` boundary) — also
@@ -858,3 +859,92 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   tests from this step are actually waiting on (the career-stats one, specifically) — worth
   checking whether finishing 2.0.3.3 alone is enough to un-xfail it, or whether it also needs
   2.0.3.4's `routes_public.py` work, before assuming it's fully resolved.
+
+- **2026-12-08, Phase 2.0.3.3 done: `match_progression.py` retargeted at `LiveMatch`,
+  scope grew to `routes_matches.py` + two `routes_players.py` guards once a hard dependency
+  surfaced mid-implementation.**
+  - **The real finding of this step**: `finalize_match_result`/`mark_match_no_result` are
+    *entry points* `routes_matches.py` calls with an actual `Match` instance already loaded
+    (unlike `resolve_pending_walkovers`/`finalize_athlete_career_stats`, which only ever take a
+    `tournament_id` string and query internally). Retargeting the entry points at `LiveMatch`
+    while `routes_matches.py` kept passing `LegacyMatch` instances would have been a **silent**
+    bug — setting `match.winner_side = ...` on a `LegacyMatch` instance doesn't raise, it just
+    creates a throwaway Python attribute that persists nothing, since that column doesn't
+    exist on that model. Caught this by reasoning through the call chain before writing code,
+    not by hitting it at runtime — confirms the original sub-step split (2.0.3.3 separate from
+    2.0.3.5's routes) didn't hold, the same way 2.0.3.1/2.0.3.2's boundary didn't fully hold
+    either. Grepped every call site of all four public functions first to confirm
+    `routes_matches.py` is the *only* one passing instances (`routes_players.py`'s withdraw
+    flow and `routes_tournaments.py`'s `end_tournament` only ever pass `tournament_id`, so
+    they needed zero call-site changes — only the function bodies changed).
+  - **Found and fixed a second latent bug, in 2.0.3.2's own persistence code, before
+    building on top of it**: `result_type=BYE`/`winner_side=1` were being set whenever
+    `m.is_bye` (`player2_id is None`), with no check on `m.is_completed`. A future-round TBD
+    bye placeholder (e.g. Swiss round 2's `"TBD_R2_BYE"`, built before the actual recipient is
+    known) also has `player2_id is None` → `is_bye=True`, but isn't resolved yet. Would have
+    persisted a not-yet-decided bye as already `BYE`/already won. Fixed the gate to `m.is_bye
+    and m.is_completed` (confirmed correct by reading both bye-generation paths:
+    `SwissPairingGenerator.generate_round_pairings`'s round-1 bye sets `is_completed=True`
+    immediately; `_build_swiss_template_matches`'s round-2+ placeholder never sets it).
+  - **Simplifications the new schema enabled, not just a mechanical rename**: dropped the
+    `scope_id()` tournament-prefix scoping from every candidate-string check entirely (see
+    2.0.3.2's own note — `side*_source` was never written scoped to begin with, so there was
+    nothing to match there); dropped the `startswith("TBD")`/`is None` string-sniffing in
+    `resolve_pending_walkovers` in favor of a direct SQL filter on
+    `side*_entry1_id.isnot(None)` (more precise, and the old checks are now structurally
+    impossible to need); added a new `_promote_if_both_resolved` helper that promotes a match
+    from `PENDING`→`SCHEDULED` once both sides resolve *and* it already has a court/time slot
+    — a transition that didn't exist before because `status` only ever had 3 values and
+    everything defaulted to `SCHEDULED` regardless of TBD-ness.
+  - **`finalize_athlete_career_stats`** gets its matches via a new local
+    `_current_individual_matches(tournament_id, db)` helper (prefer `LegacyMatch` if non-empty,
+    else query `LiveMatch`) — same transition policy as routes_tournaments.py's helper of the
+    same name, duplicated locally rather than imported to avoid a services→api import (that
+    module already imports `finalize_athlete_career_stats` from this one; importing back would
+    be circular).
+  - **`routes_players.py`'s two "does this player already have fixtures" deletion guards**
+    (`remove_player`, `delete_all_players`) were checking `LegacyMatch` only — found while
+    tracing what else reads matches outside `match_progression.py`/`routes_matches.py`. Unlike
+    the court-reschedule/team_ties-display gaps left open in earlier steps (degraded
+    convenience, not correctness), this one is a real safety guard: left as-is, it would have
+    let an organiser delete a player who already has fixtures in `LiveMatch`, orphaning
+    `side*_entry1_id` references. Fixed to check both tables (`winner_id` isn't filterable at
+    this level since it's a derived property now, but it's always one of `side1_entry1_id`/
+    `side2_entry1_id` anyway, so checking both sides covers it without needing it directly).
+  - **Test-suite fallout**: 12 tests broke, all for the same reason — direct `models.Match(...)`
+    construction or direct flag-setting (`m.is_completed = True`, `m.winner_id = ...`) used as
+    test-setup shortcuts, bypassing the real API. Rewrote the constructions to use `LiveMatch`
+    with the new field names throughout (`tests/api/test_match_no_result.py`,
+    `test_match_score_correction.py`, `tests/services/test_swiss_progression.py` — the last of
+    which exercises `_check_and_transition_swiss` directly against its own private SQLite
+    fixture). **Un-xfailed `test_full_team_friendly_lifecycle_updates_career_stats`**: its
+    `xfail` reason (career-stats finalization not reading `LiveMatch`) is exactly what this
+    step fixed — updated its direct-flag-setting block to the new fields and confirmed it
+    passes for real now, not just compiles. The two `test_public_round_robin_podium.py` tests
+    stay `xfail` (confirmed they still fail, now one line earlier, for the documented reason:
+    `routes_public.py` standings, Phase 2.0.3.4, not touched here). Final count: 139 passed +
+    2 xfailed = 141, same total as always.
+  - **Verified well beyond the test suite**, since this is the riskiest logic in the whole
+    rework: ran two full lifecycles through the real HTTP API against a scratch Postgres DB.
+    (1) A 4-player KNOCKOUT: both semis scored, confirmed the final's `TBD_R1_M1_Win`/
+    `TBD_R1_M2_Win` slots resolved to the correct real winners and its status correctly
+    promoted `PENDING`→`SCHEDULED`, final played, tournament ended successfully. (2) A
+    5-player (odd field, forces bye rotation) `SWISS_KNOCKOUT` with 3 rounds: confirmed byes
+    rotated to a different player each round (no repeats — the exact property
+    `test_swiss_progression.py`'s unit tests check), round 2/3 pairings correctly generated
+    from standings, final-round qualifiers correctly seeded into the knockout bracket, and the
+    knockout bracket itself correctly resolved through to a final with two real (non-TBD)
+    players. One early run of this surfaced what looked like a resolution bug (`KO_R2_M1`
+    still showing `TBD_R1_M1_Win`/`TBD_R1_M2_Win`) — turned out to be the *test script*
+    forgetting to actually play `KO_R1`'s matches before checking the final, not an
+    application bug; re-ran with that fixed and the full chain resolved correctly. No
+    migration in this step — purely service/route/test code, nothing applied to or at risk on
+    the real Supabase DB.
+
+- Next: Phase 2.0.3.4 — the remaining read-side consumers (`podium.py`, `court_queues.py`,
+  `athlete_insights.py`, `team_competition.py`'s `tie.games` access, and `routes_public.py`'s
+  standings/podium computation). This is what the 2 remaining `xfail` tests are waiting on,
+  and also finishes the `get_tournament`/`team_ties[].games` display gap 2.0.3.2 left open.
+  Worth checking up front whether `podium.py`/`court_queues.py`/`athlete_insights.py` have the
+  same kind of hidden entry-point-vs-helper-function distinction that made 2.0.3.3 bigger than
+  planned, before assuming this one will stay within its original scope either.

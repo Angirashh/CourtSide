@@ -13,8 +13,56 @@ from app.services.standings import StandingsEngine
 from app.services import athlete_cache
 
 
+def scores_to_games(scores: Optional[List[dict]]) -> list:
+    """Converts the old [{"p1":21,"p2":18}] score shape (still what routes_matches.py's
+    MatchScoreSubmission hands in) into LiveMatch.games's shape
+    ([{"g":1,"s1":21,"s2":18,"winner":1}]) -- keeps finalize_match_result's public signature
+    unchanged while it writes the new column."""
+    if not scores:
+        return []
+    games = []
+    for idx, s in enumerate(scores, start=1):
+        s1, s2 = s.get("p1", 0), s.get("p2", 0)
+        winner = 1 if s1 > s2 else (2 if s2 > s1 else None)
+        games.append({"g": idx, "s1": s1, "s2": s2, "winner": winner})
+    return games
+
+
+def _to_engine_match(m: models.LiveMatch) -> EngineMatch:
+    """LiveMatch -> the fixture engine's own Match dataclass -- the one conversion point
+    standings.py/fixture_engine need, since their internal vocabulary (player1_id/player2_id/
+    winner_id/is_completed/is_no_result) is deliberately untouched by Phase 2.0.3. Only valid
+    for individual-tournament rows (tie_id is None); a folded-in team-tie game's `stage`
+    (FRIENDLY) has no EngineMatchStage equivalent, but nothing here ever feeds one in."""
+    return EngineMatch(
+        id=m.id,
+        round_num=m.round_num,
+        stage=EngineMatchStage(m.stage.value),
+        group_id=m.group_id,
+        player1_id=m.player1_id,
+        player2_id=m.player2_id,
+        winner_id=m.winner_id,
+        is_completed=m.is_completed,
+        is_no_result=m.is_no_result,
+    )
+
+
+def _promote_if_both_resolved(match: models.LiveMatch) -> None:
+    """Once both sides of a previously-TBD slot are resolved, a match that already has a
+    court/time slot (the solver assigns one regardless of TBD-ness at generation time) is
+    now actually playable -- promote it out of PENDING. A still-PENDING match with no
+    court/time yet stays PENDING; nothing here ever regresses SCHEDULED/IN_PROGRESS/COMPLETED."""
+    if (
+        match.side1_entry1_id is not None
+        and match.side2_entry1_id is not None
+        and match.status == models.LiveMatchStatus.PENDING
+        and (match.scheduled_start or match.court_id)
+    ):
+        match.status = models.LiveMatchStatus.SCHEDULED
+
+
 def finalize_match_result(
-    match: models.LegacyMatch,
+    match: models.LiveMatch,
     winner_id: str,
     db: Session,
     scores: Optional[List[dict]] = None,
@@ -25,22 +73,26 @@ def finalize_match_result(
     automatic walkover. Handles knockout winner propagation and group/Swiss stage
     transitions identically either way.
     """
-    match.winner_id = winner_id
-    match.scores = scores
-    match.is_completed = True
-    match.status = models.MatchStatus.COMPLETED
-    match.actual_end_time = datetime.utcnow()
-    match.is_walkover = is_walkover
+    if winner_id == match.side1_entry1_id:
+        match.winner_side = 1
+    elif winner_id == match.side2_entry1_id:
+        match.winner_side = 2
+    else:
+        match.winner_side = None
+    match.games = scores_to_games(scores)
+    match.status = models.LiveMatchStatus.COMPLETED
+    match.actual_end = datetime.utcnow()
+    match.result_type = models.MatchResultType.WALKOVER if is_walkover else models.MatchResultType.NORMAL
     db.flush()
 
     _propagate_knockout_winner(match, db)
-    if match.stage == models.MatchStage.GROUP:
+    if match.stage == models.LiveMatchStage.GROUP:
         _check_and_transition_groups(match.tournament_id, db)
-    elif match.stage == models.MatchStage.SWISS:
+    elif match.stage == models.LiveMatchStage.SWISS:
         _check_and_transition_swiss(match.tournament_id, match.round_num, db)
 
 
-def mark_match_no_result(match: models.LegacyMatch, db: Session) -> None:
+def mark_match_no_result(match: models.LiveMatch, db: Session) -> None:
     """
     Resolves a match where neither player showed up to play it: no winner, no scores,
     excluded entirely from standings/career stats (see StandingsEngine). Deliberately
@@ -48,16 +100,15 @@ def mark_match_no_result(match: models.LegacyMatch, db: Session) -> None:
     there's no knockout winner to propagate and no group/Swiss transition to check, since
     this only ever applies to ROUND_ROBIN/CROSSOVER matches (enforced by the caller).
     """
-    match.winner_id = None
-    match.scores = None
-    match.is_completed = True
-    match.status = models.MatchStatus.COMPLETED
-    match.actual_end_time = datetime.utcnow()
-    match.is_no_result = True
+    match.winner_side = None
+    match.games = []
+    match.status = models.LiveMatchStatus.COMPLETED
+    match.actual_end = datetime.utcnow()
+    match.result_type = models.MatchResultType.NO_RESULT
     db.flush()
 
 
-def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.LegacyMatch]:
+def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.LiveMatch]:
     """
     Auto-completes any pending match where both participants are resolved (non-TBD)
     players and exactly one of them has withdrawn. Runs to a fixed point, since
@@ -77,24 +128,27 @@ def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Le
     if not withdrawn_ids:
         return []
 
-    resolved: List[models.LegacyMatch] = []
+    resolved: List[models.LiveMatch] = []
     while True:
-        pending = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.tournament_id == tournament_id,
-            models.LegacyMatch.is_completed == False,
-            models.LegacyMatch.player1_id.isnot(None),
-            models.LegacyMatch.player2_id.isnot(None),
+        # Both sides already resolved (non-NULL side*_entry1_id) is now a direct SQL filter --
+        # a still-TBD slot has side*_entry1_id NULL, so it's excluded here already, unlike the
+        # old is_bye/player*_id.startswith("TBD") checks this replaced.
+        pending = db.query(models.LiveMatch).filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.tie_id.is_(None),
+            models.LiveMatch.status != models.LiveMatchStatus.COMPLETED,
+            models.LiveMatch.side1_entry1_id.isnot(None),
+            models.LiveMatch.side2_entry1_id.isnot(None),
         ).all()
 
         progressed = False
         for match in pending:
-            p1, p2 = match.player1_id, match.player2_id
             # Re-check freshly: an earlier match finalized in this same pass may have
-            # mutated this object in place (e.g. a cascading round transition that
-            # turned an unresolved slot into a bye, i.e. player_id -> None).
-            if match.is_completed or p1 is None or p2 is None or p1.startswith("TBD") or p2.startswith("TBD"):
+            # mutated this object in place.
+            if match.is_completed:
                 continue
 
+            p1, p2 = match.side1_entry1_id, match.side2_entry1_id
             p1_out, p2_out = p1 in withdrawn_ids, p2 in withdrawn_ids
             if p1_out == p2_out:
                 continue  # neither withdrew, or both did (unresolvable automatically)
@@ -113,60 +167,63 @@ def resolve_pending_walkovers(tournament_id: str, db: Session) -> List[models.Le
 # =====================================================================
 # WINNER PROPAGATION & GROUP STAGE TRANSITION
 # =====================================================================
-def _propagate_knockout_winner(completed_match: models.LegacyMatch, db: Session):
+def _propagate_knockout_winner(completed_match: models.LiveMatch, db: Session):
     """Replaces downstream knockout placeholders with the winner of the completed match."""
     tournament_id = completed_match.tournament_id
 
-    # Strip tournament_id prefix to get the base match key (e.g., 'KO_R1_M1')
+    # Strip tournament_id prefix to get the base match key (e.g., 'KO_R1_M1') -- only needed
+    # for the match's own id, which schedule generation still scopes; side*_source itself is
+    # never tournament-scoped (Phase 2.0.3.2 dropped that -- it's a plain text column, not a
+    # placeholder Entry's globally-unique id, so there's nothing to disambiguate).
     match_suffix = completed_match.id
     if match_suffix.startswith(f"{tournament_id}_"):
         match_suffix = match_suffix[len(tournament_id) + 1:]
 
-    candidates: Set[str] = {
-        f"TBD_{match_suffix}_Win",
-        f"{tournament_id}_TBD_{match_suffix}_Win",
-    }
+    candidates: Set[str] = {f"TBD_{match_suffix}_Win"}
 
     # If match starts with KO_, also check without prefix (e.g., 'KO_R1_M1' -> 'R1_M1')
     if match_suffix.startswith("KO_"):
-        stripped = match_suffix[3:]
-        candidates.add(f"TBD_{stripped}_Win")
-        candidates.add(f"{tournament_id}_TBD_{stripped}_Win")
+        candidates.add(f"TBD_{match_suffix[3:]}_Win")
 
     # Map Semifinals (Knockout Round 1) to TBD_SF1_Win / TBD_SF2_Win
-    if completed_match.stage == models.MatchStage.KNOCKOUT and completed_match.round_num == 1:
-        ko_r1_matches = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.tournament_id == tournament_id,
-            models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
-            models.LegacyMatch.round_num == 1
-        ).order_by(models.LegacyMatch.id.asc()).all()
+    if completed_match.stage == models.LiveMatchStage.KNOCKOUT and completed_match.round_num == 1:
+        ko_r1_matches = db.query(models.LiveMatch).filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.tie_id.is_(None),
+            models.LiveMatch.stage == models.LiveMatchStage.KNOCKOUT,
+            models.LiveMatch.round_num == 1
+        ).order_by(models.LiveMatch.id.asc()).all()
 
         for m_idx, m in enumerate(ko_r1_matches, start=1):
             if m.id == completed_match.id:
                 candidates.add(f"TBD_SF{m_idx}_Win")
-                candidates.add(f"{tournament_id}_TBD_SF{m_idx}_Win")
 
-    downstream_matches = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
-        (models.LegacyMatch.player1_id.in_(candidates)) | (models.LegacyMatch.player2_id.in_(candidates))
+    downstream_matches = db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+        models.LiveMatch.stage == models.LiveMatchStage.KNOCKOUT,
+        (models.LiveMatch.side1_source.in_(candidates)) | (models.LiveMatch.side2_source.in_(candidates))
     ).all()
 
     for d_match in downstream_matches:
-        if d_match.player1_id in candidates:
-            d_match.player1_id = completed_match.winner_id
-        if d_match.player2_id in candidates:
-            d_match.player2_id = completed_match.winner_id
+        if d_match.side1_source in candidates:
+            d_match.side1_entry1_id = completed_match.winner_id
+            d_match.side1_source = None
+        if d_match.side2_source in candidates:
+            d_match.side2_entry1_id = completed_match.winner_id
+            d_match.side2_source = None
+        _promote_if_both_resolved(d_match)
 
     db.flush()
 
 
 def _check_and_transition_groups(tournament_id: str, db: Session):
     """Calculates pool standings and advances top 2 of each group (excluding withdrawals) to Knockout."""
-    remaining_group_matches = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.stage == models.MatchStage.GROUP,
-        models.LegacyMatch.is_completed == False
+    remaining_group_matches = db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+        models.LiveMatch.stage == models.LiveMatchStage.GROUP,
+        models.LiveMatch.status != models.LiveMatchStatus.COMPLETED
     ).count()
 
     if remaining_group_matches == 0:
@@ -176,9 +233,10 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
         ).all()
         withdrawn_ids = {p.id for p in players if p.is_withdrawn}
 
-        all_group_matches = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.tournament_id == tournament_id,
-            models.LegacyMatch.stage == models.MatchStage.GROUP
+        all_group_matches = db.query(models.LiveMatch).filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.tie_id.is_(None),
+            models.LiveMatch.stage == models.LiveMatchStage.GROUP
         ).all()
 
         groups = set(m.group_id for m in all_group_matches if m.group_id)
@@ -193,19 +251,7 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
                 for p in players if p.id in pool_player_ids
             ]
 
-            engine_matches = [
-                EngineMatch(
-                    id=m.id,
-                    round_num=m.round_num,
-                    stage=EngineMatchStage.GROUP,
-                    group_id=m.group_id,
-                    player1_id=m.player1_id,
-                    player2_id=m.player2_id,
-                    winner_id=m.winner_id,
-                    is_completed=m.is_completed
-                )
-                for m in pool_matches
-            ]
+            engine_matches = [_to_engine_match(m) for m in pool_matches]
 
             standings = StandingsEngine.calculate_group_standings(pool_players, engine_matches, group_id=gid)
             # A withdrawn player's played matches still count toward everyone else's standings,
@@ -215,25 +261,28 @@ def _check_and_transition_groups(tournament_id: str, db: Session):
                 qualifiers.append(s.player_id)
 
         for idx, qual_id in enumerate(qualifiers, start=1):
-            seed_placeholders = [
-                f"TBD_Seed_{idx}",
-                f"{tournament_id}_TBD_Seed_{idx}",
-                f"TBD_Seed{idx}",
-                f"{tournament_id}_TBD_Seed{idx}",
-            ]
+            # Both spellings: the group-stage generator uses "TBD_Seed_{i}" (underscore) while
+            # the Swiss one uses "TBD_Seed{i}" (no underscore) -- a pre-existing, unrelated
+            # inconsistency in the fixture engine's own placeholder naming (Phase 2.0.3 doesn't
+            # touch that), so both are checked defensively same as the old code did.
+            seed_placeholders = [f"TBD_Seed_{idx}", f"TBD_Seed{idx}"]
 
-            ko_matches = db.query(models.LegacyMatch).filter(
-                models.LegacyMatch.tournament_id == tournament_id,
-                models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
-                (models.LegacyMatch.player1_id.in_(seed_placeholders)) |
-                (models.LegacyMatch.player2_id.in_(seed_placeholders))
+            ko_matches = db.query(models.LiveMatch).filter(
+                models.LiveMatch.tournament_id == tournament_id,
+                models.LiveMatch.tie_id.is_(None),
+                models.LiveMatch.stage == models.LiveMatchStage.KNOCKOUT,
+                (models.LiveMatch.side1_source.in_(seed_placeholders)) |
+                (models.LiveMatch.side2_source.in_(seed_placeholders))
             ).all()
 
             for km in ko_matches:
-                if km.player1_id in seed_placeholders:
-                    km.player1_id = qual_id
-                if km.player2_id in seed_placeholders:
-                    km.player2_id = qual_id
+                if km.side1_source in seed_placeholders:
+                    km.side1_entry1_id = qual_id
+                    km.side1_source = None
+                if km.side2_source in seed_placeholders:
+                    km.side2_entry1_id = qual_id
+                    km.side2_source = None
+                _promote_if_both_resolved(km)
 
         db.flush()
 
@@ -249,11 +298,12 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
     Withdrawn players are excluded from future pairing/qualification, but their already
     -completed matches still feed everyone else's Buchholz/Sonneborn-Berger tiebreaks.
     """
-    remaining_in_round = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.stage == models.MatchStage.SWISS,
-        models.LegacyMatch.round_num == current_round,
-        models.LegacyMatch.is_completed == False
+    remaining_in_round = db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+        models.LiveMatch.stage == models.LiveMatchStage.SWISS,
+        models.LiveMatch.round_num == current_round,
+        models.LiveMatch.status != models.LiveMatchStatus.COMPLETED
     ).count()
 
     if remaining_in_round > 0:
@@ -265,10 +315,11 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
     ).all()
     withdrawn_ids = {p.id for p in real_players if p.is_withdrawn}
 
-    completed_swiss_matches = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.stage == models.MatchStage.SWISS,
-        models.LegacyMatch.is_completed == True
+    completed_swiss_matches = db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+        models.LiveMatch.stage == models.LiveMatchStage.SWISS,
+        models.LiveMatch.status == models.LiveMatchStatus.COMPLETED
     ).all()
 
     engine_players = [
@@ -276,25 +327,15 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
         for p in real_players
     ]
 
-    engine_matches = [
-        EngineMatch(
-            id=m.id,
-            round_num=m.round_num,
-            stage=EngineMatchStage.SWISS,
-            player1_id=m.player1_id,
-            player2_id=m.player2_id,
-            winner_id=m.winner_id,
-            is_completed=m.is_completed
-        )
-        for m in completed_swiss_matches
-    ]
+    engine_matches = [_to_engine_match(m) for m in completed_swiss_matches]
 
     standings = StandingsEngine.calculate_swiss_standings(engine_players, engine_matches)
 
-    max_round_row = db.query(models.LegacyMatch.round_num).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.stage == models.MatchStage.SWISS
-    ).order_by(models.LegacyMatch.round_num.desc()).first()
+    max_round_row = db.query(models.LiveMatch.round_num).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+        models.LiveMatch.stage == models.LiveMatchStage.SWISS
+    ).order_by(models.LiveMatch.round_num.desc()).first()
 
     if not max_round_row:
         return
@@ -338,30 +379,39 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
             key=lambda f: min(standing_order.get(f.player1_id, 999), standing_order.get(f.player2_id, 999)),
         )
 
-        round_slots = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.tournament_id == tournament_id,
-            models.LegacyMatch.stage == models.MatchStage.SWISS,
-            models.LegacyMatch.round_num == next_round
-        ).order_by(models.LegacyMatch.scheduled_start_time.asc(), models.LegacyMatch.id.asc()).all()
+        round_slots = db.query(models.LiveMatch).filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.tie_id.is_(None),
+            models.LiveMatch.stage == models.LiveMatchStage.SWISS,
+            models.LiveMatch.round_num == next_round
+        ).order_by(models.LiveMatch.scheduled_start.asc(), models.LiveMatch.id.asc()).all()
         play_slots = [m for m in round_slots if not m.is_bye]
         bye_slots = [m for m in round_slots if m.is_bye]
         if bye_fixture and not bye_slots and len(play_slots) > len(played_fixtures):
             # Schedules generated before bye slots existed pad every round to an even field.
+            # The old code flipped a stored is_bye boolean here as a working marker before
+            # finalizing a few lines below; that column doesn't exist anymore (is_bye is now a
+            # derived property), so the spare slot is just tracked locally instead and
+            # finalized directly when the bye assignment happens below.
             spare = play_slots.pop()
-            spare.is_bye = True
             bye_slots.append(spare)
 
         for slot, fixture in zip(play_slots, played_fixtures):
-            slot.player1_id = fixture.player1_id
-            slot.player2_id = fixture.player2_id
+            slot.side1_entry1_id = fixture.player1_id
+            slot.side2_entry1_id = fixture.player2_id
+            slot.side1_source = None
+            slot.side2_source = None
+            _promote_if_both_resolved(slot)
 
         if bye_fixture and bye_slots:
             bye_slot = bye_slots.pop(0)
-            bye_slot.player1_id = bye_fixture.player1_id
-            bye_slot.player2_id = None
-            bye_slot.is_completed = True
-            bye_slot.status = models.MatchStatus.COMPLETED
-            bye_slot.winner_id = bye_fixture.player1_id
+            bye_slot.side1_entry1_id = bye_fixture.player1_id
+            bye_slot.side1_source = None
+            bye_slot.side2_entry1_id = None
+            bye_slot.side2_source = None
+            bye_slot.status = models.LiveMatchStatus.COMPLETED
+            bye_slot.result_type = models.MatchResultType.BYE
+            bye_slot.winner_side = 1
 
         # A withdrawal shrinks the field, so some pre-built slots may have no fixture left
         # to hold; drop them so the round can actually finish.
@@ -376,27 +426,42 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
         # -------------------------------------------------------------
         qualifying_standings = [s for s in standings if s.player_id not in withdrawn_ids]
         for rank_idx, standing in enumerate(qualifying_standings, start=1):
-            seed_placeholders = [
-                f"TBD_Seed{rank_idx}",
-                f"{tournament_id}_TBD_Seed{rank_idx}",
-                f"TBD_Seed_{rank_idx}",
-                f"{tournament_id}_TBD_Seed_{rank_idx}",
-            ]
+            seed_placeholders = [f"TBD_Seed{rank_idx}", f"TBD_Seed_{rank_idx}"]
 
-            ko_matches = db.query(models.LegacyMatch).filter(
-                models.LegacyMatch.tournament_id == tournament_id,
-                models.LegacyMatch.stage == models.MatchStage.KNOCKOUT,
-                (models.LegacyMatch.player1_id.in_(seed_placeholders)) |
-                (models.LegacyMatch.player2_id.in_(seed_placeholders))
+            ko_matches = db.query(models.LiveMatch).filter(
+                models.LiveMatch.tournament_id == tournament_id,
+                models.LiveMatch.tie_id.is_(None),
+                models.LiveMatch.stage == models.LiveMatchStage.KNOCKOUT,
+                (models.LiveMatch.side1_source.in_(seed_placeholders)) |
+                (models.LiveMatch.side2_source.in_(seed_placeholders))
             ).all()
 
             for km in ko_matches:
-                if km.player1_id in seed_placeholders:
-                    km.player1_id = standing.player_id
-                if km.player2_id in seed_placeholders:
-                    km.player2_id = standing.player_id
+                if km.side1_source in seed_placeholders:
+                    km.side1_entry1_id = standing.player_id
+                    km.side1_source = None
+                if km.side2_source in seed_placeholders:
+                    km.side2_entry1_id = standing.player_id
+                    km.side2_source = None
+                _promote_if_both_resolved(km)
 
         db.flush()
+
+
+def _current_individual_matches(tournament_id: str, db: Session) -> List[models.LiveMatch]:
+    """Same Phase 2.0.3 transition policy as routes_tournaments.py's
+    _current_individual_matches: prefer LegacyMatch (a tournament scheduled before the
+    cutover) if it has rows, else LiveMatch. Duplicated locally rather than imported --
+    importing from routes_tournaments.py here would be a backwards services->api dependency
+    and risks a circular import (that module already imports finalize_athlete_career_stats
+    from this one)."""
+    legacy = db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).all()
+    if legacy:
+        return legacy
+    return db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.tie_id.is_(None),
+    ).all()
 
 
 def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
@@ -409,10 +474,8 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
         models.Entry.tournament_id == tournament_id,
         models.Entry.is_placeholder == False,
     ).all()
-    matches = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.is_completed == True,
-    ).all()
+    matches = _current_individual_matches(tournament_id, db)
+    completed_matches = [m for m in matches if m.is_completed]
 
     engine_players = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 99) for p in players]
     engine_matches = [
@@ -421,7 +484,7 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
             group_id=m.group_id, player1_id=m.player1_id, player2_id=m.player2_id,
             winner_id=m.winner_id, is_completed=m.is_completed, is_no_result=m.is_no_result,
         )
-        for m in matches
+        for m in completed_matches
     ]
 
     # group_id=None + no stage filter in calculate_group_standings means this tallies

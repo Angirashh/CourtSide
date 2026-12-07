@@ -2,6 +2,7 @@ import uuid
 
 from app.core.security import create_access_token
 from app.db import models
+from app.services.match_progression import scores_to_games
 
 API = "/api/v1"
 
@@ -39,10 +40,15 @@ def _player(db_session, tournament_id, name):
     return player
 
 
-def _completed_match(db_session, tournament_id, p1, p2, winner, scores, **kwargs):
-    match = models.LegacyMatch(
-        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, stage=models.MatchStage.KNOCKOUT, round_num=1,
-        player1_id=p1.id, player2_id=p2.id, winner_id=winner.id, is_completed=True, scores=scores, **kwargs,
+def _completed_match(db_session, tournament_id, p1, p2, winner, scores, is_walkover=False):
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id,
+        stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id,
+        winner_side=1 if winner.id == p1.id else 2,
+        status=models.LiveMatchStatus.COMPLETED,
+        result_type=models.MatchResultType.WALKOVER if is_walkover else models.MatchResultType.NORMAL,
+        games=scores_to_games(scores),
     )
     db_session.add(match)
     db_session.commit()
@@ -108,9 +114,10 @@ def test_correct_score_rejects_not_yet_completed_match(client, db_session):
     tournament = _tournament(db_session, organiser_id=org.id)
     p1 = _player(db_session, tournament.id, "P1")
     p2 = _player(db_session, tournament.id, "P2")
-    match = models.LegacyMatch(
-        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
-        player1_id=p1.id, player2_id=p2.id,
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id,
+        stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id,
     )
     db_session.add(match)
     db_session.commit()
@@ -145,9 +152,11 @@ def test_correct_score_rejects_no_result_match(client, db_session):
     tournament = _tournament(db_session, organiser_id=org.id)
     p1 = _player(db_session, tournament.id, "P1")
     p2 = _player(db_session, tournament.id, "P2")
-    match = models.LegacyMatch(
-        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN, round_num=1,
-        player1_id=p1.id, player2_id=p2.id, is_completed=True, is_no_result=True,
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id,
+        stage=models.LiveMatchStage.ROUND_ROBIN, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id,
+        status=models.LiveMatchStatus.COMPLETED, result_type=models.MatchResultType.NO_RESULT,
     )
     db_session.add(match)
     db_session.commit()
