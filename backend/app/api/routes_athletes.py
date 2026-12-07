@@ -298,9 +298,6 @@ def update_my_athlete_profile(
         raise HTTPException(status_code=404, detail="Athlete not found")
 
     update_data = payload.model_dump(exclude_unset=True)
-    if "preferred_formats" in update_data:
-        formats = update_data.pop("preferred_formats")
-        athlete.preferred_format = ",".join(formats) if formats else None
     for field, val in update_data.items():
         setattr(athlete, field, val)
 

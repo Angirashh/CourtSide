@@ -14,9 +14,23 @@ from sqlalchemy import (
     JSON,
     Index
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import declarative_base, relationship
+from sqlalchemy.types import TypeDecorator
 
 Base = declarative_base()
+
+
+class StringList(TypeDecorator):
+    """A list of strings -- a real `text[]` column on Postgres, JSON on SQLite (no native
+    array type there), so local/test SQLite stays usable without a separate code path."""
+    impl = JSON
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            return dialect.type_descriptor(ARRAY(String))
+        return dialect.type_descriptor(JSON())
 
 
 # =====================================================================
@@ -176,7 +190,7 @@ class Player(Base):
     club_or_city = Column(String, nullable=True)
     gender = Column(String, nullable=True)
     dominant_hand = Column(String, nullable=True)
-    preferred_format = Column(String, nullable=True)  # comma-separated; read via preferred_formats below
+    preferred_formats = Column(StringList, nullable=False, default=list)
     bio = Column(String, nullable=True)
 
     # Global Career Statistics
@@ -191,13 +205,6 @@ class Player(Base):
 
     # Relationships
     tournament_entries = relationship("Entry", back_populates="athlete")
-
-    @property
-    def preferred_formats(self) -> list:
-        """Read-side view of the comma-separated `preferred_format` column as a list, so every
-        response path (including plain `from_attributes` serialization in list/create routes)
-        gets the multi-select shape for free without duplicating the split logic."""
-        return self.preferred_format.split(",") if self.preferred_format else []
 
 
 # =====================================================================

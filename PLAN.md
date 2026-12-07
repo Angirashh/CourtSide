@@ -27,7 +27,8 @@ before this task, leave it alone).
   `tie_id`; team player ids → side entry columns
 - [ ] **Deferred to Phase 2/3** (same decision): TBD placeholder entries → `side*_source` on
   matches; delete placeholder entries
-- [ ] `preferred_format` CSV → `preferred_formats text[]`; `tournament_date` → `starts_at`
+- [x] `preferred_format` CSV → `preferred_formats text[]` (array-shaped half of item 8 — see note)
+- [ ] `tournament_date` → `starts_at` (date-typed half of item 8 — see note for why split in two)
 - [ ] Update SQLAlchemy models, Pydantic schemas, services, routes; keep API response shapes stable where possible
 
 ## Phase 2 — Live scoring
@@ -372,7 +373,56 @@ considerably bigger than either step so far.
     this table.
   - Nothing coded or migrated for this item — scoping only, no commit for this note.
 
-- Next: pick up Phase 1's remaining non-deferred item — `preferred_format` CSV →
-  `preferred_formats text[]`; `tournament_date` → `starts_at`. Then the final models/schemas/
-  routes alignment pass (checklist item 9), scoped down to whatever's left once items 5–7 are
-  deferred out of it.
+- **2026-12-07, Phase 1 item 8 split in two, first half done: `preferred_format` CSV →
+  `preferred_formats text[]`.** Scoped first: the checklist bundles this with `tournament_date →
+  starts_at`, but they're unrelated columns on unrelated tables (`players` vs `tournaments`) with
+  very different risk profiles — this half is fully mechanical (CSV string ↔ list, same Python
+  shape either way), the other half is a real type/semantics change (`Date` → `timestamptz`,
+  no time-of-day ever collected today) that deserves its own scoping pass. Splitting them so each
+  gets its own verify→apply→commit cycle rather than bundling a trivial change with a riskier one.
+  - Checked real usage first: every API-facing Pydantic schema and the frontend already only ever
+    read/wrote the plural `preferred_formats` (list) shape — the CSV string was purely an
+    internal storage detail behind a hybrid property (`models.py`'s old `preferred_formats`
+    property). So this is a pure storage-representation change with **zero** API shape impact,
+    confirmed via grep across `app/schemas/`, `tests/`, and `frontend/src/` before touching
+    anything.
+  - **models.py**: new `StringList` `TypeDecorator` (small, ~10 lines) — a real Postgres
+    `text[]`/`ARRAY(String)` column on Postgres, falls back to `JSON` on SQLite (which has no
+    native array type), matching the dialect-branching style already used throughout
+    `alembic/versions/`. Deliberately chose this over a plain `JSON` column (which would've been
+    simpler and more consistent with how `scores`/`event_formats`/`team_config` already store
+    list/dict data) because architecture.md §3.2 explicitly specifies `text[]` and a real
+    Postgres array type is queryable (`ANY()`, `@>`, etc.) in ways a JSON-encoded string isn't —
+    worth the small extra type for a column the app will likely want to filter/query on later
+    (e.g. "players who play doubles"). Replaced `Player.preferred_format` (`String`, comma-joined)
+    + its read-only `preferred_formats` hybrid property with one real `preferred_formats` column
+    (`nullable=False, default=list`).
+  - **routes_athletes.py**: deleted the CSV-join special case in `update_my_athlete_profile` —
+    the generic `setattr(athlete, field, val)` loop now handles `preferred_formats` directly like
+    every other field, since the column name matches the Pydantic field name exactly now.
+  - **Migration `f61bd5cef35e`**: adds `preferred_formats` (dialect-correct type per `_formats_type`
+    helper), backfills via a Python-level loop (`raw.split(",") if raw else []`) rather than raw
+    SQL `string_to_array`, specifically so the exact same code path works unchanged on both
+    Postgres and SQLite — splitting strings in raw SQL would have needed two different
+    dialect-specific queries for no real benefit. Then sets `NOT NULL` and drops the old column.
+    `downgrade()` reverses with `",".join(values) if values else None`, same dual-dialect logic.
+  - **Verified, same order as every step so far**: fresh SQLite `upgrade head`; fresh local
+    Postgres `upgrade head` → `compare_metadata` 0 diffs; seeded-data round trip on that same
+    Postgres DB (`SINGLES,DOUBLES` + an empty-string row → downgrade → confirmed both landed back
+    as the right CSV/NULL → upgrade again → confirmed both re-split correctly into
+    `{SINGLES,DOUBLES}` / `{}`); full pytest suite (141 passed).
+  - Applied to the real Supabase DB: 2 rows had `SINGLES,DOUBLES`, 84 had `NULL` — both correctly
+    became `['SINGLES','DOUBLES']` and `[]` respectively (confirmed by querying post-migration).
+    Re-diffed: same 2 pre-existing noise diffs as before (`matches.is_no_result` /
+    `players.ranking_points` nullable quirks), no new drift.
+
+- Next: pick up the second half of item 8 — `tournament_date` → `starts_at`. This one needs a
+  scoping pass of its own before writing migration code: it's a `Date`→`timestamptz` type change
+  on a column the frontend only ever sets/reads as a bare date (no time-of-day picker exists
+  today), so the migration needs a deliberate choice of what time-of-day/timezone to backfill
+  existing values at, and a decision on whether the Pydantic-facing API field name stays
+  `tournament_date` (date-shaped, unaffected frontend) while the DB column becomes `starts_at`
+  (timestamptz) — same "keep API shapes stable, let DB naming diverge" pattern used for the
+  `tournament_staff` merge's `operator_id`/`account_id` — or whether this is the point where the
+  frontend also starts sending/receiving a real timestamp. Worth confirming before coding, same
+  as every entangled step has gotten so far.
