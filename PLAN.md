@@ -50,7 +50,7 @@ built without this; see the 2026-12-07 deferral note above for why those were pu
 - [x] 2.0.2a One-time backfill: existing `Match` rows → `matches_v2` (if tournament
   `COMPLETED`) or `live_matches` (otherwise) — see note below for the full field mapping and
   a sequencing correction found while scoping it
-- [ ] 2.0.2b Same for `TeamTieGame` rows, folding in via `tie_id` (split from 2.0.2a: a
+- [x] 2.0.2b Same for `TeamTieGame` rows, folding in via `tie_id` (split from 2.0.2a: a
   materially different code path — joins through `TeamTie`, converts `team*_player_ids` lists,
   handles `is_skipped` — and the real DB currently has 0 `team_tie_games` rows to migrate, so
   this needs synthetic seeded-data verification same as 2.0.2a got)
@@ -627,12 +627,48 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     names. Re-diffed: same 8 as before (6 expected temporary + 2 pre-existing noise) — no new
     drift, confirming this step changed only data, not schema.
 
-- Next: Phase 2 step 2.0.2b — the same backfill for `TeamTieGame` rows, folding them into
-  `live_matches`/`matches_v2` via `tie_id`. Real DB currently has 0 `team_ties`/`team_tie_games`
-  rows, so this needs its own synthetic-data verification (singles game, doubles game, a
-  skipped game, an unresolved-lineup game) rather than anything to check against real data.
-  Mapping questions to settle while writing it: what `stage` value a folded-in game gets (no
-  per-game stage exists today, only the tie's own `stage` — likely the literal constant
-  `'FRIENDLY'`, matching architecture.md's CHECK constraint having that value with no other
-  apparent source), and what `round_num`/`group_id` it inherits (the tie's, since
-  `TeamTieGame` has none of its own).
+- **2026-12-07, Phase 2 step 2.0.2b done: backfill `TeamTieGame` rows into `live_matches`/
+  `matches_v2`, folded via `tie_id`.** Same non-destructive-COPY approach as 2.0.2a —
+  `team_ties`/`team_tie_games` left completely untouched, dropping them deferred to 2.0.4.
+  - **Mapping decisions**: no per-game `stage` exists today (only the tie's own `stage`), so
+    every folded-in row gets the literal constant `stage='FRIENDLY'` — matches
+    architecture.md's `live_matches.stage` CHECK constraint having that value with no other
+    apparent source. `round_num`/`group_id` are inherited from the parent `TeamTie` (joined via
+    `tie_id`), since `TeamTieGame` carries neither itself. `team1_player_ids`/
+    `team2_player_ids` (JSON lists, 1 entry for SINGLES, 2 for DOUBLES) map directly to
+    `side1_entry1_id`/`side1_entry2_id` (and the `side2_*` equivalents) — `side*_source` is
+    always `NULL` for these, since a team game's players come from an already-locked roster
+    lineup, never a TBD placeholder `Entry`. `is_skipped` (a game skipped because the tie was
+    already decided by earlier games) maps to `status='COMPLETED'`, `result_type='NO_RESULT'`
+    — the closest fit among the four allowed result types, since there's no team-game
+    equivalent of BYE/WALKOVER. Archive-side `side1_names`/`side2_names` join resolved player
+    names with `" / "` (matching architecture.md's own example, `"Asha R / Dev K"`), falling
+    back to the team's name if the lineup was never locked (player IDs empty/NULL).
+  - **Real DB has zero rows in either source table**, so this step is entirely forward-looking
+    — correct for the next `TEAM_FRIENDLY` tournament, not something today's data exercises.
+    Verified with **6 synthetic `team_tie_games` rows on local Postgres**: a singles game, a
+    doubles game (both partners present on both sides), a skipped game, an in-progress game, a
+    game with no locked lineup yet (`team1_player_ids`/`team2_player_ids` both `NULL` — checked
+    this doesn't crash the list-indexing logic), and one game belonging to a `COMPLETED`
+    tournament's tie (archive path). Inspected every inserted row field-by-field — all six
+    matched the intended mapping exactly, including the `NULL`-lineup row correctly landing
+    with every `side*` column `NULL` rather than erroring.
+  - Full `downgrade`/`upgrade` round trip (downgrade scoped to `WHERE tie_id IS NOT NULL`, so
+    it only removes what *this* migration added, not 2.0.2a's rows) confirmed the old
+    `team_tie_games` table (6 rows) was untouched throughout. Full pytest suite (141 passed).
+  - Applied to the real Supabase DB: a no-op as expected (0 source rows), `live_matches`/
+    `matches_v2` totals unchanged at 45/146, same 8 drift diffs as before (6 expected
+    temporary + 2 pre-existing noise) — confirms this step changed nothing observable on the
+    real data, exactly as predicted going in.
+
+**Phase 2.0.2 (both halves) is now complete.**
+
+- Next: Phase 2 step 2.0.3 — rewire `app/db/models.py` and every match-touching service/route
+  to read/write the new `live_matches`/`matches_v2` tables instead of `Match`/`TeamTieGame`.
+  This is the largest remaining step in the whole rework so far (bigger than any single Phase
+  0/1 step) — touches `match_progression.py`, both fixture engines, `team_competition.py`,
+  `team_progression.py`, `standings.py`, `podium.py`, `court_queues.py`, `athlete_insights.py`,
+  `cp_sat_solver.py`, and every match-related route. Needs a dedicated scoping/sequencing pass
+  (likely its own further breakdown into sub-steps, e.g. models+progression first, read-only
+  consumers second, routes last) before any code — same discipline as Phase 2 itself got via
+  Plan mode, given the size.
