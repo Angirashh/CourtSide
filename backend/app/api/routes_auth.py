@@ -247,6 +247,9 @@ def list_tournament_operators(
 
     # Whichever match(es) are currently in progress on this tournament, keyed by the
     # operator who started them — that's how we tell "on Court 2" apart from "idle".
+    # Phase 2.0.3 transition: a tournament's real individual matches live in LegacyMatch
+    # (pre-cutover) or LiveMatch (post-cutover), never a mix -- checking only LegacyMatch
+    # here would silently show every operator as idle on a LiveMatch-backed tournament.
     active_matches = (
         db.query(models.LegacyMatch)
         .options(joinedload(models.LegacyMatch.court))
@@ -254,6 +257,15 @@ def list_tournament_operators(
             models.LegacyMatch.tournament_id == tournament_id,
             models.LegacyMatch.status == models.MatchStatus.IN_PROGRESS,
             models.LegacyMatch.operator_id.isnot(None),
+        )
+        .all()
+    ) + (
+        db.query(models.LiveMatch)
+        .options(joinedload(models.LiveMatch.court))
+        .filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.status == models.LiveMatchStatus.IN_PROGRESS,
+            models.LiveMatch.operator_id.isnot(None),
         )
         .all()
     )

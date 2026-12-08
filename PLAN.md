@@ -79,8 +79,9 @@ most of the "big rewrite" fear turned out not to apply):
   see note below
 - [ ] 2.0.3.6 Cleanup: delete `LegacyMatch`/`LegacyTeamTieGame` once grep confirms nothing
   references them; confirm the app never touches the old `matches`/`team_tie_games` *tables*
-  either (sets up 2.0.4's drop)
-- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches`
+  either (sets up 2.0.4's drop) — **partially done, blocked on deletion itself, see note below**
+- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches` —
+  **blocked by the same thing as 2.0.3.6** (see note below)
 
 **2.1 — Backend live engine**
 - [ ] New `app/live/` package: `state.py`, `store.py`, `broadcaster.py`, `point_buffer.py`, `recovery.py`, `routes.py` (§6.4)
@@ -1125,3 +1126,46 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   and need their own dedicated check); confirm the app never touches the old `matches`/
   `team_tie_games` tables either. Then Phase 2.0.4 (drop old tables, rename `matches_v2` →
   `matches`).
+
+- **2026-12-08, Phase 2.0.3.6 partially done: two real bugs fixed; actual class deletion
+  blocked — owner decision, deferred.**
+  - Grepped every `LegacyMatch`/`LegacyTeamTieGame` reference in `app/` before touching
+    anything, to see what a straight deletion would actually break.
+  - Found and fixed **two genuine production bugs** — call sites that read `LegacyMatch`
+    exclusively and would be silently wrong for any tournament scheduled after the 2.0.3.2
+    cutover (i.e. every new tournament going forward):
+    - `routes_auth.py`'s `GET .../operators` (operator-status list) only checked `LegacyMatch`
+      for "which operator is mid-match" — would show every operator as idle on a
+      `LiveMatch`-backed tournament. Fixed by also querying `LiveMatch` and merging.
+    - `routes_tournaments.py`'s `end_tournament` only checked `LegacyMatch` for incomplete
+      matches before allowing the tournament to end — would let an organiser end a
+      `LiveMatch`-backed tournament with real matches still unplayed, since the check always
+      found zero rows in the (irrelevant, empty) legacy table. Fixed via
+      `current_individual_matches`.
+    - The other `LegacyMatch`/`LegacyTeamTieGame` sites found in `routes_tournaments.py`
+      (regenerate-schedule's `has_recorded_result` guard, the regenerate/delete cleanup
+      queries) and `routes_players.py` (the two roster-removal fixture-existence checks) were
+      already checking both tables correctly — no bug there, nothing to change.
+  - **What actually blocks deleting the classes**: `app/api/routes_athletes.py` and
+    `app/services/athlete_insights.py` — the unrelated, uncommitted, in-progress feature this
+    whole PLAN.md explicitly says to leave alone — query `models.LegacyMatch` directly and
+    exclusively (athlete match history / head-to-head lookups). Deleting the class now would
+    break that work-in-progress outright (`AttributeError` on `models.LegacyMatch`), and since
+    the real `matches`/`team_tie_games` *tables* would also need dropping for 2.0.4, that
+    phase is blocked by the same thing, not just the ORM class.
+  - `app/worker/tasks_scheduling.py` still references `LegacyMatch` too, but that's the
+    already-documented confirmed-dead Celery task (2.0.3.2's note) — not a real blocker, just
+    noted for completeness.
+  - **Asked the owner how to handle it** (migrate those two files too vs. defer): owner chose
+    to defer. `LegacyMatch`/`LegacyTeamTieGame` stay in `models.py` for now; revisit 2.0.3.6's
+    deletion (and then 2.0.4) once the athlete-insights work is committed or reconciled with
+    this rework.
+  - Verification: app boots clean, full pytest suite 141 passed after both bug fixes.
+  - Committed: `app/api/routes_auth.py`, `app/api/routes_tournaments.py`, `PLAN.md`. (Left
+    `routes_athletes.py`/`athlete_insights.py` untouched, per the owner decision above.)
+
+- Next: Phase 2.0.3.6's deletion step and Phase 2.0.4 are both on hold pending the
+  athlete-insights work. Reasonable options when picking this back up: skip ahead to Phase
+  2.1 (the actual live-engine work, which doesn't depend on the legacy classes being deleted)
+  and return to 2.0.3.6/2.0.4 later, or check in with the owner on the athlete-insights
+  feature's status first.

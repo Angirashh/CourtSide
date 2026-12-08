@@ -1064,10 +1064,13 @@ def end_tournament(
 
     # Byes and walkovers are already marked is_completed at creation/resolution time, so this
     # only blocks on matches — including the final — that genuinely haven't been played yet.
-    incomplete_match = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.is_completed == False,
-    ).first()
+    # Phase 2.0.3 transition: checked against whichever table holds this tournament's real
+    # individual-match data (LegacyMatch pre-cutover, LiveMatch post-cutover) -- a direct
+    # LegacyMatch-only query here would always pass for a LiveMatch-backed tournament,
+    # silently letting it end with real matches still unplayed.
+    incomplete_match = next(
+        (m for m in current_individual_matches(tournament_id, db) if not m.is_completed), None
+    )
     incomplete_team_tie = db.query(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,
         models.TeamTie.is_completed == False,
