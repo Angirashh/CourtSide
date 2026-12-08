@@ -316,6 +316,15 @@ class Tournament(Base):
     # and the cost-vs-flat-booking comparison. Rebuilt each time the schedule is (re)generated.
     schedule_summary = Column(JSON, nullable=True)
 
+    # Per-tournament game rules for Phase 2.1's live-scoring engine (architecture.md §6.2's
+    # `games/{n}/complete` validates against this). Deliberately NOT derived from `category`
+    # -- every field is independently organiser-overridable per tournament, this is just what
+    # pre-fills. Default is standard badminton: race to 21, win by 2, capped at 30, decided
+    # over 3 games.
+    scoring = Column(JSON, nullable=False, default=lambda: {
+        "points_to_win": 21, "win_by": 2, "cap": 30, "best_of": 3,
+    })
+
     # Owning organiser. Nullable to tolerate rows created before auth existed;
     # ownership checks treat NULL as unowned/legacy rather than forbidden.
     organiser_id = Column(String, ForeignKey("accounts.id"), nullable=True)

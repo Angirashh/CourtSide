@@ -83,12 +83,29 @@ most of the "big rewrite" fear turned out not to apply):
 - [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches` —
   **blocked by the same thing as 2.0.3.6** (see note below)
 
-**2.1 — Backend live engine**
-- [ ] New `app/live/` package: `state.py`, `store.py`, `broadcaster.py`, `point_buffer.py`, `recovery.py`, `routes.py` (§6.4)
-- [ ] Operator API (§6.2): start, `PUT .../score`, explicit `POST .../games/{n}/complete`
-  (needs open decision #3 — default scoring rules per category — resolved first; no
-  `tournaments.scoring`-equivalent column exists today), walkover, no-result, correction
-- [ ] Viewer API (§6.5): snapshot + SSE delta stream
+**2.1 — Backend live engine** (scoped via Plan mode + 3 parallel Explore agents on
+2026-12-08 — see note below for findings and the owner decisions that resolved open
+decision #3):
+- [x] 2.1.0 Schema: `tournaments.scoring` JSONB config (organiser-overridable per tournament,
+  not per-category) — unblocks every later sub-step's validation logic — see note below
+- [ ] 2.1.1 `app/live/state.py` + `app/live/store.py`: `LiveMatchState`/`TournamentLiveState`
+  dataclasses, `LiveStore` protocol + `InMemoryLiveStore` — pure Python, no DB/async
+- [ ] 2.1.2 `app/live/broadcaster.py`: `Broadcaster` protocol + `InMemoryBroadcaster`,
+  mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern
+- [ ] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
+  5s/game-end/shutdown
+- [ ] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
+  latest `match_points` row per match
+- [ ] 2.1.5 `app/live/routes.py` Operator API (§6.2): `GET`/`start`/`PUT .../score`
+  (seq-check)/`games/{n}/complete` (validates against `tournaments.scoring`, now that 2.1.0
+  exists)/`walkover`/`no-result` — likely needs `match_progression.py`'s progression logic
+  extracted so both the old one-shot endpoint and this new path can call it
+- [ ] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
+  loop
+- [ ] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
+  flush tasks; full E2E smoke test of the whole live-scoring flow
+- [ ] 2.1.8 `PATCH /matches/{id}/score` organiser-correction update to also patch a live
+  match's in-memory state, not just the archived-match DB row
 
 **2.2 — Frontend operator scoring UI**
 - [ ] Point-by-point tapper (replaces/extends `score-dialog.tsx`'s after-the-fact entry)
@@ -1169,3 +1186,76 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   2.1 (the actual live-engine work, which doesn't depend on the legacy classes being deleted)
   and return to 2.0.3.6/2.0.4 later, or check in with the owner on the athlete-insights
   feature's status first.
+
+- **2026-12-08, Phase 2.1 scoped via Plan mode + 3 parallel Explore agents; 2.1.0 done.**
+  Owner chose to skip ahead to 2.1 rather than wait on the 2.0.3.6/2.0.4 blocker (consistent
+  with the "reasonable options" note above).
+  - **Explore findings before any design**: (1) no point-cap/win-by-2/best-of validation
+    exists anywhere today — `_ensure_scores_favor_winner` (`routes_matches.py:114-122`) only
+    checks which side won more *games*, never inspects point values; `tournaments.scoring`
+    didn't exist as a column; confirmed open decision #3 is a real blocker, not something to
+    reconcile with existing logic. (2) The existing realtime mechanism
+    (`live_updates.py`/`live_listener.py`/`routes_public.py`'s `/public/.../events`) is fully
+    self-contained (own Postgres `LISTEN` channel, own in-process queues, own SSE route,
+    payload-free) — the new `app/live/` package can coexist with zero shared state; nothing
+    there needs touching until Phase 2.4. (3) `MatchPoint` table and `LiveMatch.last_seq`
+    were added in 2.0.1 specifically for this phase and confirmed completely unused so far —
+    ready to consume. Auth pattern to reuse for operator endpoints:
+    `Depends(require_operator_or_organiser)` + `ensure_tournament_access`; the public viewer
+    endpoint has no auth, same as `routes_public.py`'s existing SSE route (direct template
+    for the new one).
+  - **Owner decisions resolved** (architecture.md §11 open decision #3, via a few rounds of
+    clarifying questions): default scoring config is `{"points_to_win": 21, "win_by": 2,
+    "cap": 30, "best_of": 3}` (standard badminton) — but every field is independently
+    organiser-overridable **per tournament**, never derived from `category`. `best_of` must
+    be a positive odd number (enforced by schema validation) so a match always has a
+    decisive winner. The owner specifically confirmed the organiser can choose both
+    points-to-win *and* best-of-N per tournament — this isn't a fixed badminton-only rule,
+    just the pre-filled default.
+  - **2.1.0 implemented**: `Tournament.scoring` column (`app/db/models.py`, JSON,
+    `nullable=False`, Python-side default lambda matching the resolved default). New
+    migration (`25673a9d5a19_add_scoring_config_to_tournaments.py`) adds the column with a
+    matching Postgres `server_default` (JSON text literal) so existing rows backfill
+    non-destructively — same additive pattern as every prior migration this rework. New
+    `ScoringConfig` Pydantic schema (`app/schemas/tournament.py`) with `cap >= points_to_win`
+    and `best_of` odd validation; wired into `TournamentBase` (so `TournamentCreate` can set
+    it), `TournamentUpdate` (currently dead/unused code — see caveat below — but kept
+    consistent with the rest of that schema's shape for whenever it's wired up), and
+    `TournamentResponse` (now `scoring: ScoringConfig`, not optional, since the column is
+    never actually NULL).
+  - **Caveat found, not fixed (out of scope for 2.1.0)**: the plan assumed `scoring` would be
+    editable "via the existing `TournamentUpdate` flow" — turned out `TournamentUpdate` is
+    dead code, never wired to a live route (grepped to confirm: defined and exported, but no
+    route uses it as a request body). The real, live update endpoint
+    (`update_tournament_details` / `TournamentDetailsUpdate`) deliberately excludes
+    format/scheduling-adjacent fields by design, and whether a scoring-rule change should be
+    allowed once a tournament is `IN_PROGRESS` is its own decision — deliberately not made
+    here. So **`scoring` is settable at creation only for now**; editing it later is left
+    open until an actual need (likely around 2.1.5, once something reads `scoring` for real
+    validation) forces the decision.
+  - **`create_tournament` route fix needed for the nullable=False column**: can't pass
+    `scoring=None` into the ORM constructor when the organiser omits it — SQLAlchemy treats
+    an explicit `None` as a real value to insert, not "use the column default," which would
+    violate `NOT NULL`. Fixed by only setting `tournament.scoring` after construction, and
+    only when `payload.scoring` was actually provided, letting the column's own Python-side
+    default apply otherwise.
+  - **Verification**: fresh SQLite `upgrade head` clean; fresh local Postgres `upgrade head`
+    → `compare_metadata` 0 diffs (not even the usual 2 pre-existing noise diffs, which only
+    show up against the real Supabase DB specifically, not a brand-new local one) →
+    downgrade/upgrade round trip confirmed the column and its default restore correctly both
+    ways. Full pytest suite 141 passed (the suite's own Postgres schema comes from
+    `Base.metadata.create_all()` each session, not Alembic, so it picked up the new column
+    with no migration needed there — confirmed by briefly, mistakenly trying to run `alembic
+    upgrade head` against that same DB directly, which failed because it has no
+    `alembic_version` row at all; no harm done, `create_all()` resets it every session
+    regardless). A throwaway smoke test (written, run, deleted, not committed) confirmed via
+    the real `POST /tournaments` endpoint: omitting `scoring` returns the default; an
+    explicit `scoring` is echoed back exactly; an even `best_of` and a `cap` below
+    `points_to_win` are both rejected with 422. Applied the migration to the real test
+    Supabase DB and re-diffed: same 2 pre-existing noise diffs only, no new drift.
+  - Committed: `app/db/models.py`, `app/schemas/tournament.py`, `app/api/routes_tournaments.py`,
+    `backend/alembic/versions/25673a9d5a19_*.py`, `PLAN.md`.
+  - Next: 2.1.1 — `app/live/state.py` + `app/live/store.py` (pure in-memory dataclasses +
+    protocol, no DB/async yet, fully unit-testable in isolation). Decide and document where
+    the `InMemoryLiveStore` singleton instance actually lives (likely `app.state.live_store`,
+    set up in `main.py`'s lifespan) before writing `broadcaster.py`/`recovery.py` against it.

@@ -151,6 +151,10 @@ def create_tournament(
         status=models.TournamentStatus.DRAFT,
         organiser_id=current_user.id,
     )
+    if payload.scoring:
+        # Left unset otherwise so the column's own default applies -- an explicit `None`
+        # here would insert NULL and violate the NOT NULL constraint.
+        tournament.scoring = payload.scoring.model_dump(mode="json")
     db.add(tournament)
     db.flush()
 
