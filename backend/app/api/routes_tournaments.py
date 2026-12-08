@@ -28,6 +28,7 @@ from app.services.fixture_engine.generators.team_friendly import TeamFriendlyGen
 from app.services.fixture_engine.generators.flexible_round_robin import FlexibleRoundRobinGenerator
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
+from app.services.match_lookup import current_individual_matches
 from app.services.team_competition import complete_team_tie
 from app.services.team_progression import finalize_team_tie
 from app.services.scheduling_engine.cp_sat_solver import CourtScheduler
@@ -119,30 +120,17 @@ def _derive_schedule_summary(matches: List[models.LegacyMatch], courts: List[mod
     }
 
 
-def _current_individual_matches(tournament: models.Tournament, db: Session) -> list:
-    """Individual (non-team) matches for a tournament, from whichever table currently holds
-    its real data during the Phase 2.0.3 transition: `LegacyMatch` if generated before the
-    cutover (and not regenerated since), else `LiveMatch`. Prefers `LegacyMatch` when both are
-    non-empty rather than guessing from recency, since Phase 2.0.2's one-time backfill left a
-    stale `LiveMatch` copy alongside every pre-cutover tournament's still-current `LegacyMatch`
-    rows -- regenerating (which clears whichever table held the prior data, see
-    generate_tournament_schedule's step 3) is what actually flips a tournament over."""
-    legacy = tournament.matches
-    if legacy:
-        return legacy
-    return db.query(models.LiveMatch).filter(
-        models.LiveMatch.tournament_id == tournament.id,
-        models.LiveMatch.tie_id.is_(None),
-    ).all()
-
-
 def _current_team_games(tournament: models.Tournament, db: Session) -> list:
-    """Same transition policy as `_current_individual_matches`, for team-tie games. Only
-    covers the `_derive_schedule_summary` fallback below -- does NOT fix the per-tie `games`
-    list in TournamentDetailResponse.team_ties, which needs the broader team_competition.py/
-    routes_team_ties.py read-side migration (Phase 2.0.3.4) to display correctly for a
-    tournament scheduled after this cutover. Flagged in PLAN.md as a known, deliberate gap:
-    the real DB has zero team_ties today, so nothing observable breaks from it right now."""
+    """Same Phase 2.0.3 transition policy as match_lookup.current_individual_matches, for
+    team-tie games. Only covers the `_derive_schedule_summary` fallback below -- does NOT fix
+    the per-tie `games` list in TournamentDetailResponse.team_ties. That needs
+    team_competition.py's tie-resolution logic and routes_team_ties.py's score-submission
+    endpoint to move together (the same kind of entry-point/helper entanglement discovered in
+    Phase 2.0.3.3 -- team_competition.py reads AND writes `tie.games`, so retargeting just the
+    reads here while routes_team_ties.py keeps writing to the legacy table would desync them),
+    so it's deliberately still deferred, not picked up by 2.0.3.4 despite that being the
+    original plan. The real DB has zero team_ties today, so nothing observable breaks from it
+    right now."""
     legacy_games = [game for tie in tournament.team_ties for game in tie.games]
     if legacy_games:
         return legacy_games
@@ -233,7 +221,7 @@ def get_tournament(
     # Derive one from the persisted match times so the cost/savings figures still show up.
     # Also self-heals a summary stored before court_bookings was keyed by court ID (it used to
     # be keyed by name, which went stale the moment a court was renamed).
-    current_matches = _current_individual_matches(tournament, db)
+    current_matches = tournament.matches or current_individual_matches(tournament.id, db)
 
     stored_bookings = (tournament.schedule_summary or {}).get("court_bookings") or {}
     court_ids = {c.id for c in tournament.courts}

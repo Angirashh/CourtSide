@@ -1,6 +1,6 @@
 import asyncio
 import time
-from typing import AsyncIterator, Callable, Dict, List, Optional, Tuple, TypeVar
+from typing import AsyncIterator, Callable, Dict, List, Optional, Tuple, TypeVar, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -23,11 +23,13 @@ from app.services.fixture_engine.datatypes import (
     Match as EngineMatch,
     MatchStage as EngineMatchStage,
 )
+from app.schemas.match import MatchResponse
 from app.services.court_queues import build_court_queues
 from app.services.podium import compute_podium
 from app.services.round_labels import build_round_label_fn
 from app.services.standings import StandingsEngine
 from app.services.team_competition import calculate_team_standings
+from app.services.match_lookup import current_individual_matches
 
 router = APIRouter(prefix="/public", tags=["Public Showcase"])
 
@@ -92,13 +94,18 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
     for t in tournaments:
         players_by_id = {p.id: p.name for p in t.players}
         courts_by_id = {c.id: c.name for c in t.courts}
+        # Phase 2.0.3 transition: prefer the eagerly-loaded legacy relationship (already
+        # fetched above, no extra query) if it has rows, else query LiveMatch for this one
+        # tournament specifically -- individual-match status/stage below are compared via
+        # .value, not enum identity, since LegacyMatch/LiveMatch use different Enum classes.
+        current_matches = t.matches or current_individual_matches(t.id, db)
 
         live_matches = []
         team_games = [game for tie in t.team_ties for game in tie.games]
         if t.status == models.TournamentStatus.IN_PROGRESS:
-            round_label = build_round_label_fn(t.matches)
-            for m in t.matches:
-                if m.status != models.MatchStatus.IN_PROGRESS:
+            round_label = build_round_label_fn(current_matches)
+            for m in current_matches:
+                if m.status.value != "IN_PROGRESS":
                     continue
                 live_matches.append(
                     PublicLiveMatch(
@@ -146,14 +153,14 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
                         team_runner_up_name = runner_up.name if runner_up else None
             else:
                 if t.format == models.TournamentFormat.ROUND_ROBIN:
-                    champion_id, runner_up_id = _compute_round_robin_podium(t)
+                    champion_id, runner_up_id = _compute_round_robin_podium(t, current_matches)
                 else:
-                    champion_id, runner_up_id = compute_podium(t.matches)
+                    champion_id, runner_up_id = compute_podium(current_matches)
                 champion_name = players_by_id.get(champion_id) if champion_id else None
                 runner_up_name = players_by_id.get(runner_up_id) if runner_up_id else None
-                team_friendly_result = _compute_team_friendly_result(t)
+                team_friendly_result = _compute_team_friendly_result(t, current_matches)
 
-        scheduled_starts = [m.scheduled_start_time for m in t.matches if m.scheduled_start_time]
+        scheduled_starts = [m.scheduled_start_time for m in current_matches if m.scheduled_start_time]
         scheduled_starts.extend(game.scheduled_start_time for game in team_games if game.scheduled_start_time)
         earliest_match_start_time = min(scheduled_starts) if scheduled_starts else None
 
@@ -180,9 +187,9 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
                 max_players=t.max_players,
                 created_at=t.created_at,
                 live_matches=live_matches,
-                court_queues=build_court_queues(t) if t.status == models.TournamentStatus.IN_PROGRESS else [],
-                matches_completed=len([m for m in t.matches if m.is_completed]) + len([g for g in team_games if g.is_completed]),
-                matches_total=len(t.matches) + len(team_games),
+                court_queues=build_court_queues(t, current_matches) if t.status == models.TournamentStatus.IN_PROGRESS else [],
+                matches_completed=len([m for m in current_matches if m.is_completed]) + len([g for g in team_games if g.is_completed]),
+                matches_total=len(current_matches) + len(team_games),
                 champion_name=team_champion_name if t.tournament_type == models.TournamentType.TEAM else champion_name,
                 runner_up_name=team_runner_up_name if t.tournament_type == models.TournamentType.TEAM else runner_up_name,
                 team_friendly_result=team_friendly_result,
@@ -210,6 +217,11 @@ def get_public_tournament(tournament_id: str, response: Response, db: Session = 
     if not tournament:
         raise HTTPException(status_code=404, detail="Tournament not found")
     response_model = PublicTournamentDetail.model_validate(tournament)
+    # Phase 2.0.3 transition: the auto-populated `matches` field above came off
+    # tournament.matches (the legacy relationship), empty for a tournament scheduled after
+    # the cutover -- override with whichever table actually holds this one's real data.
+    current_matches = tournament.matches or current_individual_matches(tournament_id, db)
+    response_model.matches = [MatchResponse.model_validate(m) for m in current_matches]
     for tie in response_model.team_ties:
         tie_started = any(game.actual_start_time for game in tie.games)
         if tie_started:
@@ -256,7 +268,10 @@ async def stream_tournament_events(tournament_id: str, request: Request):
 # =====================================================================
 # STANDINGS (derived live from persisted matches, not stored)
 # =====================================================================
-def _to_engine_match(m: models.LegacyMatch) -> EngineMatch:
+def _to_engine_match(m: "Union[models.LegacyMatch, models.LiveMatch]") -> EngineMatch:
+    """`m` can be either row type during the Phase 2.0.3 transition -- `.stage.value` (not
+    enum identity) and the `scores`/`player*_id`/`winner_id` shims make this work unchanged
+    for a `LiveMatch` row the same way it already did for `LegacyMatch`."""
     engine_match = EngineMatch(
         id=m.id,
         round_num=m.round_num,
@@ -272,12 +287,15 @@ def _to_engine_match(m: models.LegacyMatch) -> EngineMatch:
     return engine_match
 
 
-def _compute_round_robin_podium(tournament: models.Tournament) -> Tuple[Optional[str], Optional[str]]:
+def _compute_round_robin_podium(
+    tournament: models.Tournament,
+    matches: "List[Union[models.LegacyMatch, models.LiveMatch]]",
+) -> Tuple[Optional[str], Optional[str]]:
     """None until every ROUND_ROBIN-stage match is decided. ROUND_ROBIN has no final match to
     read a winner off of (unlike compute_podium's knockout final) -- the champion is whoever
     tops the standings table, using the same BWF tiebreak order (StandingsEngine) the group
     stage and the /standings endpoint already use."""
-    rr_matches = [m for m in tournament.matches if m.stage == models.MatchStage.ROUND_ROBIN]
+    rr_matches = [m for m in matches if m.stage.value == "ROUND_ROBIN"]
     if not rr_matches or not all(m.is_completed for m in rr_matches):
         return None, None
 
@@ -293,10 +311,13 @@ def _compute_round_robin_podium(tournament: models.Tournament) -> Tuple[Optional
     return champion_id, runner_up_id
 
 
-def _compute_team_friendly_result(tournament: models.Tournament) -> Optional[TeamFriendlyResult]:
+def _compute_team_friendly_result(
+    tournament: models.Tournament,
+    matches: "List[Union[models.LegacyMatch, models.LiveMatch]]",
+) -> Optional[TeamFriendlyResult]:
     """None until every crossover match is decided — mirrors the live detail page's
     "show it the moment it's decided, don't wait for End tournament" behavior."""
-    crossover_matches = [m for m in tournament.matches if m.stage == models.MatchStage.CROSSOVER]
+    crossover_matches = [m for m in matches if m.stage.value == "CROSSOVER"]
     if not crossover_matches or not all(m.is_completed for m in crossover_matches):
         return None
 
@@ -367,7 +388,7 @@ def get_public_standings(tournament_id: str, db: Session = Depends(get_db)):
         for p in tournament.players
         if not p.is_placeholder
     }
-    matches = [_to_engine_match(m) for m in tournament.matches]
+    matches = [_to_engine_match(m) for m in (tournament.matches or current_individual_matches(tournament_id, db))]
 
     if tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:
         swiss_matches = [m for m in matches if m.stage == EngineMatchStage.SWISS]
@@ -442,8 +463,12 @@ def _load_public_hub_stats(db: Session) -> PublicHubStats:
         models.Tournament.status.in_([models.TournamentStatus.DRAFT, models.TournamentStatus.SCHEDULING])
     ).count()
 
-    matches_completed = sum(len([m for m in t.matches if m.is_completed]) for t in live_tournaments)
-    courts_in_use = len({m.court_id for t in live_tournaments for m in t.matches if m.court_id})
+    # Phase 2.0.3 transition: prefer the eagerly-loaded legacy relationship, else query
+    # LiveMatch per tournament -- is_completed/court_id are plain bool/column reads either
+    # way (no enum-identity concern here, unlike stage/status elsewhere in this file).
+    matches_by_tournament = {t.id: t.matches or current_individual_matches(t.id, db) for t in live_tournaments}
+    matches_completed = sum(len([m for m in ms if m.is_completed]) for ms in matches_by_tournament.values())
+    courts_in_use = len({m.court_id for ms in matches_by_tournament.values() for m in ms if m.court_id})
     athletes_in_competition = len({p.id for t in live_tournaments for p in t.players if not p.is_placeholder})
 
     return PublicHubStats(

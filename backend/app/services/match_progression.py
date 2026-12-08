@@ -11,6 +11,7 @@ from app.services.fixture_engine.datatypes import (
 from app.services.fixture_engine.fixture_engine import FixtureEngine
 from app.services.standings import StandingsEngine
 from app.services import athlete_cache
+from app.services.match_lookup import current_individual_matches
 
 
 def scores_to_games(scores: Optional[List[dict]]) -> list:
@@ -448,22 +449,6 @@ def _check_and_transition_swiss(tournament_id: str, current_round: int, db: Sess
         db.flush()
 
 
-def _current_individual_matches(tournament_id: str, db: Session) -> List[models.LiveMatch]:
-    """Same Phase 2.0.3 transition policy as routes_tournaments.py's
-    _current_individual_matches: prefer LegacyMatch (a tournament scheduled before the
-    cutover) if it has rows, else LiveMatch. Duplicated locally rather than imported --
-    importing from routes_tournaments.py here would be a backwards services->api dependency
-    and risks a circular import (that module already imports finalize_athlete_career_stats
-    from this one)."""
-    legacy = db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).all()
-    if legacy:
-        return legacy
-    return db.query(models.LiveMatch).filter(
-        models.LiveMatch.tournament_id == tournament_id,
-        models.LiveMatch.tie_id.is_(None),
-    ).all()
-
-
 def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
     """
     Rolls this tournament's final results into each participant's career Athlete totals.
@@ -474,7 +459,7 @@ def finalize_athlete_career_stats(tournament_id: str, db: Session) -> None:
         models.Entry.tournament_id == tournament_id,
         models.Entry.is_placeholder == False,
     ).all()
-    matches = _current_individual_matches(tournament_id, db)
+    matches = current_individual_matches(tournament_id, db)
     completed_matches = [m for m in matches if m.is_completed]
 
     engine_players = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 99) for p in players]

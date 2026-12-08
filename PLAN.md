@@ -68,12 +68,13 @@ most of the "big rewrite" fear turned out not to apply):
   `side*_source`/`side*_entry1_id`, grown to also include `routes_matches.py` and two
   `routes_players.py` safety guards once verification showed they couldn't stay separate —
   see note below
-- [ ] 2.0.3.4 Remaining read-side consumers: `podium.py`, `court_queues.py`,
-  `athlete_insights.py`, `team_competition.py`'s `tie.games` data access (→ `tie_id` query),
-  `routes_public.py`'s standings/podium computation (`_to_engine_match` boundary) — also
-  finishes the `get_tournament`/`TournamentDetailResponse.team_ties[].games` display gap
-  2.0.3.2 explicitly left open (see note below)
-- [ ] 2.0.3.5 Routes + schemas: `routes_matches.py`, `routes_team_ties.py`,
+- [x] 2.0.3.4 Remaining individual-match read-side consumers: `podium.py`, `court_queues.py`,
+  `round_labels.py`, `routes_public.py` (standings/podium/hub-stats/court-queues), plus
+  `routes_players.py`'s "next match" widget (found mid-step, not in the original file list).
+  Scope *shrank* on `team_competition.py`/`athlete_insights.py` — see note below for why both
+  turned out to still need deferring, the opposite of 2.0.3.3's "scope grew" lesson.
+- [ ] 2.0.3.5 Routes + schemas: `routes_team_ties.py`, `team_competition.py` (now bundled
+  together — see 2.0.3.4's note on why they can't move separately),
   `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch
 - [ ] 2.0.3.6 Cleanup: delete `LegacyMatch`/`LegacyTeamTieGame` once grep confirms nothing
   references them; confirm the app never touches the old `matches`/`team_tie_games` *tables*
@@ -941,10 +942,86 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     migration in this step — purely service/route/test code, nothing applied to or at risk on
     the real Supabase DB.
 
-- Next: Phase 2.0.3.4 — the remaining read-side consumers (`podium.py`, `court_queues.py`,
-  `athlete_insights.py`, `team_competition.py`'s `tie.games` access, and `routes_public.py`'s
-  standings/podium computation). This is what the 2 remaining `xfail` tests are waiting on,
-  and also finishes the `get_tournament`/`team_ties[].games` display gap 2.0.3.2 left open.
-  Worth checking up front whether `podium.py`/`court_queues.py`/`athlete_insights.py` have the
-  same kind of hidden entry-point-vs-helper-function distinction that made 2.0.3.3 bigger than
-  planned, before assuming this one will stay within its original scope either.
+- **2026-12-08, Phase 2.0.3.4 done: `podium.py`/`court_queues.py`/`round_labels.py`/
+  `routes_public.py` retargeted at `LiveMatch`.** Scope moved in *both* directions from the
+  original plan — grew by one file, shrank by two.
+  - **Scope reduction #1, decided before writing any code**: `athlete_insights.py` is
+    untracked WIP from a separate, unrelated feature on this branch (career-stats insights on
+    the athlete profile page) — explicitly left alone all session, same as `routes_athletes.py`/
+    `schemas/athlete.py`. Its only caller, `routes_athletes.py`, isn't itself migrated to
+    `LiveMatch`/`Match` (not in any 2.0.3 sub-step's file list), so the whole
+    `routes_athletes.py`→`athlete_insights.py` chain stays self-consistently on `LegacyMatch` —
+    touching just one side would break it, not fix it. Removed from scope entirely; revisit
+    together with `routes_athletes.py` itself, likely in Phase 3.
+  - **Scope reduction #2, the real lesson of this step — the opposite problem from
+    2.0.3.3's**: `team_competition.py`'s `team_tie_totals`/`complete_team_tie` both *read and
+    write* `tie.games` (`complete_team_tie` directly sets `game.is_completed`/`is_skipped`/
+    `status` in `MAJORITY` completion mode). Its only caller is `routes_team_ties.py`'s score
+    endpoint — not migrated in this step (deferred to 2.0.3.5). Retargeting
+    `team_competition.py`'s *reads* at `LiveMatch` while that route keeps *writing* to
+    `LegacyTeamTieGame` would desync them — the same entry-point/helper entanglement 2.0.3.3
+    found, just discovered by reasoning it through this time instead of hitting it at runtime.
+    Moved `team_competition.py` into 2.0.3.5, to land together with `routes_team_ties.py`.
+    Confirmed via this reasoning that `get_tournament`'s `team_ties[].games` display gap
+    (flagged in 2.0.3.2) genuinely can't be fixed before 2.0.3.5 either — correcting that
+    earlier "2.0.3.4 will finish this" note.
+  - **The real, dangerous finding of this step, caught before writing any fix**: confirmed
+    empirically that `models.LiveMatchStage.KNOCKOUT == models.MatchStage.KNOCKOUT` is
+    `False` — two different plain `enum.Enum` classes never compare equal via `==` even with
+    an identical string value. Every comparison of a `LiveMatch`'s `.stage`/`.status` against
+    the old `MatchStage`/`MatchStatus` enums would have been a **silent** bug: no exception,
+    just always-wrong results (`compute_podium` never finding the final, `build_court_queues`
+    never sorting live matches first). Worse: since several call sites resolve "whichever
+    table has this tournament's real data" (`tournament.matches or
+    current_individual_matches(...)`), the matches a function receives can be **either**
+    `LegacyMatch` or `LiveMatch` depending on the specific tournament — so the fix isn't
+    "use `LiveMatchStage` instead of `MatchStage`", it's comparing every such enum via
+    `.value` (a plain string) everywhere, which works correctly regardless of which class the
+    row's `.stage`/`.status` actually is.
+  - **Consolidated the "which table has this tournament's real data" helper into a new
+    `app/services/match_lookup.py`**, since a third call site (this step) needed the exact
+    logic `match_progression.py` and `routes_tournaments.py` had each separately implemented —
+    both switched to import `current_individual_matches` from there instead.
+  - **`build_court_queues`'s signature changed** from `(tournament)` to `(tournament, matches)`
+    — it has no `db` session to query `LiveMatch` with itself if `tournament.matches` comes
+    back empty, so the caller (`routes_public.py`) resolves the right list once per tournament
+    and passes it in explicitly.
+  - **Found a third affected call site mid-step, not in the original file list**:
+    `routes_players.py`'s `get_my_next_match` (the player profile's "up next" widget) — reads
+    `tournament.matches` and compares against `MatchStatus` the exact same way. Fixed it
+    alongside everything else rather than leaving a fourth known gap; found by grepping the
+    whole app for every remaining `.matches` usage, not just the originally-scoped files.
+  - **Three Pydantic schema fields widened from strict enums to `str`**, same reasoning as
+    2.0.3.2's `MatchResponse.status`/`MatchBase.stage`: `PublicCourtMatch.status`,
+    `NextMatchResponse.status` (both `MatchStatus`→`str`, since a `LiveMatch` can be
+    `PENDING`). `PublicTournamentDetail`/`PublicTournamentSummary` needed no changes — their
+    `matches: List[MatchResponse]` field already inherited the widening from 2.0.3.2.
+  - **Test-suite fallout**: `tests/services/test_court_queues.py` (a whole file not
+    anticipated going in — uses lightweight `SimpleNamespace` mocks rather than real ORM rows,
+    so it needed only the signature-change update, not enum-type changes, since `.value`
+    extraction works identically on any enum). **Un-xfailed both remaining
+    `test_public_round_robin_podium.py` tests** — their dependency was exactly this step;
+    updated their direct-flag-setting shortcuts to the new fields and confirmed both pass for
+    real. **Zero `xfail` markers remain anywhere in the suite** — 141 passed, back to the
+    original total with nothing deferred via a marker.
+  - **Verified well beyond the test suite**: ran a full public-facing lifecycle through the
+    real HTTP API against a scratch Postgres DB — checked `/public/tournaments`,
+    `/public/tournaments/{id}`, `/standings`, and `/stats` *while the tournament was still
+    live* (court queues correctly showing both semis on their courts, `matches_total=3`,
+    `matches_completed=0`), then after the semis (`matches_completed=2`, no champion yet),
+    then after the final. Hit a confusing false alarm here: `champion_name` stayed `None`
+    immediately after scoring the final via three rapid HTTP calls — traced it to
+    `list_public_tournaments`'s existing 5-second TTL cache serving a stale pre-final snapshot
+    across my fast test calls, not a bug in anything touched this step. Confirmed by calling
+    `_load_public_tournaments(db)` directly (bypassing the cache): `champion_name`/
+    `runner_up_name`/`matches_completed` all came back correct immediately. A real reminder
+    that this endpoint's cache needs accounting for in any future test or verification against
+    it, not just this once.
+
+- Next: Phase 2.0.3.5 — routes + the now-bundled `team_competition.py`. Per this step's
+  finding, `team_competition.py` and `routes_team_ties.py` can't move separately (the same
+  read/write entanglement as `match_progression.py`/`routes_matches.py` in 2.0.3.3), so this
+  sub-step now covers: `routes_team_ties.py`, `team_competition.py`, and
+  `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch.
+  Also finishes the long-deferred `get_tournament`/`PublicTournamentDetail`'s
+  `team_ties[].games` display gap, once team-tie games actually read/write `LiveMatch`.

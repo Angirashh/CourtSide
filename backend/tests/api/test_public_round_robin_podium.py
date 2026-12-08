@@ -1,19 +1,10 @@
 import itertools
 
-import pytest
-
 from app.core.security import create_access_token
 from app.db import models
 
 API = "/api/v1"
 _phone_seq = itertools.count(1)
-
-# Phase 2.0.3.2 cut schedule generation over to LiveMatch, but routes_public.py's standings/
-# podium computation still reads the old Match relationship (deferred to Phase 2.0.3.4) --
-# these two tests exercise public standings for a tournament scheduled after the cutover, so
-# they fail until that sub-step lands. strict=True so this marker itself fails loudly (telling
-# us to remove it) the moment 2.0.3.4 actually fixes the underlying read path.
-_XFAIL_REASON = "depends on Phase 2.0.3.4 (routes_public.py standings reading LiveMatch)"
 
 
 def _unique_phone() -> str:
@@ -50,7 +41,6 @@ def _add_player(client, headers, tournament_id, name):
     return resp.json()
 
 
-@pytest.mark.xfail(reason=_XFAIL_REASON, strict=True)
 def test_public_summary_shows_round_robin_champion_once_decided(client, db_session):
     tournament = _create_round_robin_tournament(db_session)
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
@@ -77,9 +67,9 @@ def test_public_summary_shows_round_robin_champion_once_decided(client, db_sessi
     # wins), P2 beats P3 (1 win), P3 wins nothing. Deterministic, no tiebreak needed.
     for m in matches:
         winner = m.player1_id if id_rank[m.player1_id] < id_rank[m.player2_id] else m.player2_id
-        m.winner_id = winner
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
+        m.winner_side = 1 if winner == m.side1_entry1_id else 2
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
     db_session.commit()
 
     resp = client.get(f"{API}/public/tournaments")
@@ -89,7 +79,6 @@ def test_public_summary_shows_round_robin_champion_once_decided(client, db_sessi
     assert entry["runner_up_name"] == "P1"
 
 
-@pytest.mark.xfail(reason=_XFAIL_REASON, strict=True)
 def test_public_summary_round_robin_champion_none_until_all_matches_decided(client, db_session):
     tournament = _create_round_robin_tournament(db_session)
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
@@ -108,9 +97,9 @@ def test_public_summary_round_robin_champion_none_until_all_matches_decided(clie
     matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     # Complete all but one match.
     for m in matches[:-1]:
-        m.winner_id = m.player1_id
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
+        m.winner_side = 1
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
     db_session.commit()
 
     resp = client.get(f"{API}/public/tournaments")

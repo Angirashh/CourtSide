@@ -26,12 +26,12 @@ def tournament(matches, courts=("C1", "C2", "C10")):
 
 def test_courts_without_live_or_upcoming_matches_are_omitted():
     t = tournament([match("a", "C1", LIVE, 9), match("b", "C2", DONE, 9)])
-    assert [q.court_name for q in build_court_queues(t)] == ["Court 1"]
+    assert [q.court_name for q in build_court_queues(t, t.matches)] == ["Court 1"]
 
 
 def test_live_match_takes_the_slot_over_upcoming_and_courts_sort_naturally():
     t = tournament([match("late", "C10", S, 12), match("up", "C2", S, 11), match("live", "C2", LIVE, 13)])
-    queues = build_court_queues(t)
+    queues = build_court_queues(t, t.matches)
     assert [q.court_name for q in queues] == ["Court 2", "Court 10"]
     assert [m.id for m in queues[0].matches] == ["live"]
     assert queues[0].more_upcoming == 1
@@ -39,7 +39,7 @@ def test_live_match_takes_the_slot_over_upcoming_and_courts_sort_naturally():
 
 def test_only_one_match_shown_per_court_next_scheduled_when_none_live():
     t = tournament([match(f"m{i}", "C1", S, 9 + i) for i in range(3)])
-    (q,) = build_court_queues(t)
+    (q,) = build_court_queues(t, t.matches)
     assert [m.id for m in q.matches] == ["m0"]
     assert q.more_upcoming == 2
 
@@ -48,11 +48,12 @@ def test_byes_walkovers_and_unassigned_matches_are_ignored():
     bye, walkover = match("bye", "C1", S, 9), match("wo", "C1", S, 10)
     bye.is_bye, walkover.is_walkover = True, True
     t = tournament([bye, walkover, match("nocourt", None, S, 11)])
-    assert build_court_queues(t) == []
+    assert build_court_queues(t, t.matches) == []
 
 
 def test_placeholder_players_are_flagged():
-    (q,) = build_court_queues(tournament([match("a", "C1", S, 9)]))
+    t = tournament([match("a", "C1", S, 9)])
+    (q,) = build_court_queues(t, t.matches)
     m = q.matches[0]
     assert (m.player1_name, m.player1_is_placeholder) == ("Asha", False)
     assert m.player2_is_placeholder is True

@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Optional, List, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from app.core.phone import normalize_indian_phone
-from app.db.models import MatchStatus, TournamentFormat, TournamentStatus
+from app.db.models import TournamentFormat, TournamentStatus
 from app.schemas.match import MatchResponse
 
 
@@ -126,7 +126,9 @@ class NextMatchResponse(BaseModel):
     match_id: str
     round_label: str
     court_name: Optional[str] = None
-    status: MatchStatus
+    # str, not MatchStatus: a LiveMatch row (Phase 2.0.3) can be PENDING, a 4th value
+    # MatchStatus doesn't have -- see app/db/models.py's LiveMatchStatus.
+    status: str
     scheduled_start_time: Optional[datetime] = None
     opponent_name: str
     opponent_is_placeholder: bool = False

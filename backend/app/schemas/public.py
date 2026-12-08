@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict
-from app.db.models import MatchStatus, RegistrationStatus, TournamentFormat, TournamentStatus, TournamentCategory, TournamentType
+from app.db.models import RegistrationStatus, TournamentFormat, TournamentStatus, TournamentCategory, TournamentType
 from app.schemas.player import PlayerResponse
 from app.schemas.match import MatchResponse
 from app.schemas.tournament import CourtResponse
@@ -28,7 +28,9 @@ class PublicCourtMatch(BaseModel):
     stage: str
     round_num: int
     round_label: str
-    status: MatchStatus
+    # str, not MatchStatus: a LiveMatch row (Phase 2.0.3) can be PENDING, a 4th value
+    # MatchStatus doesn't have -- see app/db/models.py's LiveMatchStatus.
+    status: str
     scheduled_start_time: Optional[datetime] = None
     player1_name: str
     player2_name: str

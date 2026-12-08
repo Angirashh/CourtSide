@@ -26,6 +26,7 @@ from app.schemas.player import (
 )
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import resolve_pending_walkovers
+from app.services.match_lookup import current_individual_matches
 from app.services.round_labels import build_round_label_fn
 
 router = APIRouter(prefix="/tournaments/{tournament_id}/players", tags=["Players"])
@@ -400,10 +401,13 @@ def get_my_next_match(
     if not tournament:
         raise HTTPException(status_code=404, detail="Tournament not found")
 
-    matches = tournament.matches
+    # Phase 2.0.3 transition: whichever table holds this tournament's real data (see
+    # match_lookup.current_individual_matches) -- status compared via .value throughout
+    # below, not enum identity, since LegacyMatch/LiveMatch use different Enum classes.
+    matches = tournament.matches or current_individual_matches(tournament_id, db)
     my_matches = [
         m for m in matches
-        if m.status != models.MatchStatus.COMPLETED
+        if m.status.value != "COMPLETED"
         and my_player.id in (m.player1_id, m.player2_id)
     ]
     if not my_matches:
@@ -411,7 +415,7 @@ def get_my_next_match(
 
     my_matches.sort(
         key=lambda m: (
-            m.status != models.MatchStatus.IN_PROGRESS,
+            m.status.value != "IN_PROGRESS",
             m.scheduled_start_time is None,
             m.scheduled_start_time or datetime.max,
             m.round_num,
@@ -429,7 +433,7 @@ def get_my_next_match(
         match_id=match.id,
         round_label=round_label(match.stage, match.round_num, match.group_id),
         court_name=courts_by_id.get(match.court_id),
-        status=match.status,
+        status=match.status.value,
         scheduled_start_time=match.scheduled_start_time,
         opponent_name=opponent.name if opponent else "TBD",
         opponent_is_placeholder=opponent.is_placeholder if opponent else True,
