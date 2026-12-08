@@ -5,6 +5,7 @@ from typing import List, Union
 from app.db import models
 from app.schemas.public import PublicCourtMatch, PublicCourtQueue
 from app.services.round_labels import build_round_label_fn
+from app.services.team_competition import match_type_value
 
 
 def _natural_key(name: str):
@@ -12,18 +13,24 @@ def _natural_key(name: str):
     return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
 
 
+def _status_value(obj) -> str:
+    return obj.status.value if hasattr(obj.status, "value") else obj.status
+
+
 def build_court_queues(
     tournament: models.Tournament,
     matches: "List[Union[models.LegacyMatch, models.LiveMatch]]",
+    team_games: "List[Union[models.LegacyTeamTieGame, models.LiveMatch]]",
 ) -> List[PublicCourtQueue]:
     """
     Per court: just one match — the one currently on court, or if none, the next
     scheduled one. Courts with nothing live or upcoming are left out entirely.
 
-    `matches` is the caller-resolved individual-match list (Phase 2.0.3 transition: either
-    `LegacyMatch` or `LiveMatch` rows, whichever table holds this tournament's real data) --
-    passed in explicitly rather than read off `tournament.matches` here, since this function
-    has no `db` session to query `LiveMatch` with if that relationship comes back empty.
+    `matches`/`team_games` are the caller-resolved lists (Phase 2.0.3 transition: either the
+    legacy row type or `LiveMatch` rows, whichever table holds this tournament's/tie's real
+    data) -- passed in explicitly rather than read off `tournament.matches`/`tie.games` here,
+    since this function has no `db` session to query `LiveMatch` with if those relationships
+    come back empty.
     """
     players_by_id = {p.id: p for p in tournament.players}
     round_label = build_round_label_fn(matches)
@@ -32,8 +39,9 @@ def build_court_queues(
         player = players_by_id.get(player_id)
         return (player.name, bool(player.is_placeholder)) if player else ("TBD", False)
 
-    # Individual-match status compared via .value, not enum identity -- see
-    # round_labels.py's docstring for why (LegacyMatch/LiveMatch use different Enum classes).
+    # status compared via .value everywhere below, not enum identity -- a game/match can be
+    # either the legacy row type or LiveMatch, and different Enum classes never compare equal
+    # via == even with a matching string value (see round_labels.py's docstring).
     open_matches = [
         m
         for m in matches
@@ -41,12 +49,12 @@ def build_court_queues(
         and not m.is_completed
         and not m.is_bye
         and not m.is_walkover
-        and m.status.value in ("IN_PROGRESS", "SCHEDULED")
+        and _status_value(m) in ("IN_PROGRESS", "SCHEDULED")
     ]
     open_team_games = [
-        game for tie in tournament.team_ties for game in tie.games
+        game for game in team_games
         if game.court_id and not game.is_completed and not game.is_skipped
-        and game.status in (models.MatchStatus.IN_PROGRESS, models.MatchStatus.SCHEDULED)
+        and _status_value(game) in ("IN_PROGRESS", "SCHEDULED")
     ]
 
     queues = []
@@ -60,9 +68,9 @@ def build_court_queues(
         # status compared via .value (see open_matches above); team-game status is still
         # genuinely MatchStatus-typed (TeamTieGame untouched), so that comparison is unaffected.
         on_court.sort(key=lambda m: (m.status.value != "IN_PROGRESS", m.scheduled_start_time or datetime.max))
-        on_team_court.sort(key=lambda game: (game.status != models.MatchStatus.IN_PROGRESS, game.scheduled_start_time or datetime.max))
+        on_team_court.sort(key=lambda game: (_status_value(game) != "IN_PROGRESS", game.scheduled_start_time or datetime.max))
         candidates = [(m.status.value != "IN_PROGRESS", m.scheduled_start_time or datetime.max, "match", m) for m in on_court]
-        candidates.extend((g.status != models.MatchStatus.IN_PROGRESS, g.scheduled_start_time or datetime.max, "team", g) for g in on_team_court)
+        candidates.extend((_status_value(g) != "IN_PROGRESS", g.scheduled_start_time or datetime.max, "team", g) for g in on_team_court)
         candidates.sort(key=lambda item: (item[0], item[1]))
         shown = candidates[:1]
 
@@ -89,7 +97,7 @@ def build_court_queues(
                     round_name = tie.group_id.replace("_", " ")
                 court_matches.append(PublicCourtMatch(
                     id=game.id, stage=tie.stage.value, round_num=tie.round_num,
-                    round_label=f"{round_name} · {game.match_type.title()} {game.order_num}",
+                    round_label=f"{round_name} · {match_type_value(game).title()} {game.order_num}",
                     status=game.status.value, scheduled_start_time=game.scheduled_start_time,
                     player1_name=team1.name if team1 else "TBD",
                     player2_name=team2.name if team2 else "TBD",

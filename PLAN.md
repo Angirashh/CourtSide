@@ -73,9 +73,10 @@ most of the "big rewrite" fear turned out not to apply):
   `routes_players.py`'s "next match" widget (found mid-step, not in the original file list).
   Scope *shrank* on `team_competition.py`/`athlete_insights.py` — see note below for why both
   turned out to still need deferring, the opposite of 2.0.3.3's "scope grew" lesson.
-- [ ] 2.0.3.5 Routes + schemas: `routes_team_ties.py`, `team_competition.py` (now bundled
+- [x] 2.0.3.5 Routes + schemas: `routes_team_ties.py`, `team_competition.py` (now bundled
   together — see 2.0.3.4's note on why they can't move separately),
-  `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch
+  `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch —
+  see note below
 - [ ] 2.0.3.6 Cleanup: delete `LegacyMatch`/`LegacyTeamTieGame` once grep confirms nothing
   references them; confirm the app never touches the old `matches`/`team_tie_games` *tables*
   either (sets up 2.0.4's drop)
@@ -1025,3 +1026,102 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   `routes_courts.py`'s two `is_completed == False` filters + dynamic `row_model` dispatch.
   Also finishes the long-deferred `get_tournament`/`PublicTournamentDetail`'s
   `team_ties[].games` display gap, once team-tie games actually read/write `LiveMatch`.
+
+- **2026-12-08, Phase 2.0.3.5 done: `team_competition.py`/`routes_team_ties.py` retargeted at
+  `LiveMatch`, plus `routes_courts.py`, plus the long-deferred `team_ties[].games` display
+  gap finally closed.**
+  - **`MatchType` enum was missing `MIXED_DOUBLES`** — only had `SINGLES`/`DOUBLES`, but
+    `TeamTieGame.match_type`/`TeamLineupSubmission` genuinely support a third value. Extended
+    the enum and wrote/verified/applied migration `b18f7015dbc8` (widens
+    `ck_live_matches_match_type`/`ck_matches_v2_match_type` from 2 to 3 allowed values,
+    Postgres-only, no-ops on SQLite since the test suite's schema comes from
+    `Base.metadata.create_all()` on current `models.py` already). Fresh SQLite + fresh
+    Postgres `upgrade head`, `compare_metadata` 0 new diffs, downgrade/upgrade round trip,
+    full suite, then applied to the real Supabase DB and re-diffed clean.
+  - **`team_competition.py` rewritten** with dual-type (`LegacyTeamTieGame`/`LiveMatch`)
+    helpers: `current_tie_games(tie, db)` (same "prefer legacy if non-empty" transition
+    policy as `match_lookup.current_individual_matches`), `game_player_ids`/
+    `set_game_player_ids`, `match_type_value` (a bare `MatchType` enum never equals a raw
+    string via `==`, same trap as `LiveMatchStatus`/`MatchStatus` — every match-type string
+    comparison now goes through this), `find_tie_game`, `game_response_dict`,
+    `mark_game_started`, `finalize_game_score`. `team_tie_totals`/`complete_team_tie`/
+    `calculate_team_standings` now take the resolved games list as a parameter instead of
+    reading `tie.games` internally (the latter gained a `db: Session` parameter for its one
+    `current_tie_games` call).
+  - **Added `is_skipped` and `order_num` property shims** to `LiveMatch`/`Match` in
+    `models.py` (aliasing the already-existing `is_no_result` shim and `order_in_tie`
+    respectively) — needed once `team_competition.py`/`court_queues.py` read these names on
+    rows that might be either type. Removed the now-redundant private `_is_skipped()`
+    branching helper from `team_competition.py` once the shim existed on both types.
+  - **`routes_team_ties.py` fully rewritten** to route every read/write through the new
+    helpers: lineup submission, lock/unlock, game start, score submission. `_validate_lineup`
+    now resolves games via `current_tie_games` and compares match type via
+    `match_type_value` instead of raw `game.match_type == "SINGLES"`.
+  - **Closed the long-deferred `team_ties[].games` display gap** (flagged since 2.0.3.2,
+    explicitly left open through 2.0.3.4) in both `get_tournament` (`routes_tournaments.py`)
+    and `get_public_tournament` (`routes_public.py`), now that `team_competition.py` and
+    `routes_team_ties.py` move together. Also deleted `routes_tournaments.py`'s
+    `_current_team_games` helper (a stopgap written during 2.0.3.4 before this step landed)
+    in favour of reusing the `tie_games_by_id` map already built for the same purpose.
+  - **Found a real datetime bug via the E2E smoke test, not by inspection**: `LiveMatch`'s
+    `scheduled_start`/`scheduled_end` are `timestamptz` columns and come back tz-aware from
+    Postgres, while `CourtRescheduleRequest.new_start_time` (and `LegacyMatch`'s plain
+    `DateTime` columns) are naive-but-UTC by this codebase's convention. `reschedule_court`'s
+    `delta = payload.new_start_time - current_start` raised `TypeError: can't subtract
+    offset-naive and offset-aware datetimes` the moment `current_start` came from a
+    `LiveMatch` row. Fixed by stripping `tzinfo` off `current_start` before diffing (the
+    timedelta itself is tz-agnostic, so the delta is correct either way once computed).
+  - **`routes_courts.py` rewritten**: `remove_court`'s two "pending match on this court"
+    checks and `reschedule_court`'s whole movable/conflict-detection flow now resolve rows via
+    `current_individual_matches`/`current_tie_games` instead of querying `LegacyMatch`/
+    `LegacyTeamTieGame` directly, with `.value`-based status comparisons throughout and an
+    `isinstance(row, models.LiveMatch)` branch for which real column name to write when
+    shifting times (`scheduled_start`/`scheduled_end` vs `scheduled_start_time`/
+    `scheduled_end_time` — the latter are read-only property shims on `LiveMatch`, so writing
+    to them directly would raise `AttributeError: can't set attribute`, not silently no-op).
+  - **`court_queues.py`'s remaining team-game branch fixed**: the sort keys and
+    `candidates.extend(...)` line still compared `game.status != models.MatchStatus.
+    IN_PROGRESS` directly (wrong for a `LiveMatch`-backed game, whose `status` is a different
+    enum class that never equals `MatchStatus` members via `==`), and the response
+    construction used `game.match_type.title()` (would crash on a `LiveMatch`'s enum
+    `match_type`, which has no `.title()`). Both fixed via the already-added `_status_value`
+    helper and `match_type_value(game).title()`.
+  - **Fixed a Pydantic serializer warning surfaced by the E2E smoke test**: the display-gap
+    fix in `get_tournament`/`get_public_tournament` was assigning raw `dict`s onto a
+    `TeamTieResponse.games` field typed `List[TeamTieGameResponse]`, which serializes
+    correctly in practice but logs `PydanticSerializationUnexpectedValue` on every call.
+    Fixed by constructing real `TeamTieGameResponse(**game_response_dict(...))` instances
+    instead of raw dicts in both call sites (the dict-based `_safe_tie_response` in
+    `routes_team_ties.py` and the OPERATOR-branch dict response in `get_tournament` were left
+    as-is — those build a plain dict tree via `.model_dump()`, not a live Pydantic model
+    instance, so raw dicts are correct there).
+  - **Verification**: app boots clean; full pytest suite 141 passed throughout. Two throwaway
+    E2E smoke tests written and run against the real scratch Postgres test DB, then deleted
+    (not committed) — this area had almost no existing coverage of the actual mutation
+    lifecycle (existing tests either bypass `routes_team_ties.py` via direct DB writes, or
+    unit-test `_validate_lineup` in isolation):
+    1. `reschedule_court`/`remove_court` against both an individual `LiveMatch` and a
+       `LiveMatch`-backed team-tie game (this is what caught the timezone bug above).
+    2. The full team-tie lifecycle through the real HTTP routes: both captains submit
+       lineups → organiser locks → operator starts/scores game 1 (no clinch yet, 1 of 2 under
+       MAJORITY) → starts/scores game 2 (clinches, `tie.is_completed`/`winner_team_id` set
+       correctly) → confirmed `get_tournament`'s and the public tournament-detail view's
+       `team_ties[].games` show the right lineups/scores → confirmed
+       `calculate_team_standings` credits the winning team.
+  - Committed: `app/db/models.py`, `app/services/team_competition.py`,
+    `app/services/court_queues.py`, `app/api/routes_team_ties.py`,
+    `app/api/routes_tournaments.py`, `app/api/routes_public.py`, `app/api/routes_courts.py`,
+    `tests/services/test_court_queues.py` (updated 5 call sites for `build_court_queues`'s
+    new 3rd `team_games` parameter), `backend/alembic/versions/b18f7015dbc8_*.py`.
+    Deliberately excluded unrelated pre-existing uncommitted work from a parallel feature
+    (`routes_athletes.py`, `schemas/athlete.py`, `athlete_insights.py`,
+    `test_athlete_insights.py`, the frontend player-profile files, `CLAUDE.md`,
+    `docs/architecture.md`).
+
+- Next: Phase 2.0.3.6 — cleanup. Delete `LegacyMatch`/`LegacyTeamTieGame` once a full grep
+  confirms nothing references them (a preliminary grep this step already found zero
+  `models.TeamTieGame` references, i.e. the old unprefixed name, but `LegacyMatch`/
+  `LegacyTeamTieGame` themselves are still very much in use via the transition-policy helpers
+  and need their own dedicated check); confirm the app never touches the old `matches`/
+  `team_tie_games` tables either. Then Phase 2.0.4 (drop old tables, rename `matches_v2` →
+  `matches`).

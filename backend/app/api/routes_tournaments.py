@@ -2,7 +2,7 @@ import math
 import uuid
 import random
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
@@ -16,6 +16,7 @@ from app.schemas.tournament import (
     ScheduleGenerationRequest,
     ScheduleGenerationResponse,
     CourtBookingWindow,
+    TeamTieGameResponse,
 )
 from app.schemas.match import MatchResponse
 from app.services.fixture_engine.datatypes import (
@@ -29,7 +30,7 @@ from app.services.fixture_engine.generators.flexible_round_robin import Flexible
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
 from app.services.match_lookup import current_individual_matches
-from app.services.team_competition import complete_team_tie
+from app.services.team_competition import complete_team_tie, current_tie_games, game_response_dict
 from app.services.team_progression import finalize_team_tie
 from app.services.scheduling_engine.cp_sat_solver import CourtScheduler
 
@@ -52,7 +53,7 @@ def _round_datetime_down_to_grid(dt: datetime, grid_minutes: int = TIME_GRID_MIN
     return dt if remainder == 0 else dt - timedelta(minutes=remainder)
 
 
-def _derive_schedule_summary(matches: List[models.LegacyMatch], courts: List[models.Court]) -> Optional[dict]:
+def _derive_schedule_summary(matches: List[Union[models.LegacyMatch, models.LiveMatch]], courts: List[models.Court]) -> Optional[dict]:
     """
     Reconstructs a cost/savings summary from persisted match times, for tournaments
     scheduled before schedule_summary existed (or if it's ever missing/stale).
@@ -118,26 +119,6 @@ def _derive_schedule_summary(matches: List[models.LegacyMatch], courts: List[mod
         "savings": savings,
         "court_bookings": court_bookings,
     }
-
-
-def _current_team_games(tournament: models.Tournament, db: Session) -> list:
-    """Same Phase 2.0.3 transition policy as match_lookup.current_individual_matches, for
-    team-tie games. Only covers the `_derive_schedule_summary` fallback below -- does NOT fix
-    the per-tie `games` list in TournamentDetailResponse.team_ties. That needs
-    team_competition.py's tie-resolution logic and routes_team_ties.py's score-submission
-    endpoint to move together (the same kind of entry-point/helper entanglement discovered in
-    Phase 2.0.3.3 -- team_competition.py reads AND writes `tie.games`, so retargeting just the
-    reads here while routes_team_ties.py keeps writing to the legacy table would desync them),
-    so it's deliberately still deferred, not picked up by 2.0.3.4 despite that being the
-    original plan. The real DB has zero team_ties today, so nothing observable breaks from it
-    right now."""
-    legacy_games = [game for tie in tournament.team_ties for game in tie.games]
-    if legacy_games:
-        return legacy_games
-    tie_ids = [tie.id for tie in tournament.team_ties]
-    if not tie_ids:
-        return []
-    return db.query(models.LiveMatch).filter(models.LiveMatch.tie_id.in_(tie_ids)).all()
 
 
 # =====================================================================
@@ -223,11 +204,16 @@ def get_tournament(
     # be keyed by name, which went stale the moment a court was renamed).
     current_matches = tournament.matches or current_individual_matches(tournament.id, db)
 
+    # Phase 2.0.3 transition: each tie's real games may be in the legacy `tie.games`
+    # relationship or in `LiveMatch` (via tie_id) -- current_tie_games resolves whichever one
+    # actually holds them, same policy as everywhere else in this rework.
+    tie_games_by_id = {tie.id: current_tie_games(tie, db) for tie in tournament.team_ties}
+
     stored_bookings = (tournament.schedule_summary or {}).get("court_bookings") or {}
     court_ids = {c.id for c in tournament.courts}
     is_stale = stored_bookings and not (set(stored_bookings) & court_ids)
     if tournament.schedule_summary is None or is_stale:
-        scheduled_rows = current_matches or _current_team_games(tournament, db)
+        scheduled_rows = current_matches or [g for games in tie_games_by_id.values() for g in games]
         derived = _derive_schedule_summary(scheduled_rows, tournament.courts)
         if derived:
             tournament.schedule_summary = derived
@@ -235,9 +221,10 @@ def get_tournament(
     if current_user.role == models.UserRole.OPERATOR:
         response = TournamentDetailResponse.model_validate(tournament).model_dump()
         response["matches"] = [MatchResponse.model_validate(m).model_dump() for m in current_matches]
-        for tie in response["team_ties"]:
-            stored_tie = next((row for row in tournament.team_ties if row.id == tie["id"]), None)
-            tie_started = any(game.actual_start_time for game in stored_tie.games) if stored_tie else False
+        for tie_row, tie in zip(tournament.team_ties, response["team_ties"]):
+            games = tie_games_by_id[tie_row.id]
+            tie["games"] = [game_response_dict(game, tie_row) for game in games]
+            tie_started = any(game.actual_start_time for game in games)
             if not tie_started:
                 for game in tie["games"]:
                     game["team1_player_ids"] = None
@@ -245,6 +232,8 @@ def get_tournament(
         return response
     response = TournamentDetailResponse.model_validate(tournament)
     response.matches = [MatchResponse.model_validate(m) for m in current_matches]
+    for tie_row, tie in zip(tournament.team_ties, response.team_ties):
+        tie.games = [TeamTieGameResponse(**game_response_dict(game, tie_row)) for game in tie_games_by_id[tie_row.id]]
     return response
 
 

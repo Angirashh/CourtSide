@@ -124,6 +124,8 @@ class MatchResultType(enum.Enum):
 class MatchType(enum.Enum):
     SINGLES = "SINGLES"
     DOUBLES = "DOUBLES"
+    # Team ties only -- an individual-tournament LiveMatch row is never MIXED_DOUBLES.
+    MIXED_DOUBLES = "MIXED_DOUBLES"
 
 
 class RegistrationStatus(str, enum.Enum):
@@ -653,7 +655,8 @@ class LiveMatch(Base):
             return self.side2_entry1_id
         return None
 
-    # Old column-name aliases (MatchResponse/TeamTieGameResponse still use the "_time" suffix)
+    # Old column-name aliases (MatchResponse/TeamTieGameResponse still use the "_time" suffix,
+    # and TeamTieGame's order_num -- routes_team_ties.py reads both names pervasively)
     @property
     def scheduled_start_time(self):
         return self.scheduled_start
@@ -665,6 +668,17 @@ class LiveMatch(Base):
     @property
     def actual_start_time(self):
         return self.actual_start
+
+    @property
+    def order_num(self):
+        return self.order_in_tie
+
+    @property
+    def is_skipped(self):
+        # TeamTieGame's name for the same NO_RESULT signal is_no_result already shims for
+        # individual matches -- a team game skipped because the tie was already clinched is
+        # the identical underlying state, just asked about through the team-game vocabulary.
+        return self.is_no_result
 
     @property
     def actual_end_time(self):
@@ -780,3 +794,11 @@ class Match(Base):
     @property
     def actual_end_time(self):
         return self.actual_end
+
+    @property
+    def order_num(self):
+        return self.order_in_tie
+
+    @property
+    def is_skipped(self):
+        return self.is_no_result

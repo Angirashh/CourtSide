@@ -24,11 +24,12 @@ from app.services.fixture_engine.datatypes import (
     MatchStage as EngineMatchStage,
 )
 from app.schemas.match import MatchResponse
+from app.schemas.tournament import TeamTieGameResponse
 from app.services.court_queues import build_court_queues
 from app.services.podium import compute_podium
 from app.services.round_labels import build_round_label_fn
 from app.services.standings import StandingsEngine
-from app.services.team_competition import calculate_team_standings
+from app.services.team_competition import calculate_team_standings, current_tie_games, game_response_dict, match_type_value
 from app.services.match_lookup import current_individual_matches
 
 router = APIRouter(prefix="/public", tags=["Public Showcase"])
@@ -101,7 +102,12 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
         current_matches = t.matches or current_individual_matches(t.id, db)
 
         live_matches = []
-        team_games = [game for tie in t.team_ties for game in tie.games]
+        # Same Phase 2.0.3 transition policy, per tie this time: team_tie_games were folded
+        # into LiveMatch via tie_id (Phase 2.0.2b/2.0.3.5), so a tie's real games may be in
+        # the legacy `tie.games` relationship or in LiveMatch depending on when it was
+        # (re)generated -- current_tie_games resolves whichever one actually holds them.
+        team_games_by_tie = {tie.id: current_tie_games(tie, db) for tie in t.team_ties}
+        team_games = [game for games in team_games_by_tie.values() for game in games]
         if t.status == models.TournamentStatus.IN_PROGRESS:
             round_label = build_round_label_fn(current_matches)
             for m in current_matches:
@@ -120,13 +126,14 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
                 )
             team_map = {team.id: team.name for team in t.teams}
             for tie in t.team_ties:
-                for game in tie.games:
-                    if game.status != models.MatchStatus.IN_PROGRESS:
+                for game in team_games_by_tie[tie.id]:
+                    game_status = game.status.value if hasattr(game.status, "value") else game.status
+                    if game_status != "IN_PROGRESS":
                         continue
                     stage_label = tie.group_id.replace("_", " ") if tie.group_id else tie.stage.value.title()
                     live_matches.append(PublicLiveMatch(
                         id=game.id, stage=tie.stage.value, round_num=tie.round_num,
-                        round_label=f"{stage_label} · {game.match_type.title()} {game.order_num}",
+                        round_label=f"{stage_label} · {match_type_value(game).title()} {game.order_num}",
                         court_name=courts_by_id.get(game.court_id),
                         player1_name=team_map.get(tie.team1_id, "TBD"),
                         player2_name=team_map.get(tie.team2_id, "TBD"),
@@ -187,7 +194,7 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
                 max_players=t.max_players,
                 created_at=t.created_at,
                 live_matches=live_matches,
-                court_queues=build_court_queues(t, current_matches) if t.status == models.TournamentStatus.IN_PROGRESS else [],
+                court_queues=build_court_queues(t, current_matches, team_games) if t.status == models.TournamentStatus.IN_PROGRESS else [],
                 matches_completed=len([m for m in current_matches if m.is_completed]) + len([g for g in team_games if g.is_completed]),
                 matches_total=len(current_matches) + len(team_games),
                 champion_name=team_champion_name if t.tournament_type == models.TournamentType.TEAM else champion_name,
@@ -217,13 +224,16 @@ def get_public_tournament(tournament_id: str, response: Response, db: Session = 
     if not tournament:
         raise HTTPException(status_code=404, detail="Tournament not found")
     response_model = PublicTournamentDetail.model_validate(tournament)
-    # Phase 2.0.3 transition: the auto-populated `matches` field above came off
-    # tournament.matches (the legacy relationship), empty for a tournament scheduled after
-    # the cutover -- override with whichever table actually holds this one's real data.
+    # Phase 2.0.3 transition: the auto-populated `matches`/`team_ties[].games` fields above
+    # came off tournament.matches/tie.games (the legacy relationships), empty for a
+    # tournament/tie scheduled after the cutover -- override both with whichever table
+    # actually holds the real data, same policy as everywhere else in this rework.
     current_matches = tournament.matches or current_individual_matches(tournament_id, db)
     response_model.matches = [MatchResponse.model_validate(m) for m in current_matches]
-    for tie in response_model.team_ties:
-        tie_started = any(game.actual_start_time for game in tie.games)
+    for tie_row, tie in zip(tournament.team_ties, response_model.team_ties):
+        games = current_tie_games(tie_row, db)
+        tie.games = [TeamTieGameResponse(**game_response_dict(game, tie_row)) for game in games]
+        tie_started = any(game.actual_start_time for game in games)
         if tie_started:
             continue
         for game in tie.games:
@@ -433,7 +443,7 @@ def get_public_team_standings(tournament_id: str, db: Session = Depends(get_db))
     for group_id, ties in groups.items():
         ids = {team_id for tie in ties for team_id in (tie.team1_id, tie.team2_id) if team_id and not team_id.startswith("TBD")}
         teams = [team for team in tournament.teams if team.id in ids]
-        rows = calculate_team_standings(teams, ties, swiss=is_swiss)
+        rows = calculate_team_standings(teams, ties, db, swiss=is_swiss)
         result[group_id] = [PublicTeamStandingRow(
             rank=row.rank, team_id=row.team_id, team_name=row.team_name,
             matches_played=row.matches_played, matches_won=row.matches_won,
