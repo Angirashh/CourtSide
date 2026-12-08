@@ -88,8 +88,9 @@ most of the "big rewrite" fear turned out not to apply):
 decision #3):
 - [x] 2.1.0 Schema: `tournaments.scoring` JSONB config (organiser-overridable per tournament,
   not per-category) — unblocks every later sub-step's validation logic — see note below
-- [ ] 2.1.1 `app/live/state.py` + `app/live/store.py`: `LiveMatchState`/`TournamentLiveState`
-  dataclasses, `LiveStore` protocol + `InMemoryLiveStore` — pure Python, no DB/async
+- [x] 2.1.1 `app/live/state.py` + `app/live/store.py`: `LiveMatchState`/`TournamentLiveState`
+  dataclasses, `LiveStore` protocol + `InMemoryLiveStore` — pure Python, no DB/async — see
+  note below
 - [ ] 2.1.2 `app/live/broadcaster.py`: `Broadcaster` protocol + `InMemoryBroadcaster`,
   mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern
 - [ ] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
@@ -1259,3 +1260,48 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     protocol, no DB/async yet, fully unit-testable in isolation). Decide and document where
     the `InMemoryLiveStore` singleton instance actually lives (likely `app.state.live_store`,
     set up in `main.py`'s lifespan) before writing `broadcaster.py`/`recovery.py` against it.
+
+- **2026-12-08, Phase 2.1.1 done: `app/live/state.py` + `app/live/store.py`.**
+  - New package `app/live/` (no `__init__.py`, matching this codebase's existing
+    namespace-package convention — `app/services/` has none either). Mirrored with
+    `tests/live/`.
+  - `state.py`: `LiveMatchState` dataclass (`id`, `tournament_id`, `status` — plain string,
+    not an enum class, since this state serializes straight into SSE/recovery payloads and
+    never needs enum-identity comparisons — `court_id`/`court_name`, `side1_name`/
+    `side2_name`, `game_no`, `s1`/`s2`, `games` list in the same `{"g","s1","s2","winner"}`
+    shape `LiveMatch.games`/`scores_to_games` already use, and `seq`). Added
+    `to_delta_dict()`, the exact shape architecture.md §6.5's delta/snapshot messages carry —
+    deliberately excludes `seq`/`tournament_id` (operator/internal-only, never broadcast).
+    `TournamentLiveState`: `matches` dict, `version` int, `dirty` set — exactly the three
+    things the 500ms flush loop (2.1.2) needs per tournament.
+  - `store.py`: `LiveStore` as a `typing.Protocol` (so a Redis-backed implementation can
+    swap in later per architecture.md §6.1, with zero caller changes) + `InMemoryLiveStore`,
+    the only implementation today. Every method is synchronous on purpose, even though every
+    caller will be async route handlers/the flush loop — plain dict/set mutation never
+    yields control mid-operation, so there's no race window, the same reasoning
+    `live_listener.py`'s `_subscribers` dict already relies on; documented this explicitly in
+    both files' docstrings so a future `async def` "fix" doesn't get added by mistake.
+  - **Design decision made while implementing** (not pre-specified in the plan): `get_match`
+    needed a way to find a match without the caller already knowing its tournament — added a
+    flat `match_id -> tournament_id` index (`_match_tournament`) kept in sync by
+    `upsert_match`/`remove_tournament`, rather than linearly scanning every tournament's
+    `matches` dict. At this app's scale (a handful of concurrently live tournaments) a scan
+    would've been fine too, but the index is just as simple and avoids relying on "it's a
+    small number" staying true.
+  - **Not yet decided** (deferred to 2.1.2, once there's an actual caller to decide it
+    against): where the single `InMemoryLiveStore` instance actually lives at runtime
+    (`app.state.live_store`, set up in `main.py`'s lifespan, is still the leading option from
+    2.1.0's note, but nothing forced the decision yet since nothing calls this module from
+    outside tests).
+  - **Verification**: app boots clean; 13 new unit tests in `tests/live/` (state's
+    `to_delta_dict`/defaults, store's upsert/get/dirty-drain/list-dirty-tournaments/
+    remove-tournament, including edge cases — draining twice without a new mark, marking a
+    match that was never upserted, removing one tournament doesn't touch another's matches)
+    all passing in isolation, no DB/fixtures needed. Full suite 154 passed (141 prior + 13
+    new).
+  - Committed: `app/live/state.py`, `app/live/store.py`, `tests/live/test_state.py`,
+    `tests/live/test_store.py`, `PLAN.md`.
+  - Next: 2.1.2 — `app/live/broadcaster.py` (`Broadcaster` protocol + `InMemoryBroadcaster`,
+    mirroring `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern). This
+    is also the natural point to resolve where the `InMemoryLiveStore` singleton lives, since
+    the broadcaster and the store will likely be constructed together.
