@@ -103,8 +103,8 @@ decision #3):
 - [x] 2.1.5b `app/live/routes.py` Operator API, decisive actions: `games/{n}/complete`
   (validates against `tournaments.scoring`)/`walkover`/`no-result` — these write durably and
   trigger knockout/group/Swiss progression, unlike 2.1.5a's three — see note below
-- [ ] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
-  loop
+- [x] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
+  loop — see note below
 - [ ] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
   flush tasks; full E2E smoke test of the whole live-scoring flow
 - [ ] 2.1.8 `PATCH /matches/{id}/score` organiser-correction update to also patch a live
@@ -1628,3 +1628,68 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     nothing has read from `broadcaster.py` (2.1.2) at all yet, so this is also where that
     finally gets a real caller. Then 2.1.7: wiring recovery-on-startup and the two
     background tasks (flush loop, point-buffer flush) into `main.py`'s lifespan.
+
+- **2026-12-09, Phase 2.1.6 done: `app/live/routes.py`'s Viewer API (`GET .../snapshot`,
+  `GET .../stream`) and the 500ms delta-flush loop.**
+  - **`_build_snapshot(tournament_id, db)`**: the one function both `GET .../snapshot` and
+    `GET .../stream`'s first event use, so they can never drift apart in shape. Returns
+    `{"type": "snapshot", "version", "matches": [...to_delta_dict()], "courts": [...],
+    "standings": []}`. Reuses `get_or_recover_match` per match (not a bulk query) so a
+    match not yet in the store self-heals the same way the operator API's `GET` already
+    does.
+  - **Deliberate design choice, not an oversight**: the viewer API does NOT apply the
+    operator API's `tie_id IS NULL` filter — a viewer should see whatever's genuinely live
+    for the tournament, including team-tie games (which `recovery.py`'s bulk startup pass
+    already recovers uniformly, per 2.1.4's own design). A team-tie game just never gets
+    *updated* after that, since no operator route touches it yet (2.1.5's explicit
+    deferral) — showing its accurate last-known state is still better than hiding it
+    entirely from a team tournament's viewers.
+  - **`standings: []` is a deliberate placeholder, not a bug**: architecture.md §6.5 lists
+    "live standings" as part of the snapshot, but computing correct *partial* standings for
+    GROUP/SWISS/ROUND_ROBIN formats from in-progress matches is a separate, non-trivial
+    feature on top of the existing `StandingsEngine` (built for *completed* matches only,
+    never designed for this). The key exists so callers can rely on its presence; left
+    empty rather than guessing at a shape nothing has actually asked for yet (no frontend
+    work has started on this).
+  - **`GET .../stream` mirrors `routes_public.py::stream_tournament_events`'s exact shape**
+    (subscribe → first event → loop with a disconnect check and a timeout-based keep-alive
+    → unsubscribe in `finally`), with real `snapshot`/`delta` payloads instead of a bare
+    wake-up ping, and architecture.md's 15s ping interval (vs. that route's 20s) and
+    `Cache-Control`/`X-Accel-Buffering` headers (copied verbatim — they matter for real
+    deployment, disabling proxy buffering of the stream, not just cosmetic).
+  - **A real tooling blocker found and worked around, not guessed past**: tried to test
+    `GET .../stream`'s actual SSE body via `TestClient`'s `.stream()` context manager and it
+    hung indefinitely — confirmed this wasn't just slow by adding an explicit per-call
+    `httpx` timeout, which *still* didn't bound it (`timeout 15` at the shell level had to
+    kill the process). This matches why `routes_public.py`'s own, already-shipped SSE route
+    has zero test coverage in this codebase either — not a new problem, a pre-existing,
+    now-confirmed one. Scoped testing accordingly: the 404 path (returns before the
+    generator is ever entered, confirmed safe) is tested directly; the actual streaming
+    body is not, and its building blocks (`_build_snapshot`, the broadcaster's
+    subscribe/publish/unsubscribe — already tested in 2.1.2 — and the flush loop's
+    synchronous core) are each verified independently instead, plus one manual,
+    uncommitted `asyncio.run` smoke check of the full async `run_delta_flush_loop` wrapper
+    (create the task, let it tick, cancel it, confirm the queue got the right message) to
+    cover the one piece those unit tests don't reach.
+  - **`run_delta_flush_loop`/`_flush_dirty_tournaments`**: split into an `async` outer loop
+    (sleeps, calls the sync core, logs-and-retries on failure — mirroring
+    `point_buffer.run_periodic_flush()`'s exact resilience shape) and a plain synchronous
+    inner function that does the real work (drain dirty matches, bump `version`, publish a
+    delta) — split specifically so the inner function is unit-testable on demand, without
+    needing to actually wait on a real 500ms sleep or any async test infrastructure at all
+    (this project has no `pytest-asyncio`/async test support configured).
+  - **Verification**: app boots clean; all 8 live routes (6 from 2.1.5 + 2 new) confirmed in
+    the OpenAPI schema. 12 new tests in `tests/live/test_viewer_routes.py` — `_build_snapshot`
+    for an unknown tournament/empty tournament/one with matches and courts/version reflecting
+    the store/team-tie games included; `GET .../snapshot` happy path, 404, no-auth-required;
+    `GET .../stream`'s 404 path; `_flush_dirty_tournaments` no-op when nothing's dirty,
+    bumping version and publishing exactly the right delta (and draining so a second flush
+    publishes nothing new), and handling two tournaments independently. Full suite 225 passed
+    (213 prior + 12 new).
+  - Committed: `app/live/routes.py`, `tests/live/test_viewer_routes.py`, `PLAN.md`.
+  - Next: 2.1.7 — wire `recovery.rebuild_state_on_startup` and the two background tasks
+    (`run_delta_flush_loop`, `point_buffer.run_periodic_flush`) into `main.py`'s lifespan,
+    following the exact `create_task`/cancel-and-await pattern already used for
+    `listener_task`. Router mounting is already done (2.1.5a), so this sub-step is pure
+    startup/shutdown wiring plus a final full end-to-end smoke test of the whole live-
+    scoring flow running for real inside the app's own lifespan, not just unit-level pieces.

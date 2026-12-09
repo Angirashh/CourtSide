@@ -1,27 +1,35 @@
-"""Phase 2.1's live-scoring operator API. See docs/architecture.md S:6.2.
+"""Phase 2.1's live-scoring API. See docs/architecture.md S:6.2/S:6.5.
 
-This sub-step (2.1.5a) covers the three non-decisive operator actions: viewing a match's
-current state, starting it, and tapping points. The decisive actions --
-`games/{n}/complete`, `walkover`, `no-result`, which write durably and trigger knockout/
-group/Swiss progression -- are 2.1.5b, not yet built.
+Two halves: the operator API (2.1.5a/b -- `GET`/`start`/`PUT .../score`/
+`games/{n}/complete`/`walkover`/`no-result`) and the viewer API (2.1.6 --
+`GET .../snapshot`/`GET .../stream`, plus the 500ms delta-flush loop that's what actually
+turns a dirty match into something a subscribed viewer receives).
 
-Scoped to individual matches only (`tie_id IS NULL`) for now, same exclusion
-`routes_matches.py::list_tournament_matches` already applies when a `LiveMatch` query needs
-to skip folded-in team-tie games. Team-tie games have their own, considerably richer
-preconditions in `team_competition.py`/`routes_team_ties.py` (locked lineups, configured play
-order, eligible-player checks) that this engine doesn't replicate yet -- deliberately deferred
-rather than silently half-implemented; which of the two paths should own team-game scoring
-long-term is an open question for a later sub-step, not decided here.
+The operator API is scoped to individual matches only (`tie_id IS NULL`) for now, same
+exclusion `routes_matches.py::list_tournament_matches` already applies when a `LiveMatch`
+query needs to skip folded-in team-tie games. Team-tie games have their own, considerably
+richer preconditions in `team_competition.py`/`routes_team_ties.py` (locked lineups,
+configured play order, eligible-player checks) that this engine doesn't replicate yet --
+deliberately deferred rather than silently half-implemented; which of the two paths should
+own team-game scoring long-term is an open question for a later sub-step, not decided here.
+The viewer API does NOT apply this same filter -- see `_build_snapshot`'s docstring for why.
 """
+import asyncio
+import json
+import logging
 from datetime import datetime, timezone
+from typing import AsyncIterator, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, ensure_tournament_access, get_db, require_operator_or_organiser, require_organiser
 from app.db import models
 from app.live import registry
+from app.live.broadcaster import Broadcaster
 from app.live.recovery import build_match_state, get_or_recover_match
+from app.live.store import LiveStore
 from app.live.schemas import (
     GameCompletePayload,
     LiveMatchStateResponse,
@@ -295,3 +303,141 @@ def no_result_live_match(
     state = build_match_state(match, latest_point=None)
     registry.store.upsert_match(state)
     return state.to_operator_dict()
+
+
+# =====================================================================
+# VIEWER API (architecture.md S:6.5)
+# =====================================================================
+logger = logging.getLogger(__name__)
+
+
+def _build_snapshot(tournament_id: str, db: Session) -> Optional[dict]:
+    """The full live state for one tournament: every current `LiveMatch` (names inline),
+    its courts, and `version`. Shared by both `GET .../snapshot` and `GET .../stream`'s
+    first event, so they can never drift apart in shape.
+
+    Deliberately does NOT apply the operator API's `tie_id IS NULL` filter -- a viewer
+    should see whatever's genuinely live for the tournament, and `recovery.py`'s bulk
+    startup pass already recovers team-tie games into the store uniformly alongside
+    individual matches (team-tie games just never get *updated* yet, since no operator
+    route touches them -- see this module's docstring). Excluding them here would just mean
+    a viewer sees nothing at all for a team tournament rather than a static-but-accurate
+    last-known state, which is worse.
+    """
+    tournament = db.query(models.Tournament).filter(models.Tournament.id == tournament_id).first()
+    if tournament is None:
+        return None
+
+    match_ids = [
+        row[0] for row in db.query(models.LiveMatch.id).filter(
+            models.LiveMatch.tournament_id == tournament_id
+        ).all()
+    ]
+    matches = [get_or_recover_match(match_id, registry.store, db) for match_id in match_ids]
+
+    tournament_state = registry.store.get_tournament(tournament_id)
+    version = tournament_state.version if tournament_state is not None else 0
+
+    return {
+        "type": "snapshot",
+        "version": version,
+        "matches": [m.to_delta_dict() for m in matches if m is not None],
+        "courts": [{"id": court.id, "name": court.name} for court in tournament.courts],
+        # Live, partial-tournament standings (architecture.md S:6.5's "live standings") are
+        # deliberately deferred -- computing them correctly for GROUP/SWISS/ROUND_ROBIN
+        # formats from in-progress matches is a separate, non-trivial feature on top of the
+        # existing StandingsEngine (built for *completed* matches), not yet designed. The key
+        # exists so callers can rely on its presence; it's empty until that's built.
+        "standings": [],
+    }
+
+
+@router.get("/tournaments/{tournament_id}/snapshot")
+def get_live_tournament_snapshot(tournament_id: str, db: Session = Depends(get_db)):
+    """No auth -- a spectator-facing read, same as `routes_public.py`'s existing endpoints."""
+    snapshot = _build_snapshot(tournament_id, db)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    return snapshot
+
+
+@router.get("/tournaments/{tournament_id}/stream")
+async def stream_live_tournament(tournament_id: str, request: Request, db: Session = Depends(get_db)):
+    """Server-Sent Events: first event is a full `snapshot`, then `delta` events as the
+    500ms flush loop (`run_delta_flush_loop`, below) publishes them. Mirrors
+    `routes_public.py::stream_tournament_events`'s exact shape (subscribe -> loop with a
+    disconnect check and a timeout-based keep-alive -> unsubscribe in `finally`), just with
+    real payloads instead of a bare wake-up ping, and architecture.md S:6.5's 15s ping
+    interval rather than that route's 20s.
+
+    Building the initial snapshot here, synchronously, with the route's own injected `db`
+    session, does briefly block the event loop -- acceptable at this app's stated scale
+    (architecture.md S:6.6: a single small server, connections trickling in rather than
+    arriving all at once), not something to engineer around prematurely.
+    """
+    snapshot = _build_snapshot(tournament_id, db)
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+
+    queue = registry.broadcaster.subscribe(tournament_id)
+
+    async def event_stream() -> AsyncIterator[str]:
+        try:
+            yield f"event: snapshot\ndata: {json.dumps(snapshot)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    message = await asyncio.wait_for(queue.get(), timeout=15)
+                    yield f"event: delta\ndata: {json.dumps(message)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            registry.broadcaster.unsubscribe(tournament_id, queue)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def run_delta_flush_loop(
+    store: Optional[LiveStore] = None,
+    broadcaster: Optional[Broadcaster] = None,
+    interval_seconds: float = 0.5,
+) -> None:
+    """Long-lived background task (started from `main.py`'s lifespan, 2.1.7): every 500ms
+    (architecture.md S:6.4), for each tournament with dirty matches, bumps its `version` and
+    broadcasts a delta of just the changed matches. Without this, `PUT /score`/
+    `games/{n}/complete` marking a match dirty (`store.mark_dirty`) has nowhere to go --
+    nothing else ever reads that flag. Mirrors `point_buffer.run_periodic_flush()`'s shape:
+    a failed tick is logged and retried next cycle, not left to crash the loop.
+
+    `store`/`broadcaster` default to the real singletons (`registry.store`/
+    `registry.broadcaster`) when omitted; tests pass their own so this is driven on demand
+    rather than needing the real 500ms wall-clock wait."""
+    store = store if store is not None else registry.store
+    broadcaster = broadcaster if broadcaster is not None else registry.broadcaster
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            _flush_dirty_tournaments(store, broadcaster)
+        except Exception:
+            logger.exception("Live delta flush failed, will retry next cycle.")
+
+
+def _flush_dirty_tournaments(store: LiveStore, broadcaster: Broadcaster) -> None:
+    for tournament_id in store.list_dirty_tournaments():
+        dirty_matches = store.drain_dirty(tournament_id)
+        if not dirty_matches:
+            continue
+        tournament_state = store.get_tournament(tournament_id)
+        if tournament_state is None:
+            continue
+        tournament_state.version += 1
+        broadcaster.publish(tournament_id, {
+            "type": "delta",
+            "version": tournament_state.version,
+            "matches": [m.to_delta_dict() for m in dirty_matches],
+        })
