@@ -98,10 +98,11 @@ decision #3):
   5s/game-end/shutdown — see note below
 - [x] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
   latest `match_points` row per match — see note below
-- [ ] 2.1.5 `app/live/routes.py` Operator API (§6.2): `GET`/`start`/`PUT .../score`
-  (seq-check)/`games/{n}/complete` (validates against `tournaments.scoring`, now that 2.1.0
-  exists)/`walkover`/`no-result` — likely needs `match_progression.py`'s progression logic
-  extracted so both the old one-shot endpoint and this new path can call it
+- [x] 2.1.5a `app/live/routes.py` Operator API, non-decisive actions: `GET`/`start`/
+  `PUT .../score` (seq-check) — split from 2.1.5b, see note below
+- [ ] 2.1.5b `app/live/routes.py` Operator API, decisive actions: `games/{n}/complete`
+  (validates against `tournaments.scoring`)/`walkover`/`no-result` — these write durably and
+  trigger knockout/group/Swiss progression, unlike 2.1.5a's three
 - [ ] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
   loop
 - [ ] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
@@ -1453,3 +1454,100 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     extracting so both the old one-shot endpoint and this new path can call it — the biggest,
     most logic-heavy sub-step in this phase so far; may need splitting further once scoped in
     detail.
+
+- **2026-12-09, Phase 2.1.5a done: `app/live/routes.py`'s three non-decisive operator
+  actions (`GET`/`start`/`PUT .../score`); split from 2.1.5b.**
+  - **Split decided while scoping, not asked about first** — consistent with this plan's own
+    "may need splitting further" flag and the established precedent (2.0.3.4/2.0.3.5's
+    scope changes) of making this kind of call and documenting it rather than stopping to
+    ask. `GET`/`start`/`PUT .../score` need no progression logic, no scoring-config
+    validation beyond a simple cap check, and no durable-transaction-plus-propagation
+    design — a genuinely smaller, lower-risk slice than `games/{n}/complete`/`walkover`/
+    `no-result`, which write durably and trigger knockout/group/Swiss progression. Those
+    three are now 2.1.5b.
+  - **The singleton-wiring question (open since 2.1.1) is finally resolved**: new
+    `app/live/registry.py` — a module-level `store`/`broadcaster`/`point_buffer`, each
+    constructed once at import time, mirroring `live_listener.py`'s own module-level
+    `_subscribers` pattern (the only existing precedent for this kind of shared state;
+    `app.state` was confirmed via grep to be unused anywhere in this codebase, so this
+    matches the existing convention rather than introducing a new one). `routes.py` imports
+    `registry` and calls `registry.store.*`/`registry.point_buffer.*` directly.
+  - **Scoped to individual matches only (`tie_id IS NULL`) for this sub-step and likely
+    2.1.5b too** — a deliberate, explicit deferral, not an oversight. Team-tie games have
+    considerably richer start/score preconditions already encoded in
+    `team_competition.py`/`routes_team_ties.py` (locked lineups, configured play order,
+    eligible-player checks) that this new engine doesn't replicate. Which of the two paths
+    should eventually own team-game live scoring is flagged as an open question for a later
+    sub-step, not decided here — silently half-implementing it would be worse than naming
+    the gap.
+  - **New `app/live/schemas.py`** (not `app/schemas/`, since `app/live/` is a deliberately
+    self-contained package per architecture.md's own file list — its routes live outside
+    `app/api/`, so its schemas stay out of `app/schemas/` too): `StartLiveMatchPayload`,
+    `ScoreUpdatePayload`, `ScoreUpdateResponse`, `LiveMatchStateResponse`. Added
+    `LiveMatchState.to_operator_dict()` alongside the existing `to_delta_dict()` (2.1.1) — the
+    same viewer-facing shape plus `seq`, which only an operator's client needs.
+  - **`recovery.py` gained a new public function and one rename**: `get_or_recover_match
+    (match_id, store, db)` — prefers the in-memory store, falls back to rebuilding from the
+    database (and warms the store with the result) for a single match, the same policy as
+    `rebuild_state_on_startup` scoped to one match; used by `GET`/`PUT .../score` so a match
+    works correctly even before any bulk startup recovery has run for its tournament.
+    `_build_match_state` renamed to public `build_match_state`, since `routes.py` now needs
+    it directly too (for the reason below).
+  - **Found and fixed a real caching bug before it shipped, not after**: `start`'s first
+    draft used `get_or_recover_match` to build its response, which prefers the in-memory
+    store if an entry already exists there. But an operator who called `GET` *before*
+    starting a match would have already cached a `SCHEDULED`-status entry — `start`'s
+    durable DB mutation would then be silently shadowed by that stale cached entry on the
+    very next read. Fixed by having `start` call `build_match_state` directly on the
+    freshly-committed row and unconditionally overwrite the store, rather than going through
+    the "prefer the cache" path at all. Caught by writing (and then watching pass)
+    `test_start_match_overwrites_a_stale_cached_pending_state` before considering this done
+    — not found by inspection alone.
+  - **`finalize_match_result` was NOT extracted or modified this sub-step** — turned out to
+    already be a clean, reusable entry point (`match_progression.py`, confirmed by reading
+    it in full): it takes `(match, winner_id, db, scores, is_walkover)` and does winner-side
+    resolution + knockout/group/Swiss progression, agnostic to *how* the winner was
+    determined. The earlier plan note's "likely needs extracting" turned out to be
+    unnecessary for 2.1.5a specifically (no progression happens in this half at all) — flagging
+    for 2.1.5b instead: `finalize_match_result`'s `scores_to_games(scores)` call would
+    *overwrite* `match.games` with `[]` if called with `scores=None`, which is correct for a
+    walkover but wrong for the new engine's game-by-game completion flow, where `match.games`
+    will already have been incrementally built up by `games/{n}/complete` itself before the
+    *match* is finally decided. 2.1.5b will need to add a `games: Optional[List[dict]] = None`
+    parameter that takes precedence over `scores` when given, rather than re-deriving
+    `match.games` from scratch — a small, additive, backward-compatible signature change, not
+    a rewrite.
+  - **`tests/conftest.py`'s `_clear_inprocess_caches` fixture extended**: the new
+    `registry.store`/`registry.broadcaster`/`registry.point_buffer` singletons are shared
+    across the whole pytest process exactly like `routes_public._cache`/`athlete_cache`
+    already were — reset to fresh instances before every test (by reassigning the module
+    attributes, which every caller picks up since `routes.py` accesses them via
+    `registry.store` each time, never a locally-bound import) rather than reaching into
+    their private internals from individual test files.
+  - **Router mounted in `main.py`** (`app.include_router(routes_live.router, ...)`) as part
+    of this sub-step, not deferred to 2.1.7 — routes that aren't mounted aren't reachable via
+    `TestClient`, so this had to happen now to test anything at all. 2.1.7 remains scoped to
+    the *background task* wiring (recovery-on-startup, the flush loop, point-buffer flush),
+    which is a separate concern from mounting the router.
+  - **Verification**: app boots clean; OpenAPI schema confirms all 3 routes registered under
+    `/api/v1/live/...`. 16 new tests in `tests/live/test_routes.py` against the real scratch
+    Postgres DB and the real HTTP routes (via `TestClient`) — GET before start, GET on an
+    unknown match, start happy path (+ court override, + rejecting already-in-progress/
+    unresolved-players), the stale-cache regression test above, team-tie games correctly
+    unreachable (404) through every one of these three routes, score accepted and reflected
+    in a follow-up GET, score never writes to the match row (confirms "ephemeral" is real,
+    not just claimed), stale `seq` rejected with the unchanged prior state echoed back, wrong
+    `game_no` rejected (422), score above the tournament's configured cap rejected (422),
+    negative score rejected (422, via Pydantic's own `ge=0`), and a successful score update
+    enqueues exactly one point into the buffer. Full suite 195 passed (179 prior + 16 new).
+  - Committed: `app/live/routes.py`, `app/live/registry.py`, `app/live/schemas.py`,
+    `app/live/state.py` (the `to_operator_dict` addition), `app/live/recovery.py` (the
+    rename + new function), `app/main.py`, `tests/conftest.py`, `tests/live/test_routes.py`,
+    `PLAN.md`.
+  - Next: 2.1.5b — the three decisive operator actions: `games/{n}/complete` (the first real
+    consumer of `tournaments.scoring`'s validation), `walkover`, `no-result`. Needs
+    `finalize_match_result`'s small additive `games` parameter (see above) before it can
+    durably complete a match without re-deriving `match.games` from scratch. After that:
+    2.1.6 (viewer API + 500ms flush loop) and 2.1.7 (background-task wiring: recovery on
+    startup, the flush loop, point-buffer flush — router mounting is already done, per the
+    note above).

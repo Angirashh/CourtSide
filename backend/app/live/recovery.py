@@ -53,8 +53,41 @@ def rebuild_state_on_startup(store: LiveStore, db: Session) -> int:
 
     latest_points = _latest_point_per_match(db, [m.id for m in live_matches])
     for live_match in live_matches:
-        store.upsert_match(_build_match_state(live_match, latest_points.get(live_match.id)))
+        store.upsert_match(build_match_state(live_match, latest_points.get(live_match.id)))
     return len(live_matches)
+
+
+def get_or_recover_match(match_id: str, store: LiveStore, db: Session) -> Optional[LiveMatchState]:
+    """One match's current state, preferring the in-memory store (the freshest source --
+    may be ahead of the database if a point was just tapped) and falling back to rebuilding
+    it from the database -- the same policy as `rebuild_state_on_startup`, scoped to one
+    match. Also warms the store with the rebuilt state, so a later call (or the flush loop)
+    doesn't redo this DB work. Used by `routes.py`'s operator endpoints (2.1.5) so a match
+    works correctly even if it was never swept up by the startup recovery (e.g. a tournament
+    that only just started, between one lifespan and the next)."""
+    state = store.get_match(match_id)
+    if state is not None:
+        return state
+
+    live_match = (
+        db.query(models.LiveMatch)
+        .options(
+            joinedload(models.LiveMatch.court),
+            joinedload(models.LiveMatch.side1_entry1),
+            joinedload(models.LiveMatch.side1_entry2),
+            joinedload(models.LiveMatch.side2_entry1),
+            joinedload(models.LiveMatch.side2_entry2),
+        )
+        .filter(models.LiveMatch.id == match_id)
+        .first()
+    )
+    if live_match is None:
+        return None
+
+    latest_points = _latest_point_per_match(db, [match_id])
+    state = build_match_state(live_match, latest_points.get(match_id))
+    store.upsert_match(state)
+    return state
 
 
 def _latest_point_per_match(db: Session, match_ids: List[str]) -> Dict[str, models.MatchPoint]:
@@ -87,7 +120,7 @@ def _side_label(entry1: Optional[models.Entry], entry2: Optional[models.Entry], 
     return source or "TBD"
 
 
-def _build_match_state(live_match: models.LiveMatch, latest_point: Optional[models.MatchPoint]) -> LiveMatchState:
+def build_match_state(live_match: models.LiveMatch, latest_point: Optional[models.MatchPoint]) -> LiveMatchState:
     if latest_point is not None:
         game_no, s1, s2, seq = latest_point.game_no, latest_point.s1, latest_point.s2, latest_point.seq
     else:

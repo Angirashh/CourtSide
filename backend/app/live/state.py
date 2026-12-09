@@ -48,6 +48,12 @@ class LiveMatchState:
             "side2": self.side2_name,
         }
 
+    def to_operator_dict(self) -> dict:
+        """Shape for operator-facing responses (`GET`/`start`/`score`) -- the same fields a
+        viewer gets via `to_delta_dict()` plus `seq`, which only an operator's client needs
+        (to know what to send as its next `PUT /score` call's `seq`)."""
+        return {**self.to_delta_dict(), "seq": self.seq}
+
 
 @dataclass
 class TournamentLiveState:

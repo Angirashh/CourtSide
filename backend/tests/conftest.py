@@ -11,6 +11,10 @@ from app.main import app
 from app.services.fixture_engine.datatypes import Player
 from app.services import athlete_cache
 from app.api import routes_public
+from app.live import registry as live_registry
+from app.live.broadcaster import InMemoryBroadcaster
+from app.live.point_buffer import PointBuffer
+from app.live.store import InMemoryLiveStore
 
 # Deliberately not app.core.config.settings.DATABASE_URL -- that's the app's own (potentially
 # real Supabase, via .env) connection string, and tests must never run against it. Point this at
@@ -27,6 +31,13 @@ def _clear_inprocess_caches():
     that reuses the same cache key (tournament_id / athlete_id) against a different DB."""
     routes_public._cache._store.clear()
     athlete_cache._cache.clear()
+    # Same reasoning, for app/live/registry.py's singletons (Phase 2.1): fresh instances
+    # rather than reaching into their private internals to clear them, since replacing the
+    # module attribute is what every caller (routes.py accesses `registry.store` etc. via
+    # the module, never a locally-bound import) picks up on its next call.
+    live_registry.store = InMemoryLiveStore()
+    live_registry.broadcaster = InMemoryBroadcaster()
+    live_registry.point_buffer = PointBuffer()
     yield
     routes_public._cache._store.clear()
     athlete_cache._cache.clear()

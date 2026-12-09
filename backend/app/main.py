@@ -19,6 +19,7 @@ if settings.SENTRY_DSN:
 from app.core.exceptions import TournamentAppException, tournament_exception_handler
 from app.services.live_listener import run_listener
 from app.api import routes_auth, routes_player_auth, routes_tournaments, routes_players, routes_matches, routes_athletes, routes_public, routes_courts, routes_teams, routes_team_ties
+from app.live import routes as routes_live
 
 
 @asynccontextmanager
@@ -66,6 +67,7 @@ app.include_router(routes_courts.router, prefix=settings.API_V1_STR)
 app.include_router(routes_matches.router, prefix=settings.API_V1_STR)
 app.include_router(routes_athletes.router, prefix=settings.API_V1_STR)
 app.include_router(routes_public.router, prefix=settings.API_V1_STR)
+app.include_router(routes_live.router, prefix=settings.API_V1_STR)
 
 
 # 4. Root & Health Check Endpoints
