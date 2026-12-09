@@ -1,0 +1,194 @@
+import { useNavigate, useParams } from 'react-router-dom'
+import { ChevronLeft, Swords } from 'lucide-react'
+import { useLiveMatch } from '@/hooks/use-live-matches'
+import { InitialsAvatar } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { ErrorState } from '@/components/ui/error-state'
+import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
+import { extractErrorMessage } from '@/lib/api/client'
+import { cn } from '@/lib/utils'
+import type { LiveMatchState } from '@/types/api'
+
+// Phase 2.2.2: the point-by-point tapper's static shape -- scoreboard, completed-game
+// history, and the two tap zones, consuming `useLiveMatch` via plain polling. No optimistic
+// wiring yet (Phase 2.2.3), and no "Start match"/"End game"/walkover/no-result actions yet
+// (Phase 2.2.4) -- those are state-transition actions this sub-step deliberately leaves out
+// so the visual shape can be reviewed on its own first.
+
+const statusConfig: Record<string, { label: string; variant: 'neutral' | 'warning' | 'live' | 'success' }> = {
+  PENDING: { label: 'Not ready', variant: 'neutral' },
+  SCHEDULED: { label: 'Not started', variant: 'warning' },
+  IN_PROGRESS: { label: 'On court', variant: 'live' },
+  COMPLETED: { label: 'Completed', variant: 'success' },
+}
+
+function LiveStatusBadge({ status }: { status: string }) {
+  const cfg = statusConfig[status] ?? { label: status, variant: 'neutral' as const }
+  return (
+    <Badge variant={cfg.variant} pulse={status === 'IN_PROGRESS'}>
+      {cfg.label}
+    </Badge>
+  )
+}
+
+function ScoreTile({ value, active }: { value: number; active: boolean }) {
+  return (
+    <div
+      className={cn(
+        'flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border text-4xl font-display tabular-nums sm:h-24 sm:w-24 sm:text-5xl',
+        active ? 'border-white/20 bg-ink-card text-court-cream' : 'border-white/10 bg-ink-card text-court-cream/70'
+      )}
+    >
+      {value}
+    </div>
+  )
+}
+
+function CompletedGamesRow({ games }: { games: LiveMatchState['games'] }) {
+  if (games.length === 0) return null
+  return (
+    <div className="flex flex-wrap gap-2">
+      {games.map((game) => (
+        <div
+          key={game.g}
+          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold tabular-nums text-court-cream/70"
+        >
+          <span className={cn(game.winner === 1 && 'text-court-cream')}>{game.s1}</span>
+          <span className="text-court-cream/60">-</span>
+          <span className={cn(game.winner === 2 && 'text-court-cream')}>{game.s2}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function TapZone({ label, value }: { label: string; value: number }) {
+  return (
+    <button
+      type="button"
+      // Deliberately inert for now (Phase 2.2.3 wires the real optimistic PUT /score call) --
+      // kept as a real <button>, not a disabled-looking placeholder, so this sub-step's
+      // design review sees the actual tappable shape, not a stand-in for it.
+      // min-w-0 is load-bearing here: without it, a flex child's default min-width:auto stops
+      // the label below from truncating, which grows this whole button past its flex-1 share
+      // and overflows the row instead of just ellipsizing the name.
+      className="flex h-32 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl border border-white/10 bg-ink-card shadow-md transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ink sm:h-40"
+      aria-label={`Add a point for ${label}`}
+    >
+      <span className="text-5xl font-display tabular-nums text-court-cream sm:text-6xl">{value}</span>
+      <span className="w-full truncate px-2 text-center text-xs font-semibold uppercase tracking-wide text-court-cream/60">
+        {label}
+      </span>
+    </button>
+  )
+}
+
+function LiveScoringSkeleton() {
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center gap-2">
+        <Skeleton className="size-9 rounded-full" />
+        <Skeleton className="h-5 w-32" />
+      </div>
+      <Card className="p-5">
+        <div className="flex items-start justify-center gap-3 sm:gap-6">
+          <div className="flex flex-1 flex-col items-center gap-2">
+            <SkeletonCircle className="size-11" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-20 w-20 rounded-2xl sm:h-24 sm:w-24" />
+          </div>
+          <Skeleton className="mt-9 h-5 w-4 shrink-0" />
+          <div className="flex flex-1 flex-col items-center gap-2">
+            <SkeletonCircle className="size-11" />
+            <Skeleton className="h-4 w-20" />
+            <Skeleton className="h-20 w-20 rounded-2xl sm:h-24 sm:w-24" />
+          </div>
+        </div>
+      </Card>
+      <div className="flex gap-3">
+        <Skeleton className="h-32 flex-1 rounded-2xl sm:h-40" />
+        <Skeleton className="h-32 flex-1 rounded-2xl sm:h-40" />
+      </div>
+    </div>
+  )
+}
+
+export function LiveScoringPage() {
+  const { matchId } = useParams<{ matchId: string }>()
+  const navigate = useNavigate()
+  const { data: match, isLoading, isError, error, refetch } = useLiveMatch(matchId)
+
+  if (isLoading) return <LiveScoringSkeleton />
+
+  if (isError || !match) {
+    return (
+      <ErrorState
+        title="Couldn't load this match"
+        description={error ? extractErrorMessage(error) : 'Check your connection and try again.'}
+        onRetry={() => refetch()}
+      />
+    )
+  }
+
+  const inProgress = match.status === 'IN_PROGRESS'
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          className="flex size-11 items-center justify-center rounded-full bg-white/10 text-court-cream active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+          aria-label="Back"
+        >
+          <ChevronLeft className="size-5" />
+        </button>
+        <div className="flex items-center gap-2">
+          {match.court && <span className="text-xs font-semibold text-court-cream/60">{match.court}</span>}
+          <LiveStatusBadge status={match.status} />
+        </div>
+      </div>
+
+      <Card className="p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-[.16em] text-court-cream/60">
+          <Swords className="size-3" aria-hidden="true" />
+          Game {match.game_no}
+        </div>
+        <div className="flex items-start justify-center gap-3 sm:gap-6">
+          <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+            <InitialsAvatar name={match.side1} seed={`${match.id}-side1`} />
+            <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side1}</span>
+            <ScoreTile value={match.s1} active={inProgress} />
+          </div>
+          <span className="mt-9 shrink-0 text-sm font-bold text-court-cream/60">–</span>
+          <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+            <InitialsAvatar name={match.side2} seed={`${match.id}-side2`} />
+            <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side2}</span>
+            <ScoreTile value={match.s2} active={inProgress} />
+          </div>
+        </div>
+      </Card>
+
+      <CompletedGamesRow games={match.games} />
+
+      {inProgress ? (
+        <div className="flex gap-3">
+          <TapZone label={match.side1} value={match.s1} />
+          <TapZone label={match.side2} value={match.s2} />
+        </div>
+      ) : (
+        <Card className="flex flex-col items-center gap-1 px-6 py-10 text-center">
+          <p className="font-display text-base text-court-cream">
+            {match.status === 'COMPLETED' ? 'This match has finished.' : 'This match hasn’t started yet.'}
+          </p>
+          <p className="max-w-sm text-sm text-court-cream/60">
+            {match.status === 'COMPLETED'
+              ? 'Final scores are shown above.'
+              : 'Start it from the matches list before scoring points here.'}
+          </p>
+        </Card>
+      )}
+    </div>
+  )
+}

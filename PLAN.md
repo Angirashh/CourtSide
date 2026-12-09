@@ -118,8 +118,8 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
   one-shot durable actions that don't need optimism) — see note below
 - [x] 2.2.1 Outbox reconnect wiring (`online`/`visibilitychange` listeners flush pending
   matches) — see note below
-- [ ] 2.2.2 Tapper screen, static shape (new route + scoreboard/tap-zone UI, no optimistic
-  wiring yet, `/courtside-ui-review` before 2.2.3)
+- [x] 2.2.2 Tapper screen, static shape (new route + scoreboard/tap-zone UI, no optimistic
+  wiring yet, `/courtside-ui-review` before 2.2.3) — see note below
 - [ ] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
   state, outbox-routed `PUT .../score`, stale-response reconciliation) — this codebase's
   first optimistic update
@@ -1911,3 +1911,78 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - Next: 2.2.2 — the tapper screen's static shape (new route + scoreboard/tap-zone UI,
     consuming `useLiveMatch` via plain polling, no optimistic wiring yet). First sub-step
     with any actual UI in this phase — run `/courtside-ui-review` before calling it done.
+
+- **2026-12-09, Phase 2.2.2 done: the tapper screen's static shape, two real layout bugs
+  caught and fixed by actually looking at it, not just by lint passing.**
+  - New `frontend/src/pages/operator/live-scoring-page.tsx` + two new routes
+    (`/operator/live/:matchId`, `/organiser/:id/operate/live/:matchId`, mirroring
+    `OperatorMatchesPage`'s existing dual-mount pattern for operator vs. organiser-operating
+    sessions) added to `router.tsx`. Scope kept exactly to what 2.2.2 called for: a back
+    button + court/status header, a scoreboard card (avatar + name + big `tabular-nums`
+    score tile per side, stacked vertically — see the layout bug below for why), a completed-
+    games history row, and two tap zones — deliberately no "Start match"/"End game"/walkover/
+    no-result actions (2.2.4's job) and no real scoring interaction yet (2.2.3's job); a
+    not-started/completed match shows a static status card instead of tap zones.
+  - **Two real bugs found by actually looking at screenshots, not by lint/build/types
+    passing** (none of which would have caught either):
+    1. The scoreboard's first draft put each side's avatar+name to the *left/right* of the
+       two score tiles in one row (`flex-1` name container squeezed between an avatar and
+       the score tiles). At 390px, "Asha Rao" rendered as just "A." — truncated to almost
+       nothing, because the row had nowhere near enough width for real names once two
+       96px-ish score tiles and their gap took their share. Fixed by restructuring to a
+       vertical per-side stack (avatar, then name, then that side's score tile, in a column)
+       so each name gets its own full column width to truncate within instead of a sliver
+       between two other elements.
+    2. The tap zones' name label wasn't truncating *at all* for a long name — it was
+       overflowing the viewport's right edge instead of ellipsizing. Root cause: the label
+       `<span>` was a flex child of a `flex-col` button with no `min-w-0`, and a flex item's
+       default `min-width: auto` stops it from shrinking below its content's intrinsic
+       width — so the whole button (and the row) grew to fit the untruncated text instead
+       of the text truncating within a fixed-width button. The exact same root cause as bug
+       1, just one level more subtle (missed on the first pass because the *symptom* looked
+       different — overflow past the screen edge vs. just over-aggressive truncation).
+       Fixed by adding `min-w-0` to the button and `w-full truncate` to the label.
+    Both were caught via real Playwright screenshots at 390×844 with a long-name fixture
+    case specifically constructed to surface exactly this kind of bug (`idb`/SSE-style
+    "does the shape exist" checks wouldn't have — this needed an actual rendered image).
+  - **`/courtside-ui-review` run as required**, manual checklist pass on top of
+    `lint:design`/`lint`/`build` (all clean): found and fixed two more real issues the
+    automated checks missed entirely (the checklist's own point: "what the script can't
+    see"):
+    - The back button was `size-9` (36px) — below the 44px tap-target minimum. Copied from
+      `operator-shell.tsx`'s own logout button, which uses the same `size-9` and is an
+      already-existing, baseline-accepted instance elsewhere in the codebase — but
+      propagating a known-bad size into *new* code isn't justified by that precedent, so
+      fixed to `size-11` (44px) here rather than left matching the old button.
+    - The error state showed a hardcoded generic description ("Check your connection and
+      try again.") instead of the real server-provided reason, even though
+      `extractErrorMessage()` (already used everywhere else in this codebase for exactly
+      this) was sitting right there unused. Fixed to show the real message (e.g. "Match not
+      found") when an error is available, falling back to the generic line only if not.
+    - Checked and left as-is, with reasons: focus-visible rings added proactively to the raw
+      `<button>`s (back, tap zones) even though no existing reset would have hidden the
+      browser default — cheap, consistent with the `Button` component's own ring treatment,
+      no reason not to. No `EmptyState` needed (a single-match detail view has no genuine
+      "zero results, not an error" case, unlike a list). No offline-disabled-writes handling
+      yet — nothing on this screen performs a write at all in this sub-step, so there's
+      nothing to disable; that requirement attaches once 2.2.3/2.2.4 add real mutations, not
+      before.
+  - **Deliberately did not fetch the tournament's `scoring` config for a "Game N of
+    best_of"-style total** — would need `tournamentId`, which isn't available from the
+    `matchId`-only route without an extra fetch; showing just "Game {game_no}" (no total) was
+    judged sufficient for the static-shape review, revisit if a later pass wants the total.
+  - **Verification**: `npm run build`/`lint`/`lint:design` all clean, no new warnings beyond
+    pre-existing unrelated ones. Real browser verification via a throwaway Playwright script
+    (dev server + fully mocked API responses via `page.route`, no backend process needed at
+    all for a pure rendering check) — screenshotted and inspected every state: loading
+    skeleton, in-progress with a completed game in history, not-yet-started, completed, error
+    (both generic and real-message), and a long-names edge case at both 390px and 360px
+    widths — fixing the two layout bugs above, then re-screenshotting to confirm the fixes,
+    then deleting the script and screenshots (not committed, per this project's established
+    practice).
+  - Committed: `frontend/src/pages/operator/live-scoring-page.tsx`,
+    `frontend/src/routes/router.tsx`, `PLAN.md`.
+  - Next: 2.2.3 — the real point-tapping interaction (`useLiveMatchTapper` hook: optimistic
+    local state, outbox-routed `PUT .../score`, stale-response reconciliation). This is where
+    the tap zones built here actually start doing something, and where this codebase's first
+    optimistic update gets built.
