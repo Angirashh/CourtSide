@@ -91,8 +91,9 @@ decision #3):
 - [x] 2.1.1 `app/live/state.py` + `app/live/store.py`: `LiveMatchState`/`TournamentLiveState`
   dataclasses, `LiveStore` protocol + `InMemoryLiveStore` — pure Python, no DB/async — see
   note below
-- [ ] 2.1.2 `app/live/broadcaster.py`: `Broadcaster` protocol + `InMemoryBroadcaster`,
-  mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern
+- [x] 2.1.2 `app/live/broadcaster.py`: `Broadcaster` protocol + `InMemoryBroadcaster`,
+  mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern — see note
+  below
 - [ ] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
   5s/game-end/shutdown
 - [ ] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
@@ -1305,3 +1306,46 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     mirroring `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern). This
     is also the natural point to resolve where the `InMemoryLiveStore` singleton lives, since
     the broadcaster and the store will likely be constructed together.
+
+- **2026-12-09, Phase 2.1.2 done: `app/live/broadcaster.py`.**
+  - Deliberately mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue
+    mechanics exactly (same shape, already proven for the existing SSE route) but wrapped in
+    a class matching `store.py`'s Protocol + swappable-implementation pattern, and carrying
+    real delta payloads instead of a bare `None` wake-up ping.
+  - `Broadcaster` protocol: `subscribe`/`unsubscribe`/`publish`. `InMemoryBroadcaster`:
+    bounded `asyncio.Queue(maxsize=50)` per subscriber (architecture.md §6.4's "bounded, e.g.
+    50"); `publish` drops a subscriber whose queue is full rather than blocking or growing
+    unboundedly (collects "stuck" queues during iteration, unsubscribes them after, to avoid
+    mutating the subscriber set mid-iteration). Added a `subscriber_count` helper (not used
+    by any route yet) for tests/future introspection without reaching into the private dict.
+    Building the actual delta message (reading dirty matches off a `LiveStore`, bumping
+    `version`) is NOT this module's job — that's the 500ms flush loop, still 2.1.6's.
+  - **Confirmed `asyncio.Queue`'s `put_nowait`/`get_nowait`/`qsize` work fine from plain
+    synchronous code with no running event loop** (checked directly before writing tests,
+    since every caller here is still just pytest's sync test functions) — no
+    `pytest-asyncio` dependency needed for this sub-step's tests.
+  - **Found and fixed a broken placeholder test while writing this**: an early draft of
+    `test_publish_does_not_cross_tournaments` had a dangling `with pytest.raises(...): pass`
+    that would never actually raise — caught before running, replaced with a direct
+    `assert q2.empty()` check instead.
+  - **Still not decided** (same as 2.1.1's note — genuinely deferred again, no caller exists
+    yet to force the decision): where the single `InMemoryLiveStore`/`InMemoryBroadcaster`
+    instances actually live at runtime. `app.state.*` was the leading option, but a grep
+    confirmed `app.state` is used *nowhere* in this codebase today — the real existing
+    precedent (`live_listener.py`'s `_subscribers`) is a plain module-level global, not
+    `app.state`. Leaning towards matching that existing precedent (a small dedicated module,
+    or module-level singletons constructed once and imported by `routes.py`/`recovery.py`)
+    over introducing a new pattern, but this is being made explicit here rather than
+    silently decided — worth confirming once `main.py`'s lifespan actually needs to wire
+    these up (2.1.7, or sooner if 2.1.4/2.1.5 need it earlier).
+  - **Verification**: app boots clean; 8 new unit tests in `tests/live/test_broadcaster.py`
+    (deliver-to-subscriber, no-op on unknown tournament, fan-out to multiple subscribers,
+    no cross-tournament leakage, unsubscribe stops delivery, unsubscribing an
+    already-unknown queue is a no-op, a full queue is dropped without affecting other
+    subscribers, `subscriber_count` tracks additions/removals) — all passing with no DB. Full
+    suite 162 passed (154 prior + 8 new).
+  - Committed: `app/live/broadcaster.py`, `tests/live/test_broadcaster.py`, `PLAN.md`.
+  - Next: 2.1.3 — `app/live/point_buffer.py` (batches `MatchPoint` inserts, flush every
+    5s/game-end/shutdown). Needs a DB session to flush with (reuse `SessionLocal` from
+    `app/db/session.py`) — first sub-step in this phase that touches the database, so
+    verification will need a scratch Postgres DB, not just pure-Python unit tests.
