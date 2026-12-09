@@ -31,6 +31,24 @@ class ScoreUpdateResponse(BaseModel):
     state: Optional[dict] = None
 
 
+class GameCompletePayload(BaseModel):
+    """`POST /live/matches/{id}/games/{n}/complete` -- architecture.md S:6.2. Same seq-based
+    accept/reject semantics as `PUT /score` (a stale/duplicate `seq` is a safe no-op, not an
+    error) -- the only difference is that an *accepted* call here is durable and may complete
+    the whole match."""
+    seq: int = Field(..., ge=1)
+    s1: int = Field(..., ge=0)
+    s2: int = Field(..., ge=0)
+
+
+class WalkoverPayload(BaseModel):
+    winner_side: int = Field(..., ge=1, le=2)
+    reason: Optional[str] = Field(
+        None, description="Accepted for the record but not persisted anywhere yet -- no "
+        "column exists for it; a future sub-step can add one if this needs to be auditable."
+    )
+
+
 class LiveMatchStateResponse(BaseModel):
     id: str
     status: str

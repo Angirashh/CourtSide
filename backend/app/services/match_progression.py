@@ -67,12 +67,20 @@ def finalize_match_result(
     winner_id: str,
     db: Session,
     scores: Optional[List[dict]] = None,
+    games: Optional[List[dict]] = None,
     is_walkover: bool = False,
 ) -> None:
     """
-    Single entry point for resolving a match, whether by a real submitted score or an
-    automatic walkover. Handles knockout winner propagation and group/Swiss stage
-    transitions identically either way.
+    Single entry point for resolving a match, whether by a real submitted score, an
+    automatic walkover, or (Phase 2.1's live engine) a match decided game-by-game. Handles
+    knockout winner propagation and group/Swiss stage transitions identically either way.
+
+    `games`, if given, is used as-is instead of deriving it from `scores` via
+    `scores_to_games` -- the live engine's `games/{n}/complete` builds `match.games`
+    incrementally itself (one game at a time, already in this column's real shape) before the
+    match is decided, so re-deriving it from `scores=None` here would wrongly wipe it back to
+    `[]`. The old one-shot callers (a real submitted score, or an automatic walkover) don't
+    pass `games`, so they're unaffected.
     """
     if winner_id == match.side1_entry1_id:
         match.winner_side = 1
@@ -80,7 +88,7 @@ def finalize_match_result(
         match.winner_side = 2
     else:
         match.winner_side = None
-    match.games = scores_to_games(scores)
+    match.games = games if games is not None else scores_to_games(scores)
     match.status = models.LiveMatchStatus.COMPLETED
     match.actual_end = datetime.utcnow()
     match.result_type = models.MatchResultType.WALKOVER if is_walkover else models.MatchResultType.NORMAL

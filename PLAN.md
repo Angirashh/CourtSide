@@ -100,9 +100,9 @@ decision #3):
   latest `match_points` row per match — see note below
 - [x] 2.1.5a `app/live/routes.py` Operator API, non-decisive actions: `GET`/`start`/
   `PUT .../score` (seq-check) — split from 2.1.5b, see note below
-- [ ] 2.1.5b `app/live/routes.py` Operator API, decisive actions: `games/{n}/complete`
+- [x] 2.1.5b `app/live/routes.py` Operator API, decisive actions: `games/{n}/complete`
   (validates against `tournaments.scoring`)/`walkover`/`no-result` — these write durably and
-  trigger knockout/group/Swiss progression, unlike 2.1.5a's three
+  trigger knockout/group/Swiss progression, unlike 2.1.5a's three — see note below
 - [ ] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
   loop
 - [ ] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
@@ -1551,3 +1551,80 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     2.1.6 (viewer API + 500ms flush loop) and 2.1.7 (background-task wiring: recovery on
     startup, the flush loop, point-buffer flush — router mounting is already done, per the
     note above).
+
+- **2026-12-09, Phase 2.1.5b done: `app/live/routes.py`'s three decisive operator actions
+  (`games/{n}/complete`/`walkover`/`no-result`).**
+  - **`finalize_match_result` extended exactly as scoped**: a new `games: Optional[List
+    [dict]] = None` parameter that, when given, is used as-is instead of re-deriving
+    `match.games` via `scores_to_games(scores)`. Purely additive — the two existing callers
+    (a real one-shot score, an automatic walkover) don't pass it, so they're unaffected;
+    confirmed by the full suite staying green immediately after this one change, before
+    writing anything that uses the new parameter.
+  - **`games/{n}/complete`**: validates `game_no == len(match.games) + 1` (same ordering
+    rule as `PUT /score`'s `game_no` check, for the same reason), then the same seq-based
+    accept/reject semantics as `PUT /score` (a stale `seq` returns `{"accepted": false,
+    "reason": "stale", ...}` rather than erroring — chosen deliberately over inventing a
+    different idempotency story for this one endpoint, so an operator's client has exactly
+    one mental model for both). A brand-new `_validate_game_score(s1, s2, scoring)` helper —
+    the **first place in this entire codebase that validates a game's point values** against
+    real win-by/points-to-win/cap rules; today's one-shot flow
+    (`_ensure_scores_favor_winner`) only ever counts games won, never inspects the actual
+    scores. Appends the validated game to a local `updated_games` list, counts wins per side
+    against `scoring.best_of` to decide if the match is now decided, and either calls
+    `finalize_match_result(..., games=updated_games)` (decided) or just assigns
+    `match.games = updated_games` directly (not yet decided).
+  - **The completing point bypasses `point_buffer` on purpose**: written directly via
+    `db.add(models.MatchPoint(...))` in the *same* transaction as the match-completion
+    commit, not through `point_buffer.enqueue()`. Reasoning worked through explicitly before
+    coding: `point_buffer` exists to batch *ephemeral* taps that don't need to be durable
+    immediately; the game-completing point is inherently part of a durable transaction
+    already (it's what triggers that transaction), so routing it through a separately-
+    committed buffer would mean two commits instead of one and wouldn't actually be "in the
+    same transaction" as architecture.md §6.2 describes for this endpoint. `match.last_seq`
+    is written here too — the first code anywhere to ever give that column (added inert in
+    2.0.1) a real value.
+  - **`walkover`**: reuses `finalize_match_result(..., is_walkover=True)` completely
+    unchanged from the old one-shot flow's own walkover call sites — no new logic needed
+    beyond translating `winner_side` (1/2) into the corresponding `winner_id`. The payload's
+    `reason` field (per architecture.md's `{winner_side, reason}`) is accepted but not
+    persisted anywhere — no column exists for it, and adding one wasn't in this sub-step's
+    scope; flagged in the schema's own docstring rather than silently dropped without a
+    trace.
+  - **`no-result`**: reuses `mark_match_no_result` unchanged. **Deliberately tightened vs.
+    the old one-shot `routes_matches.py::mark_no_result`**: architecture.md §6.2 explicitly
+    marks this one "organiser only," unlike every other operator-API row (and unlike the old
+    endpoint, which allows operator or organiser) — implemented with `require_organiser`,
+    not `require_operator_or_organiser`, and called out in the route's own docstring so it
+    doesn't read as an inconsistency with its sibling endpoints.
+  - **Kept calling `notify_tournament_changed`** (the *old* realtime mechanism) from all
+    three new routes, even though they belong to the *new* engine — both mechanisms
+    currently coexist, and nothing has migrated off the old one yet (that's Phase 2.4, not
+    yet reached), so a match completed through the new engine still needs to tell old-
+    mechanism SSE subscribers (standings, bracket views) that something changed. Not
+    touching this wiring was a conscious choice, not an oversight.
+  - **Verification**: app boots clean; all 6 live routes confirmed in the OpenAPI schema.
+    18 new tests in `tests/live/test_routes_decisive.py` against the real scratch Postgres
+    DB and real HTTP routes — game-complete not deciding the match yet vs. deciding it,
+    requires match started, wrong `game_no`, stale `seq` (and confirms nothing was actually
+    completed), tied score rejected, below-points-to-win rejected, margin-below-`win_by`-
+    under-cap rejected, a cap-reaching win *without* the `win_by` margin correctly allowed
+    (e.g. 30-29), above-cap rejected, a real `MatchPoint` row written, team-tie games
+    unreachable (404); walkover completing the match, rejecting an already-completed one,
+    rejecting an unresolved side; no-result completing a Round Robin match, rejecting
+    Knockout stage, and rejecting a non-organiser (operator) token with 403. On top of
+    those, a throwaway end-to-end smoke test (written, run, then deleted, not committed) —
+    this area had zero existing coverage of the new engine actually triggering
+    `match_progression.py`'s cross-match side effects, as opposed to just correctly calling
+    a function in isolation: constructed a real two-round knockout bracket, started and
+    completed the round-1 match entirely through the new `/live/` routes, and confirmed the
+    downstream round-2 match's `side1_source` TBD placeholder was genuinely resolved to the
+    real winner's entry id. Full suite 213 passed (195 prior + 18 new).
+  - Committed: `app/services/match_progression.py` (the `games` parameter),
+    `app/live/routes.py`, `app/live/schemas.py` (the three new payload/response additions),
+    `tests/live/test_routes_decisive.py`, `PLAN.md`.
+  - **Phase 2.1.5 is now fully done** (both halves). Next: 2.1.6 — `app/live/routes.py`'s
+    Viewer API (`GET /live/tournaments/{id}/snapshot`, `GET .../stream` SSE) plus the 500ms
+    flush loop that actually builds and broadcasts delta messages from dirty matches —
+    nothing has read from `broadcaster.py` (2.1.2) at all yet, so this is also where that
+    finally gets a real caller. Then 2.1.7: wiring recovery-on-startup and the two
+    background tasks (flush loop, point-buffer flush) into `main.py`'s lifespan.
