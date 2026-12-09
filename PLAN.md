@@ -116,8 +116,8 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
 - [x] 2.2.0 Types (`LiveMatchState`/`LiveGame`/`ScoringConfig`), `liveMatchesApi` client,
   `live-outbox.ts` (IndexedDB via `idb`), basic `use-live-matches.ts` hooks (GET + the three
   one-shot durable actions that don't need optimism) — see note below
-- [ ] 2.2.1 Outbox reconnect wiring (`online`/`visibilitychange` listeners flush pending
-  matches)
+- [x] 2.2.1 Outbox reconnect wiring (`online`/`visibilitychange` listeners flush pending
+  matches) — see note below
 - [ ] 2.2.2 Tapper screen, static shape (new route + scoreboard/tap-zone UI, no optimistic
   wiring yet, `/courtside-ui-review` before 2.2.3)
 - [ ] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
@@ -1859,3 +1859,55 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - Next: 2.2.1 — the outbox reconnect wiring (`online`/`visibilitychange` listeners that
     flush any match with a pending outbox entry via `listPendingMatchIds`). Small and
     self-contained; the natural next piece before 2.2.2's UI needs anything to render.
+
+- **2026-12-09, Phase 2.2.1 done: outbox reconnect wiring.**
+  - New `frontend/src/hooks/use-outbox-flush.ts`: `flushOutbox(queryClient)` (standalone,
+    exported on its own — `listPendingMatchIds` + resend each via `liveMatchesApi
+    .updateScore` + `clearPending` on success, `invalidateQueries({ queryKey:
+    liveMatchKeys.all })` once at the end) and `useOutboxFlush()`, which wires three
+    triggers to it: once on mount (catches anything left queued from a crashed/closed
+    previous session), on a genuine offline→online transition (tracked via a `useRef`
+    against the existing `useOnlineStatus` hook, not a second raw `window` listener — reuses
+    the codebase's existing convention instead of duplicating it), and on
+    `visibilitychange` becoming `visible` (the tab/device waking up, which on mobile often
+    means the connection was asleep rather than tracked "offline").
+  - **A one-line design decision made while implementing**: whether a resend succeeds
+    (`accepted: true`) or comes back rejected as stale (`accepted: false` — a newer `seq`
+    already arrived some other way), the queued payload is dropped either way, not just on
+    success — resending the same now-superseded payload again later wouldn't accomplish
+    anything, so there's no reason to keep it. Only a thrown exception (still offline, or a
+    genuine server error) leaves it queued for the next trigger.
+  - **Verified in a real browser against the real backend, not just by reading the code** —
+    this module is fundamentally dependent on real browser APIs (`indexedDB` via `idb`,
+    `visibilitychange`, `navigator.onLine`) that don't exist in a plain Node process, so a
+    throwaway Playwright script (per this project's own established manual-verification
+    practice, since there's no frontend test runner) drove a real Chromium page against the
+    dev server and a real backend instance:
+    1. `live-outbox.ts`'s own operations (put/get/overwrite-keeps-latest-only/independent-
+       per-match/clear) — all confirmed correct directly.
+    2. `flushOutbox`'s failure path — queued a payload for a match id that doesn't exist
+       (guaranteed 404) and confirmed it stayed queued afterward, not silently dropped.
+    3. `flushOutbox`'s success path — created a real started match via the backend's
+       `TestClient`, injected a valid JWT into the page's `localStorage` under the same key
+       `auth-store.ts` itself persists to, queued a real point update, ran `flushOutbox`,
+       and confirmed via a real `GET` that the server actually received it (`s1: 5, s2: 3,
+       seq: 1`) and that the outbox entry was gone afterward.
+    All three ran against a real local backend instance and the real scratch Postgres DB,
+    then were deleted (not committed), matching 2.2.0's own precedent for this kind of
+    check.
+  - **A real operational snag, flagged transparently rather than silently worked around**:
+    starting a temporary backend instance on port 8000 for step 3 above collided with an
+    already-running, long-lived backend process on that same port (confirmed via `lsof`,
+    running continuously since well before this session) — not something started this
+    session. The temporary instance held the port for the duration of the check and
+    released it cleanly on shutdown; the pre-existing process was confirmed healthy
+    (`/health` responding correctly) immediately afterward, but it may have been briefly
+    unreachable during that window if it was open elsewhere. Told the user directly rather
+    than treating this as resolved-and-therefore-unmentionable.
+  - **Verification**: `npm run build` and `npm run lint`/`npm run lint:design` all clean on
+    the new file (no new warnings beyond the pre-existing, unrelated ones already present
+    elsewhere). The three browser-driven checks above.
+  - Committed: `frontend/src/hooks/use-outbox-flush.ts`, `PLAN.md`.
+  - Next: 2.2.2 — the tapper screen's static shape (new route + scoreboard/tap-zone UI,
+    consuming `useLiveMatch` via plain polling, no optimistic wiring yet). First sub-step
+    with any actual UI in this phase — run `/courtside-ui-review` before calling it done.
