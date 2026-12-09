@@ -96,8 +96,8 @@ decision #3):
   below
 - [x] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
   5s/game-end/shutdown — see note below
-- [ ] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
-  latest `match_points` row per match
+- [x] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
+  latest `match_points` row per match — see note below
 - [ ] 2.1.5 `app/live/routes.py` Operator API (§6.2): `GET`/`start`/`PUT .../score`
   (seq-check)/`games/{n}/complete` (validates against `tournaments.scoring`, now that 2.1.0
   exists)/`walkover`/`no-result` — likely needs `match_progression.py`'s progression logic
@@ -1399,3 +1399,57 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     writes to) together against real data — also likely where the "where does the
     `InMemoryLiveStore` singleton live" question (open since 2.1.1/2.1.2) finally gets
     forced, since `recovery.py` needs a concrete store instance to populate.
+
+- **2026-12-09, Phase 2.1.4 done: `app/live/recovery.py`.**
+  - `rebuild_state_on_startup(store, db)`: finds every `IN_PROGRESS` tournament, loads its
+    `LiveMatch` rows (individual matches and team-tie games uniformly — no special-casing
+    needed, both are just `LiveMatch` rows, one via `tie_id`), joins the latest
+    `match_points` row per match, and `upsert`s a `LiveMatchState` for each into `store`.
+    Only reads `LiveMatch`, never the legacy tables — a tournament still on those was never
+    going through this engine's durable actions in the first place, so there's nothing of
+    *this* engine's to recover for it.
+  - **The "where does the singleton live" question did NOT get forced after all** — the
+    opposite of what the 2.1.3 note predicted. `rebuild_state_on_startup` takes `store` as an
+    explicit parameter (plain dependency injection) rather than importing a module-level
+    global, so the function itself stays agnostic to where the real singleton is constructed.
+    That decision is still deferred to whichever later sub-step's production code actually
+    constructs one for real — most likely `main.py`'s lifespan (2.1.7), since that's the only
+    place in this codebase with precedent for owning long-lived singleton state
+    (`live_listener.py`'s module-level `_subscribers` is the closest analog, but it's a bare
+    dict, not a constructed class instance that needs a home).
+  - **Found a real deprecation during implementation, not assumed from docs**: the obvious
+    `Query.distinct(models.MatchPoint.match_id)` approach for `DISTINCT ON` works but raises
+    `SADeprecationWarning` on this SQLAlchemy version (2.1.5) — confirmed by compiling the
+    statement directly before writing any test. Verified the superseding form,
+    `select(...).ext(distinct_on(...))` (SQLAlchemy 2.1's new extension-point API), compiles
+    to the identical SQL with no warning, then confirmed it returns the correct latest-row-
+    per-`match_id` against real inserted data before committing to it — this is a genuine
+    SQLAlchemy-version-specific finding, not something architecture.md's SQL sketch could
+    have anticipated, and the first place in this codebase using `select().ext(...)` instead
+    of the legacy `Query` API (documented inline why, so it doesn't read as inconsistent
+    style).
+  - **New design decision, undocumented anywhere upstream**: how to display a doubles pair's
+    name (`side1_name`/`side2_name` when a side has two entries). No existing convention for
+    this exists in the codebase — the live viewer is genuinely new territory. Chose
+    `"Name1 / Name2"`, documented as this module's own choice in `_side_label`'s docstring so
+    a future reader doesn't assume it was carried over from somewhere else.
+  - **Verification**: app boots clean; 9 new tests in `tests/live/test_recovery.py` against
+    the real scratch Postgres DB — no `IN_PROGRESS` tournaments recovers nothing; a
+    `COMPLETED` tournament's matches are correctly excluded; a match with zero points
+    recovers as game 1 / 0-0 / seq 0; a match with several points recovers the
+    *highest*-`seq` one specifically (not just any); an unresolved side falls back to its
+    `side*_source` TBD string; a doubles pair's two names join with `" / "`; a team-tie game
+    (`tie_id` set) recovers identically to an individual match; multiple `IN_PROGRESS`
+    tournaments' matches are all recovered together; and a `LiveMatch.games` list (completed
+    games) carries straight through into the recovered state. Full suite 179 passed (170
+    prior + 9 new). No real-Supabase-DB check needed this sub-step — no new DDL, just a read
+    query against tables that already exist there.
+  - Committed: `app/live/recovery.py`, `tests/live/test_recovery.py`, `PLAN.md`.
+  - Next: 2.1.5 — `app/live/routes.py` Operator API (§6.2): `GET`/`start`/`PUT .../score`
+    (seq-check)/`games/{n}/complete` (validates against `tournaments.scoring`, 2.1.0's
+    column, finally getting a real consumer)/`walkover`/`no-result`. This is where the
+    singleton-wiring question will most concretely surface (routes need *a* store/broadcaster
+    instance to call), and where `match_progression.py`'s progression logic likely needs
+    extracting so both the old one-shot endpoint and this new path can call it — the biggest,
+    most logic-heavy sub-step in this phase so far; may need splitting further once scoped in
+    detail.
