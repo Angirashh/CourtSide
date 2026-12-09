@@ -100,6 +100,30 @@ export interface Match {
   operator_role: UserRole | null
 }
 
+// Phase 2.1's live-scoring engine -- the operator/viewer-facing state shape for an
+// individual match being scored point by point, distinct from `Match` above (the old
+// one-shot flow's shape). `status` is a plain string, not `MatchStatus`: a LiveMatch row can
+// be PENDING, a 4th value `MatchStatus` doesn't have.
+export interface LiveGame {
+  g: number
+  s1: number
+  s2: number
+  winner: 1 | 2 | null
+}
+
+export interface LiveMatchState {
+  id: string
+  status: string
+  court: string | null
+  side1: string
+  side2: string
+  game_no: number
+  s1: number
+  s2: number
+  games: LiveGame[]
+  seq: number
+}
+
 export interface Tournament {
   id: string
   name: string
@@ -107,6 +131,7 @@ export interface Tournament {
   tournament_type: TournamentType
   event_formats: Partial<Record<TournamentEvent, EventFormat>> | null
   team_config: TeamTieConfig | null
+  scoring: ScoringConfig
   category: TournamentCategory | null
   status: TournamentStatus
   match_duration_minutes: number
@@ -120,6 +145,15 @@ export interface Tournament {
   max_players: number | null
   created_at: string
   updated_at: string
+}
+
+// Phase 2.1's live-scoring engine: per-tournament game rules, organiser-overridable, never
+// derived from category. Default (pre-filled server-side) is standard badminton.
+export interface ScoringConfig {
+  points_to_win: number
+  win_by: number
+  cap: number
+  best_of: number
 }
 
 export interface CourtBookingWindow {

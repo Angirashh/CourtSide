@@ -111,10 +111,24 @@ decision #3):
 - [ ] 2.1.8 `PATCH /matches/{id}/score` organiser-correction update to also patch a live
   match's in-memory state, not just the archived-match DB row
 
-**2.2 — Frontend operator scoring UI**
-- [ ] Point-by-point tapper (replaces/extends `score-dialog.tsx`'s after-the-fact entry)
-- [ ] IndexedDB outbox keyed by `match_id`, latest-payload-only, resend on reconnect
-- [ ] Explicit "End game"/"End match" actions, disabled offline
+**2.2 — Frontend operator live-scoring UI** (scoped via Plan mode + 3 parallel Explore
+agents on 2026-12-09 — see note below for findings and owner decisions):
+- [x] 2.2.0 Types (`LiveMatchState`/`LiveGame`/`ScoringConfig`), `liveMatchesApi` client,
+  `live-outbox.ts` (IndexedDB via `idb`), basic `use-live-matches.ts` hooks (GET + the three
+  one-shot durable actions that don't need optimism) — see note below
+- [ ] 2.2.1 Outbox reconnect wiring (`online`/`visibilitychange` listeners flush pending
+  matches)
+- [ ] 2.2.2 Tapper screen, static shape (new route + scoreboard/tap-zone UI, no optimistic
+  wiring yet, `/courtside-ui-review` before 2.2.3)
+- [ ] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
+  state, outbox-routed `PUT .../score`, stale-response reconciliation) — this codebase's
+  first optimistic update
+- [ ] 2.2.4 Durable actions wired: "End game" (client-side legality pre-check against
+  `tournament.scoring`) + `games/{n}/complete`, walkover, no-result — each disabled while
+  offline, behind `ConfirmDialog`
+- [ ] 2.2.5 Entry-point wiring: `operator-matches-page.tsx` routes an individual match's
+  "Enter score" to the new tapper; team-tie games keep the old `ScoreDialog` (matches the
+  backend's own team-tie deferral)
 
 **2.3 — Frontend viewer live page**
 - [ ] `tournament-live-page.tsx`: NOTIFY-based SSE + polling backstop → snapshot+delta stream
@@ -1779,3 +1793,69 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     one piece" treatment Phase 2.1 itself got before starting. **2.4** (retiring/scoping down
     the old push mechanism for match-score events specifically) comes after those, once
     there's an actual frontend using the new system to retire the old one in favour of.
+
+- **2026-12-09, Phase 2.2 scoped via Plan mode + 3 parallel Explore agents; 2.2.0 done.**
+  - **Explore findings before any design**: the old flow (`score-dialog.tsx` bottom-sheet +
+    `operator-matches-page.tsx` card list, 10s polling) is what gets replaced for individual
+    matches; its `Match` TS type has no `seq`/`game_no`/point fields. **No IndexedDB,
+    outbox, or optimistic-update precedent exists anywhere in this frontend** (grepped) — the
+    outbox and the point-tap interaction are both genuinely greenfield, not extensions of an
+    existing pattern. Design system (`docs/design-system.md`): dark-only tokens, 390px
+    mobile-first, 44/48px tap targets, 11px text floor, **tabular-nums required for
+    scores**, one-`ember-500`-primary rule, explicit Loading/Empty/Error/**Offline** state
+    rules. No existing numeric-stepper/scoreboard component (`Countdown` is the closest
+    tabular-nums tile to mirror). React Query conventions confirmed (`{resource}Api`,
+    `{resource}Keys` factory, toast pairing, `networkMode: 'online'` global default).
+  - **A real nuance worked through, not a conflict**: the design system's general "disable
+    writes while offline" rule and architecture.md §6.3's offline-tolerant point-tapping
+    looked contradictory at first read. Resolved: that general rule was written for the old
+    one-shot model (submitting a score *is* the durable write); now that scoring splits into
+    ephemeral (point taps — tolerate offline, outbox-queued, this IS the feature) and durable
+    (end game/end match/walkover/no-result — disabled offline, matching the general rule
+    exactly, just scoped to the subset where "can't confirm success without a connection"
+    genuinely applies). Captured explicitly in the plan so 2.2.4 doesn't have to re-derive
+    this later.
+  - **Owner decisions resolved**: IndexedDB via the `idb` library (new dependency, not a
+    hand-rolled wrapper) — reasoning given was that a bug in hand-rolled IndexedDB code means
+    silently losing a scored point, and `idb` is tiny/proven enough that the dependency cost
+    is worth it. The tapper is a **dedicated full-screen route**, not a modal — a multi-
+    minute live-scoring session has real navigation needs (back button, refresh resilience,
+    deep-linkability) a `Dialog` fights against.
+  - **Scope boundary matching the backend's own**: individual (non-team-tie) matches only,
+    for the same reason the backend's operator API deferred team-tie games in 2.1.5 — there's
+    no backend endpoint for a frontend flow to call for them yet.
+  - **2.2.0 implemented**: `idb@8.0.4` added to `package.json`. New `ScoringConfig`
+    interface + `scoring: ScoringConfig` added to the existing `Tournament` TS interface
+    (the backend added this column in 2.1.0; the frontend type was never updated until now).
+    New `LiveGame`/`LiveMatchState` interfaces, placed right after `Match` in `types/api.ts`
+    as its live-engine counterpart. New `frontend/src/lib/api/live-matches.ts`
+    (`liveMatchesApi`: `get`/`start`/`updateScore`/`completeGame`/`walkover`/`noResult`,
+    exact `{resource}Api` + `.then((r) => r.data)` shape every other API file uses). New
+    `frontend/src/lib/live-outbox.ts` (`putPending`/`getPending`/`clearPending`/
+    `listPendingMatchIds`, via `idb`'s `openDB` — one object store, `match_id` as key, pure
+    storage, no React). New `frontend/src/hooks/use-live-matches.ts` (`liveMatchKeys`
+    factory, `useLiveMatch`, `useStartLiveMatch`, `useWalkoverLiveMatch`,
+    `useNoResultLiveMatch` — deliberately NOT the score-tap mutation or `completeGame`,
+    which need 2.2.3's dedicated optimistic hook instead of a naive `useMutation` that would
+    just be thrown away).
+  - **One addition beyond the plan's exact file list, decided while implementing**: the
+    three new mutation hooks also invalidate the *old* `['matches', tournamentId]` query key
+    (not just the new `liveMatchKeys`), since both UIs read the same underlying `LiveMatch`
+    row during this transition — without it, starting a match through the new engine
+    wouldn't show up in `operator-matches-page.tsx`'s card list until its next 10s poll.
+  - **Verification**: `npm install` picked up `idb` cleanly; `npm run build` (`tsc -b && vite
+    build`) passed with the new files; `npm run lint` (oxlint) and `npm run lint:design`
+    both clean on the new files (every warning present is pre-existing, in files this step
+    didn't touch). Manual contract check (per the plan's own verification section, since
+    this project has no frontend test runner): used the backend's `TestClient` directly to
+    print the *real* JSON for `GET`/`start`/`PUT score`/`games/{n}/complete` against a real
+    match, and compared field-by-field against the new TS interfaces — exact match on every
+    field name and nesting (`LiveMatchState`'s `court`/`side1`/`side2`/`game_no`/`games`/
+    `seq`, `ScoreUpdateResponse`'s `accepted`/`seq`/`reason`/`current_seq`/`state`, and a
+    completed game's `{g, s1, s2, winner}` shape inside `games`). No mismatches found.
+  - Committed: `frontend/package.json` + lockfile, `frontend/src/types/api.ts`,
+    `frontend/src/lib/api/live-matches.ts`, `frontend/src/lib/live-outbox.ts`,
+    `frontend/src/hooks/use-live-matches.ts`, `PLAN.md`.
+  - Next: 2.2.1 — the outbox reconnect wiring (`online`/`visibilitychange` listeners that
+    flush any match with a pending outbox entry via `listPendingMatchIds`). Small and
+    self-contained; the natural next piece before 2.2.2's UI needs anything to render.
