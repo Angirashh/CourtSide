@@ -94,8 +94,8 @@ decision #3):
 - [x] 2.1.2 `app/live/broadcaster.py`: `Broadcaster` protocol + `InMemoryBroadcaster`,
   mirrors `live_listener.py`'s subscribe/unsubscribe/per-tournament-queue pattern — see note
   below
-- [ ] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
-  5s/game-end/shutdown
+- [x] 2.1.3 `app/live/point_buffer.py`: batches `match_points` inserts, flush every
+  5s/game-end/shutdown — see note below
 - [ ] 2.1.4 `app/live/recovery.py`: rebuild in-memory state on startup from `live_matches` +
   latest `match_points` row per match
 - [ ] 2.1.5 `app/live/routes.py` Operator API (§6.2): `GET`/`start`/`PUT .../score`
@@ -1349,3 +1349,53 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     5s/game-end/shutdown). Needs a DB session to flush with (reuse `SessionLocal` from
     `app/db/session.py`) — first sub-step in this phase that touches the database, so
     verification will need a scratch Postgres DB, not just pure-Python unit tests.
+
+- **2026-12-09, Phase 2.1.3 done: `app/live/point_buffer.py`.**
+  - No `Protocol`/swappable-backend split here (unlike `store.py`/`broadcaster.py`) —
+    architecture.md doesn't call for a Redis alternative to this one, since it's a batched
+    Postgres insert, not per-process viewer-facing state. Just a plain `PointBuffer` class.
+  - `enqueue(match_id, seq, game_no, s1, s2, operator_id, recorded_at)` appends to an
+    in-memory list; `recorded_at` defaults to `datetime.now(timezone.utc)` at enqueue time
+    (the moment the point was actually scored), not at flush time, since `recovery.py`
+    (2.1.4) needs the real point timestamp, not an incidental "when it happened to get
+    flushed" one. `flush()` batch-inserts everything buffered and clears the buffer; on
+    failure, puts the rows back for the next attempt rather than losing them (`match_points`
+    is the crash-recovery source of truth alongside `LiveMatch.last_seq`, so a transient DB
+    hiccup shouldn't silently drop point history). `run_periodic_flush()` is a long-lived
+    background task (every 5s) mirroring `live_listener.run_listener()`'s shape — a failed
+    flush is logged and retried next cycle, not left to crash the loop.
+  - **Dual-mode session handling, decided while implementing**: `flush(db=None)` — when a
+    session is passed in, it's used directly and never closed (caller owns its lifecycle,
+    the same "pass the session in" shape every other service in this codebase uses); when
+    omitted (the real production path: the periodic task and shutdown have no
+    request-scoped session to reuse), `PointBuffer` creates one via its own
+    `session_factory` (defaults to `SessionLocal`) and closes it itself. This dual mode
+    exists specifically so tests can pass `db_session` directly and get the buffer's writes
+    folded into the test's own rolled-back transaction (see `conftest.py`'s `db_session`
+    docstring) — without it, tests would need a second real Postgres connection and manual
+    cleanup to avoid leaking rows into the shared test DB.
+  - **Explicit trust boundary documented, not enforced here**: `PointBuffer` never dedupes
+    by `(match_id, seq)` — that's routes.py's seq-acceptance gate's job (a later sub-step),
+    which must only enqueue a given point once. Verified what happens if that contract is
+    ever violated: the DB's own `uq_match_points_match_seq` constraint catches it as a
+    batch-insert failure, which the retry-on-failure behavior above already handles safely
+    (the whole batch, including the genuinely-new rows in it, goes back for retry — not
+    silently partial).
+  - **Verification**: app boots clean; 8 new tests in `tests/live/test_point_buffer.py`
+    against the real scratch Postgres DB (`db_session`) — enqueue/pending_count, no-op flush
+    on empty buffer, batch insert + buffer clears, `recorded_at` defaulting vs. explicit
+    value preserved, flush never closes an externally-provided session, a failing flush
+    (fake session raising on commit) puts rows back for retry, and the duplicate-seq
+    constraint violation is surfaced rather than silently swallowed. Full suite 170 passed
+    (162 prior + 8 new). Did not smoke-test the default `SessionLocal` fallback path against
+    the real DB directly — that's a one-line `or SessionLocal` default-argument expression,
+    already proven by the app importing cleanly and by every other test exercising the exact
+    same `MatchPoint` insert path through the injected-session branch instead.
+  - Committed: `app/live/point_buffer.py`, `tests/live/test_point_buffer.py`, `PLAN.md`.
+  - Next: 2.1.4 — `app/live/recovery.py` (rebuild in-memory state on startup from
+    `live_matches` + latest `match_points` row per match, the `DISTINCT ON (match_id) ...
+    ORDER BY seq DESC` query from architecture.md §6.4). First sub-step that exercises
+    `state.py`/`store.py` (2.1.1) and `point_buffer.py` (2.1.3, or at least the table it
+    writes to) together against real data — also likely where the "where does the
+    `InMemoryLiveStore` singleton live" question (open since 2.1.1/2.1.2) finally gets
+    forced, since `recovery.py` needs a concrete store instance to populate.
