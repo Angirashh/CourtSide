@@ -105,8 +105,9 @@ decision #3):
   trigger knockout/group/Swiss progression, unlike 2.1.5a's three — see note below
 - [x] 2.1.6 `app/live/routes.py` Viewer API (§6.5): snapshot + SSE delta stream, 500ms flush
   loop — see note below
-- [ ] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
-  flush tasks; full E2E smoke test of the whole live-scoring flow
+- [x] 2.1.7 Wiring: `main.py` lifespan gains recovery-on-startup + flush-loop + point-buffer
+  flush tasks; full E2E smoke test of the whole live-scoring flow — see note below.
+  **Phase 2.1 (backend live engine) is now fully done.**
 - [ ] 2.1.8 `PATCH /matches/{id}/score` organiser-correction update to also patch a live
   match's in-memory state, not just the archived-match DB row
 
@@ -1693,3 +1694,88 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     `listener_task`. Router mounting is already done (2.1.5a), so this sub-step is pure
     startup/shutdown wiring plus a final full end-to-end smoke test of the whole live-
     scoring flow running for real inside the app's own lifespan, not just unit-level pieces.
+
+- **2026-12-09, Phase 2.1.7 done: `main.py` lifespan wiring + full E2E test.**
+  **Phase 2.1 (the backend live-scoring engine) is now entirely complete.**
+  - `main.py`'s `lifespan` now: (1) starts `listener_task` (unchanged), (2) runs
+    `rebuild_state_on_startup(live_registry.store, db)` once, synchronously, with its own
+    short-lived `SessionLocal()` session (not a request-scoped one — there isn't one at
+    startup), logging the recovered-match count, (3) starts `flush_loop_task`
+    (`routes_live.run_delta_flush_loop()`) and `point_buffer_task`
+    (`live_registry.point_buffer.run_periodic_flush()`). On shutdown: cancels all three
+    background tasks (cancel-all-then-await-all, not one at a time — a small, correct
+    improvement over strict serial cancellation, not a behavior change for the existing
+    `listener_task`), then does one final `live_registry.point_buffer.flush()`
+    (architecture.md §6.4: "Graceful shutdown: flush point buffer"), logging rather than
+    swallowing a failure there, since there's no "next cycle" left to retry on.
+  - **A real, previously-invisible fact about this test suite surfaced while verifying this
+    sub-step**: `tests/conftest.py`'s `client` fixture does `yield TestClient(app)` directly,
+    never `with TestClient(app) as client:` — Starlette only runs ASGI lifespan
+    startup/shutdown events inside that context-manager form. This means `main.py`'s
+    `lifespan` function (including the pre-existing `listener_task`) has **never actually
+    run during any test in this suite's history**, before or after this change — every
+    prior "app boots clean" check in this whole rework was `python3 -c "from app.main import
+    app"` (confirms the module imports without error) or the `client` fixture's ordinary
+    requests (which never touch startup/shutdown code at all), neither of which exercises
+    `lifespan`'s body. Not a bug introduced here — a pre-existing gap in this suite's
+    coverage that this sub-step's own verification needs just happened to expose.
+  - **Verified the real lifespan cycle manually** (not as a committed automated test — see
+    below for why) via `with TestClient(app) as client: ...` twice (once before, once after
+    a later fix): starts cleanly, serves a request, shuts down with no hang and no
+    exception.
+  - **Found and fixed a real regression this verification would have otherwise shipped**:
+    `rebuild_state_on_startup` would crash on a local SQLite dev DB the moment any
+    `IN_PROGRESS` tournament has a `LiveMatch` row — `_latest_point_per_match`'s `DISTINCT
+    ON` query isn't valid SQLite syntax *at all*, a parse-time failure regardless of whether
+    `match_points` has any matching rows (the existing `if not match_ids` guard doesn't
+    help, since a real in-progress tournament's `LiveMatch` rows make that non-empty
+    regardless of whether any point was ever scored). Fixed with the exact same
+    `if db.bind.dialect.name != "postgresql": return` guard `live_updates
+    .notify_tournament_changed` already uses for the identical reason — degrades to "no
+    point history recoverable" (every match resumes at 1/0/0/seq=0) rather than crashing
+    app startup. Confirmed broken, then confirmed fixed, both via a direct scratch
+    SQLite-in-memory-engine script before writing a committed regression test for it.
+  - **Deliberately did NOT write an automated test that invokes `app.main.lifespan` via
+    `with TestClient(app) as client:`**: that lifespan's recovery step binds to
+    `settings.DATABASE_URL` via `SessionLocal` — the *real* Supabase DB — and
+    `conftest.py`'s own `TEST_DATABASE_URL` docstring is explicit that "tests must never run
+    against it." The two manual verifications above (read-only) satisfy this sub-step's
+    "does the wiring work" question without baking a standing rule violation into the
+    committed suite; `main.py`'s lifespan is accepted as untested-by-automation glue, same
+    as `listener_task`'s own wiring always has been (consistent with the newly-surfaced fact
+    above, not a new exception).
+  - **Wrote a committed, non-throwaway end-to-end integration test instead**
+    (`tests/live/test_e2e_live_scoring.py`): calls the *same functions* `main.py`'s lifespan
+    calls (`rebuild_state_on_startup`, `_flush_dirty_tournaments`, `point_buffer.flush`), but
+    against `db_session`/`registry` like every other test in this package — the thing that
+    actually matters (does the engine's logic work together) is separate from whether
+    `main.py` calls the right functions in the right order (verified manually, see above).
+    Exercises genuinely everything in sequence for the first time in one test: startup
+    recovery of a mid-tournament match and its real downstream knockout slot → a viewer
+    subscribing before anything happens → operator start + two ephemeral point taps → the
+    flush loop's core picking up the dirty match and broadcasting a real delta to that
+    viewer → `games/{n}/complete` deciding the match outright → confirming
+    `match_progression.py`'s knockout propagation genuinely resolved the downstream slot →
+    a manual point-buffer flush durably persisting the two ephemeral taps (the completing
+    point was already written directly, same-transaction, back in 2.1.5b) → a fresh
+    viewer's snapshot reflecting the final completed state. This is kept as permanent
+    coverage, not deleted after the session, since nothing else exercises every piece
+    together.
+  - **Verification**: app boots clean; full suite 227 passed (previously 225, +1 for the new
+    E2E test, +1 for the SQLite-dialect regression test in `tests/live/test_recovery.py`).
+    Both manual lifespan-cycle checks (before and after the SQLite fix) completed with no
+    hang, no exception, a working request in between, and a clean shutdown.
+  - Committed: `app/main.py`, `app/live/recovery.py` (the SQLite dialect guard),
+    `tests/live/test_recovery.py` (the regression test), `tests/live/test_e2e_live_scoring.py`,
+    `PLAN.md`.
+  - **Phase 2.1 — the entire backend live-scoring engine — is now fully built and wired**:
+    schema prerequisite (2.1.0), in-memory state/store (2.1.1), SSE fan-out (2.1.2), durable
+    point log (2.1.3), startup recovery (2.1.4), the full operator API (2.1.5a/b), the full
+    viewer API + flush loop (2.1.6), and now real process wiring (2.1.7). Next per the
+    existing Phase 2 breakdown: **2.2** (frontend operator scoring UI — point-by-point
+    tapper, IndexedDB outbox, explicit end-game/end-match actions) and **2.3** (frontend
+    viewer live page, wired to this new snapshot+SSE API instead of the old poll-and-
+    refetch pattern) — both currently unscoped in detail, same "scope the phase, implement
+    one piece" treatment Phase 2.1 itself got before starting. **2.4** (retiring/scoping down
+    the old push mechanism for match-score events specifically) comes after those, once
+    there's an actual frontend using the new system to retire the old one in favour of.

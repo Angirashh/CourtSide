@@ -182,3 +182,39 @@ def test_completed_games_list_is_carried_over_from_live_match(db_session, store)
     rebuild_state_on_startup(store, db_session)
     state = store.get_match(match.id)
     assert state.games == games
+
+
+def test_recovery_does_not_crash_on_sqlite(store):
+    """DISTINCT ON isn't valid SQLite syntax at all -- a real IN_PROGRESS tournament's
+    LiveMatch rows make match_ids non-empty regardless of whether match_points has any rows,
+    so this must degrade gracefully (recovers at the 1/0/0/seq=0 defaults) rather than raise,
+    the same philosophy as live_updates.notify_tournament_changed's own SQLite no-op."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session as SQLAlchemySession
+
+    engine = create_engine("sqlite:///:memory:")
+    models.Base.metadata.create_all(engine)
+    sqlite_db = SQLAlchemySession(engine)
+
+    tournament = models.Tournament(
+        name="SQLite Recovery Test", format=models.TournamentFormat.KNOCKOUT,
+        status=models.TournamentStatus.IN_PROGRESS,
+    )
+    sqlite_db.add(tournament)
+    sqlite_db.flush()
+    p1 = models.Entry(tournament_id=tournament.id, name="Asha")
+    p2 = models.Entry(tournament_id=tournament.id, name="Dev")
+    sqlite_db.add_all([p1, p2])
+    sqlite_db.flush()
+    match = models.LiveMatch(
+        tournament_id=tournament.id, stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        status=models.LiveMatchStatus.IN_PROGRESS, side1_entry1_id=p1.id, side2_entry1_id=p2.id,
+    )
+    sqlite_db.add(match)
+    sqlite_db.commit()
+
+    recovered = rebuild_state_on_startup(store, sqlite_db)
+    assert recovered == 1
+    state = store.get_match(match.id)
+    assert (state.game_no, state.s1, state.s2, state.seq) == (1, 0, 0, 0)
+    sqlite_db.close()

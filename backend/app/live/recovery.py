@@ -96,8 +96,17 @@ def _latest_point_per_match(db: Session, match_ids: List[str]) -> Dict[str, mode
     acceptance of jsonb/`DISTINCT ON`/partial indexes as Postgres-only features (see
     `conftest.py`'s `_pg_engine` docstring). Uses the new `select().ext(distinct_on(...))`
     form rather than the legacy `Query.distinct(column)`, which this SQLAlchemy version
-    deprecates in favour of it."""
-    if not match_ids:
+    deprecates in favour of it.
+
+    No-ops on SQLite (local dev) -- same `bind.dialect.name != "postgresql"` guard as
+    `live_updates.notify_tournament_changed`, since `DISTINCT ON` isn't valid SQLite syntax
+    *at all* (a parse-time error, regardless of whether `match_points` has any matching rows
+    to filter down to -- the `if not match_ids` guard above doesn't help here, since a real
+    `IN_PROGRESS` tournament's `LiveMatch` rows make `match_ids` non-empty regardless of
+    whether any point was ever actually scored). Degrades to "no point history recoverable,"
+    the same philosophy as that other no-op: every match just recovers at its 1/0/0/seq=0
+    defaults instead of resuming mid-game."""
+    if not match_ids or db.bind.dialect.name != "postgresql":
         return {}
     stmt = (
         select(models.MatchPoint)

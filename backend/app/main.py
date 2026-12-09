@@ -1,10 +1,13 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Blank DSN (the default) leaves Sentry fully disabled -- every call becomes a no-op, so this
 # is safe to run unconditionally in local dev and tests too.
@@ -17,9 +20,12 @@ if settings.SENTRY_DSN:
         traces_sample_rate=0.1,
     )
 from app.core.exceptions import TournamentAppException, tournament_exception_handler
+from app.db.session import SessionLocal
 from app.services.live_listener import run_listener
 from app.api import routes_auth, routes_player_auth, routes_tournaments, routes_players, routes_matches, routes_athletes, routes_public, routes_courts, routes_teams, routes_team_ties
+from app.live import registry as live_registry
 from app.live import routes as routes_live
+from app.live.recovery import rebuild_state_on_startup
 
 
 @asynccontextmanager
@@ -28,11 +34,36 @@ async def lifespan(app: FastAPI):
     # creates or patches tables itself. Run migrations as a deploy/local-setup step before
     # starting the app (see backend/alembic/).
     listener_task = asyncio.create_task(run_listener())
+
+    # Phase 2.1's live-scoring engine: rebuild in-memory state for whatever's already
+    # IN_PROGRESS (architecture.md S:6.4) before anything else starts reading
+    # live_registry.store. A one-time synchronous DB read, not a recurring task, so it gets
+    # its own short-lived session rather than a request-scoped one.
+    db = SessionLocal()
+    try:
+        recovered = rebuild_state_on_startup(live_registry.store, db)
+    finally:
+        db.close()
+    logger.info("Live-scoring recovery: rebuilt state for %d match(es).", recovered)
+
+    flush_loop_task = asyncio.create_task(routes_live.run_delta_flush_loop())
+    point_buffer_task = asyncio.create_task(live_registry.point_buffer.run_periodic_flush())
+
     yield
-    # Shutdown: stop the live-update listener cleanly rather than leaving it dangling.
-    listener_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await listener_task
+
+    # Shutdown: stop every background task cleanly rather than leaving it dangling, same
+    # cancel-and-await pattern for all three.
+    for task in (listener_task, flush_loop_task, point_buffer_task):
+        task.cancel()
+    for task in (listener_task, flush_loop_task, point_buffer_task):
+        with suppress(asyncio.CancelledError):
+            await task
+    # One last flush so nothing buffered since the periodic task's last tick is lost
+    # (architecture.md S:6.4: "Graceful shutdown: flush point buffer").
+    try:
+        live_registry.point_buffer.flush()
+    except Exception:
+        logger.exception("Final point-buffer flush on shutdown failed.")
 
 
 app = FastAPI(
