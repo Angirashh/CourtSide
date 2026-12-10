@@ -1,23 +1,47 @@
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ChevronLeft, Swords } from 'lucide-react'
-import { useLiveMatch } from '@/hooks/use-live-matches'
+import { ChevronLeft, Swords, WifiOff } from 'lucide-react'
+import { toast } from 'sonner'
+import {
+  useCompleteLiveMatchGame,
+  useLiveMatch,
+  useNoResultLiveMatch,
+  useWalkoverLiveMatch,
+} from '@/hooks/use-live-matches'
 import { useLiveMatchTapper } from '@/hooks/use-live-match-tapper'
 import { useOutboxFlush } from '@/hooks/use-outbox-flush'
+import { useOnlineStatus } from '@/hooks/use-online-status'
+import { useTournament } from '@/hooks/use-tournaments'
+import { useAuthStore } from '@/stores/auth-store'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { extractErrorMessage } from '@/lib/api/client'
+import { validateGameScore } from '@/lib/live-scoring-rules'
 import { cn } from '@/lib/utils'
 import type { LiveMatchState } from '@/types/api'
 
-// Phase 2.2.2 built the point-by-point tapper's static shape -- scoreboard, completed-game
-// history, and the two tap zones, consuming `useLiveMatch` via plain polling, with the tap
-// zones deliberately inert. Phase 2.2.3 (this file now) wires the real interaction via
-// `useLiveMatchTapper` -- this codebase's first optimistic update. No "Start match"/"End
-// game"/walkover/no-result actions yet (Phase 2.2.4) -- those are durable, confirmation-
-// gated actions, not point taps, and still deliberately left out.
+// Phase 2.2.2 built the point-by-point tapper's static shape, and Phase 2.2.3 wired the real
+// point-tapping interaction. Phase 2.2.4 (this file now) adds the durable, confirmation-gated
+// actions that end a game or the match: "End game" (client-side legality pre-check against
+// the tournament's own scoring config, mirroring the backend's own check), "Walkover", and
+// "No result" (organiser-only -- the live engine's own route requires it, tighter than the
+// old one-shot flow's operator-or-organiser rule). Unlike point taps, these are disabled with
+// a reason while offline: architecture.md S:6.3 only asks for *point-tapping* to stay live
+// offline, not actions whose success can't be confirmed without a connection.
+
+// The existing subordinate-link convention elsewhere in the operator UI (operator-matches-
+// page.tsx's own "No result" link) has no focus-visible ring; added here anyway rather than
+// copied as-is, matching this project's own practice of not propagating a known gap into new
+// code (see 2.2.2's note on the back button) -- rounded so the ring traces the text, not a
+// sharp box around it.
+const SECONDARY_ACTION_CLASS =
+  'rounded text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:pointer-events-none disabled:opacity-50'
 
 const statusConfig: Record<string, { label: string; variant: 'neutral' | 'warning' | 'live' | 'success' }> = {
   PENDING: { label: 'Not ready', variant: 'neutral' },
@@ -116,11 +140,27 @@ function LiveScoringSkeleton() {
 }
 
 export function LiveScoringPage() {
-  const { matchId } = useParams<{ matchId: string }>()
+  const { id: routeTournamentId, matchId } = useParams<{ id?: string; matchId: string }>()
   const navigate = useNavigate()
+  const scopedTournamentId = useAuthStore((s) => s.tournamentId)
+  const user = useAuthStore((s) => s.user)
+  const tournamentId = routeTournamentId ?? scopedTournamentId ?? undefined
   const { data: match, isLoading, isError, error, refetch } = useLiveMatch(matchId)
+  const { data: tournament } = useTournament(tournamentId)
   const tapper = useLiveMatchTapper(matchId, match)
   useOutboxFlush()
+  const online = useOnlineStatus()
+  const offline = !online
+  const isOrganiser = user?.role === 'ORGANISER'
+
+  const completeGame = useCompleteLiveMatchGame(tournamentId ?? '')
+  const walkover = useWalkoverLiveMatch(tournamentId ?? '')
+  const noResult = useNoResultLiveMatch(tournamentId ?? '')
+
+  const [endGameOpen, setEndGameOpen] = useState(false)
+  const [walkoverOpen, setWalkoverOpen] = useState(false)
+  const [noResultOpen, setNoResultOpen] = useState(false)
+  const [pendingWalkoverSide, setPendingWalkoverSide] = useState<1 | 2 | null>(null)
 
   if (isLoading) return <LiveScoringSkeleton />
 
@@ -135,9 +175,63 @@ export function LiveScoringPage() {
   }
 
   const inProgress = match.status === 'IN_PROGRESS'
+  const isCompleted = match.status === 'COMPLETED'
   // Falls back to the plain query data for the one render that can land between `match`
   // becoming available and the tapper's own sync effect running -- never shows a blank tile.
-  const tapState = tapper.state ?? { game_no: match.game_no, s1: match.s1, s2: match.s2 }
+  const tapState = tapper.state ?? { game_no: match.game_no, s1: match.s1, s2: match.s2, seq: match.seq }
+
+  const legality = tournament
+    ? validateGameScore(tapState.s1, tapState.s2, tournament.scoring)
+    : { ok: false as const, reason: 'Loading match settings…' }
+  const endGameReason = offline ? "You're offline — reconnect to end this game." : !legality.ok ? legality.reason : null
+
+  function handleEndGame() {
+    if (!matchId) return
+    completeGame.mutate(
+      { matchId, gameNo: tapState.game_no, payload: { seq: tapState.seq + 1, s1: tapState.s1, s2: tapState.s2 } },
+      {
+        onSuccess: (res) => {
+          setEndGameOpen(false)
+          if (res.accepted) {
+            toast.success(`Game ${tapState.game_no} recorded.`)
+          } else {
+            toast.error("Something else updated this match just now — showing the latest state.")
+          }
+        },
+        onError: (err) => toast.error(extractErrorMessage(err)),
+      }
+    )
+  }
+
+  function handleWalkover(side: 1 | 2) {
+    if (!matchId) return
+    setPendingWalkoverSide(side)
+    walkover.mutate(
+      { matchId, payload: { winner_side: side } },
+      {
+        onSuccess: () => {
+          toast.success('Match recorded as a walkover.')
+          setWalkoverOpen(false)
+          setPendingWalkoverSide(null)
+        },
+        onError: (err) => {
+          toast.error(extractErrorMessage(err))
+          setPendingWalkoverSide(null)
+        },
+      }
+    )
+  }
+
+  function handleNoResult() {
+    if (!matchId) return
+    noResult.mutate(matchId, {
+      onSuccess: () => {
+        toast.success('Match marked as no result.')
+        setNoResultOpen(false)
+      },
+      onError: (err) => toast.error(extractErrorMessage(err)),
+    })
+  }
 
   return (
     <div className="space-y-5">
@@ -179,21 +273,116 @@ export function LiveScoringPage() {
       <CompletedGamesRow games={match.games} />
 
       {inProgress ? (
-        <div className="flex gap-3">
-          <TapZone label={match.side1} value={tapState.s1} onTap={() => tapper.tap(1)} />
-          <TapZone label={match.side2} value={tapState.s2} onTap={() => tapper.tap(2)} />
-        </div>
+        <>
+          <div className="flex gap-3">
+            <TapZone label={match.side1} value={tapState.s1} onTap={() => tapper.tap(1)} />
+            <TapZone label={match.side2} value={tapState.s2} onTap={() => tapper.tap(2)} />
+          </div>
+
+          <div className="space-y-2">
+            <ConfirmDialog
+              open={endGameOpen}
+              onOpenChange={setEndGameOpen}
+              trigger={
+                <Button variant="primary" size="lg" className="w-full" disabled={!legality.ok || offline}>
+                  End game {tapState.s1}–{tapState.s2}
+                </Button>
+              }
+              title="End this game?"
+              description={`Game ${tapState.game_no} will be recorded as ${match.side1} ${tapState.s1} – ${match.side2} ${tapState.s2}.`}
+              confirmLabel="End game"
+              variant="primary"
+              pending={completeGame.isPending}
+              onConfirm={handleEndGame}
+            />
+            {endGameReason && <p className="text-center text-xs font-semibold text-court-cream/60">{endGameReason}</p>}
+          </div>
+        </>
       ) : (
         <Card className="flex flex-col items-center gap-1 px-6 py-10 text-center">
           <p className="font-display text-base text-court-cream">
-            {match.status === 'COMPLETED' ? 'This match has finished.' : 'This match hasn’t started yet.'}
+            {isCompleted ? 'This match has finished.' : 'This match hasn’t started yet.'}
           </p>
           <p className="max-w-sm text-sm text-court-cream/60">
-            {match.status === 'COMPLETED'
+            {isCompleted
               ? 'Final scores are shown above.'
               : 'Start it from the matches list before scoring points here.'}
           </p>
         </Card>
+      )}
+
+      {!isCompleted && (
+        <div className="flex flex-col items-center gap-2 pt-1">
+          {offline && (
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-warning">
+              <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+              You&apos;re offline — reconnect to call a walkover or mark no result.
+            </p>
+          )}
+
+          <div className="flex items-center justify-center gap-6">
+            <Dialog open={walkoverOpen} onOpenChange={setWalkoverOpen}>
+              <DialogTrigger asChild>
+                <button type="button" disabled={offline} className={SECONDARY_ACTION_CLASS}>
+                  Player can&apos;t continue? <span className="underline underline-offset-2">Call a walkover</span>
+                </button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Who wins by walkover?</DialogTitle>
+                  <DialogDescription>
+                    The match ends immediately with this side credited as the winner. This can&apos;t be undone.
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-col gap-2">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    loading={walkover.isPending && pendingWalkoverSide === 1}
+                    disabled={walkover.isPending}
+                    onClick={() => handleWalkover(1)}
+                  >
+                    {match.side1} wins
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full"
+                    loading={walkover.isPending && pendingWalkoverSide === 2}
+                    disabled={walkover.isPending}
+                    onClick={() => handleWalkover(2)}
+                  >
+                    {match.side2} wins
+                  </Button>
+                </div>
+                <DialogFooter>
+                  <Button variant="ghost" onClick={() => setWalkoverOpen(false)}>
+                    Cancel
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            {isOrganiser && (
+              <ConfirmDialog
+                open={noResultOpen}
+                onOpenChange={setNoResultOpen}
+                trigger={
+                  <button type="button" disabled={offline} className={SECONDARY_ACTION_CLASS}>
+                    Can&apos;t be played? <span className="underline underline-offset-2">Mark no result</span>
+                  </button>
+                }
+                title="Mark as no result?"
+                description="Use this when the match will never be played or finished. It closes out the match with no winner, and it won't count toward either side's record. This can't be undone."
+                confirmLabel="Mark no result"
+                variant="danger"
+                pending={noResult.isPending}
+                onConfirm={handleNoResult}
+              />
+            )}
+          </div>
+        </div>
       )}
     </div>
   )

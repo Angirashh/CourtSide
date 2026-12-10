@@ -123,9 +123,9 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
 - [x] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
   state, outbox-routed `PUT .../score`, stale-response reconciliation) — this codebase's
   first optimistic update — see note below
-- [ ] 2.2.4 Durable actions wired: "End game" (client-side legality pre-check against
+- [x] 2.2.4 Durable actions wired: "End game" (client-side legality pre-check against
   `tournament.scoring`) + `games/{n}/complete`, walkover, no-result — each disabled while
-  offline, behind `ConfirmDialog`
+  offline, behind `ConfirmDialog` — see note below
 - [ ] 2.2.5 Entry-point wiring: `operator-matches-page.tsx` routes an individual match's
   "Enter score" to the new tapper; team-tie games keep the old `ScoreDialog` (matches the
   backend's own team-tie deferral)
@@ -2054,3 +2054,78 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     `tournament.scoring`, `games/{n}/complete`; "End match"/walkover; no-result), each behind
     a `ConfirmDialog`, each disabled with a reason while offline (unlike the ephemeral taps
     built here, which deliberately stay live offline).
+- **2026-12-10, Phase 2.2.4 done: durable actions wired (End game, walkover, no-result).**
+  - New `frontend/src/lib/live-scoring-rules.ts` — `validateGameScore(s1, s2, scoring)`, a
+    pure, exact client-side mirror of `backend/app/live/routes.py::_validate_game_score`
+    (same cap/tie/points-to-win/win-by checks, same messages) so "End game" shows *why* it's
+    disabled instead of an operator tapping it and getting a 422 back. Explicitly a UX
+    pre-check, not a second authority — the backend still re-validates on
+    `POST .../games/{n}/complete`.
+  - Discovered mid-scope, via an Explore agent, a real backend asymmetry that changed the
+    plan: `walkover_live_match` only requires `!match.is_completed` (available any time the
+    match isn't finished — before it starts, mid-game, anywhere), but `no_result_live_match`
+    is **organiser-only** (`require_organiser`, not operator-or-organiser like the old
+    one-shot `routes_matches.py::mark_no_result`) **and** restricted to
+    `ROUND_ROBIN`/`CROSSOVER` stage matches. The frontend has no `stage` field on
+    `LiveMatchState` to pre-filter the second constraint client-side, so that one is left to
+    surface as a 400 toast if tried on an ineligible match (consistent with "trust the
+    backend at the boundary, don't invent plumbing the plan didn't ask for") — but the
+    *role* constraint is cheap to gate client-side and worth doing (an operator tapping a
+    button that always 403s is a worse UX than not showing it), so "Mark no result" only
+    renders when `useAuthStore`'s `user.role === 'ORGANISER'`. Verified both ways in the
+    browser check below.
+  - `live-scoring-page.tsx`: resolves `tournamentId` the same way `operator-matches-page.tsx`
+    already does for its dual route mount — `useParams<{id}>()`'s `id` (the
+    `/organiser/:id/operate/live/:matchId` mount) falling back to
+    `useAuthStore`'s scoped `tournamentId` (the plain `/operator/live/:matchId` mount) — then
+    `useTournament(tournamentId)` for `scoring`. New `useCompleteLiveMatchGame(tournamentId)`
+    mutation hook added to `use-live-matches.ts` (plain one-shot `useMutation`, same shape as
+    the existing `useWalkoverLiveMatch`/`useNoResultLiveMatch` — `completeGame` only fires
+    once per game behind a confirm dialog, so it doesn't need the tapper hook's optimistic
+    machinery, though it does share that endpoint's accept/reject-by-seq response envelope).
+  - "End game" is a `ConfirmDialog` (`variant="primary"`, this view's one `ember-500` action)
+    whose trigger is disabled when the current tap state fails `validateGameScore` *or* the
+    operator is offline, with the reason (the validation message, or "You're offline —
+    reconnect to end this game.") printed beneath it. Submits
+    `{seq: tapState.seq + 1, s1: tapState.s1, s2: tapState.s2}` — `seq` has to be strictly
+    past whatever the last tap sent, same seq-ordering rule as every other write to this
+    match, not a separate counter.
+  - "Walkover" needed a two-choice picker (`winner_side: 1 | 2`), which doesn't fit
+    `ConfirmDialog`'s single-`onConfirm` shape, so it's a hand-built `Dialog` (same
+    `DialogContent`/`DialogHeader`/`DialogFooter` primitives) with one `outline`-variant
+    button per side instead — deliberately *not* `ember-500` for either choice, so neither
+    side reads as the "default"/primary pick. "No result" fits `ConfirmDialog` directly
+    (single action, `variant="danger"`).
+    Both secondary actions are small subordinate text links below the primary action,
+    matching the existing convention in `operator-matches-page.tsx` ("Neither player showed
+    up? No result") — but that precedent has no `focus-visible` ring; added one here anyway
+    rather than silently propagating the gap into new code (the same judgment call as
+    2.2.2's back-button fix). Both links `disabled={offline}`; the End Game button and the
+    offline line share a single `useOnlineStatus()` call for the whole page.
+  - Scope boundary carried over unchanged from 2.2.2/2.1: this is still individual
+    (non-team-tie) matches only.
+  - Verification: `npm run build`/`lint`/`lint:design` clean. Real-browser check via a
+    throwaway Playwright script (`.verify/zzz-scratch-2.2.4.mjs`, deleted after, not
+    committed), fully mocked via `page.route()` (both `/live/matches/*` and
+    `/tournaments/{id}`, no backend needed), covering: End game disabled with the right
+    reason at 19–18, enabled once tapped to 21–18; a real `games/{n}/complete` call sends
+    the exact expected payload and the completed-game chip appears after the refetch;
+    walkover sends the correct `winner_side` and the match shows "finished" with every
+    secondary action then hidden; "Mark no result" visible for an ORGANISER session and
+    hidden for an OPERATOR session on the same match; offline disables End game, walkover,
+    and no-result simultaneously (and the offline banner shows), all three re-enabled once
+    back online. One false negative along the way — a locator using a curly apostrophe
+    against JSX's `&apos;` (which renders straight) — fixed in the test, not the page, same
+    known failure mode as an earlier session's Playwright check.
+  - Ran `/courtside-ui-review`'s manual checklist and found two real, worth-fixing items
+    (not caught by the automated checks): the new secondary-link buttons had no
+    `focus-visible` ring (fixed, see above) and the "No result" link's copy ("Will never be
+    played?") read awkwardly next to the existing "Neither player showed up?" convention —
+    reworded to "Can't be played?" for brevity. Re-verified both fixes with a final
+    screenshot (focus ring visible, copy reads cleanly, no layout regression at 390px).
+  - Committed: `frontend/src/lib/live-scoring-rules.ts`, `frontend/src/hooks/use-live-matches.ts`,
+    `frontend/src/pages/operator/live-scoring-page.tsx`, `PLAN.md`.
+  - Next: 2.2.5 — entry-point wiring: `operator-matches-page.tsx`'s "Enter score" action
+    routes to the new tapper page for an individual, started/startable match instead of
+    opening `ScoreDialog`; team-tie games keep opening the old dialog unchanged. Then Phase
+    2.2 is complete and 2.3 (the frontend viewer live page) can be scoped.

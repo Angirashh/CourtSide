@@ -1,5 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { liveMatchesApi, type StartLiveMatchPayload, type WalkoverPayload } from '@/lib/api/live-matches'
+import {
+  liveMatchesApi,
+  type GameCompletePayload,
+  type StartLiveMatchPayload,
+  type WalkoverPayload,
+} from '@/lib/api/live-matches'
 import { tournamentKeys } from './use-tournaments'
 
 export const liveMatchKeys = {
@@ -35,6 +40,21 @@ export function useStartLiveMatch(tournamentId: string) {
   return useMutation({
     mutationFn: ({ matchId, payload }: { matchId: string; payload?: StartLiveMatchPayload }) =>
       liveMatchesApi.start(matchId, payload),
+    onSuccess: (_data, { matchId }) => invalidateLiveMatch(qc, tournamentId, matchId),
+  })
+}
+
+// A plain one-shot useMutation, same shape as the other durable actions below -- unlike the
+// per-tap score update, this fires at most once per game (behind a confirm dialog, Phase
+// 2.2.4), so it doesn't need the tapper hook's optimistic/outbox machinery. It does share
+// that endpoint's accept/reject-by-seq response envelope (`ScoreUpdateResponse`), though, so
+// the caller still has to check `.accepted` -- a stale `seq` here isn't an error, just a
+// signal that something else updated the match a moment earlier.
+export function useCompleteLiveMatchGame(tournamentId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ matchId, gameNo, payload }: { matchId: string; gameNo: number; payload: GameCompletePayload }) =>
+      liveMatchesApi.completeGame(matchId, gameNo, payload),
     onSuccess: (_data, { matchId }) => invalidateLiveMatch(qc, tournamentId, matchId),
   })
 }
