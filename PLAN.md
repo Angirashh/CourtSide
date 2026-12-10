@@ -126,9 +126,9 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
 - [x] 2.2.4 Durable actions wired: "End game" (client-side legality pre-check against
   `tournament.scoring`) + `games/{n}/complete`, walkover, no-result — each disabled while
   offline, behind `ConfirmDialog` — see note below
-- [ ] 2.2.5 Entry-point wiring: `operator-matches-page.tsx` routes an individual match's
+- [x] 2.2.5 Entry-point wiring: `operator-matches-page.tsx` routes an individual match's
   "Enter score" to the new tapper; team-tie games keep the old `ScoreDialog` (matches the
-  backend's own team-tie deferral)
+  backend's own team-tie deferral) — see note below — **Phase 2.2 complete**
 
 **2.3 — Frontend viewer live page**
 - [ ] `tournament-live-page.tsx`: NOTIFY-based SSE + polling backstop → snapshot+delta stream
@@ -2129,3 +2129,47 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     routes to the new tapper page for an individual, started/startable match instead of
     opening `ScoreDialog`; team-tie games keep opening the old dialog unchanged. Then Phase
     2.2 is complete and 2.3 (the frontend viewer live page) can be scoped.
+- **2026-12-10, Phase 2.2.5 done: entry-point wiring — Phase 2.2 is now complete.**
+  - Confirmed before writing anything (reading `start_live_match`'s own comment in
+    `backend/app/live/routes.py`: "Same preconditions as the existing one-shot
+    `routes_matches.py::start_match` -- both write the same `LiveMatch` columns") that the
+    OLD "Start match" button (`useStartMatch`, unchanged by this phase) already sets the
+    exact same `status`/`actual_start`/`operator_id` columns the new live engine reads —
+    Phase 2.0.3's earlier retargeting of `match_progression.py` onto `LiveMatch` is what
+    makes this true. So a match started the old way is already fully visible to
+    `GET /live/matches/{id}` (via `get_or_recover_match`'s DB-rebuild fallback) with no
+    changes needed to "Start match" itself — only "Enter score" needed rewiring, exactly
+    matching the plan's own scope.
+  - Split `OperatorMatchCard`'s single `onScore` prop into two: `onLiveScore` (new — the
+    `isLive` branch's primary "Enter score" button, navigates to the tapper) and `onScore`
+    (unchanged — still opens the old `ScoreDialog`, now used only by "Already played? Enter
+    result" for a match never tracked live, and by `onEditScore`'s "Wrong score? Edit
+    result" for correcting an already-completed one). Neither of those last two routes to
+    the tapper: the live engine has no "enter a final score directly" or "edit a completed
+    result" endpoint, by design — tapping through every point to retroactively record a
+    match that already happened, or to fix a typo in a final score, would be a straight
+    regression, not a feature.
+  - `OperatorMatchesPage`'s new `goToLiveScoring(matchId)` mirrors the same `id`-param-vs-
+    scoped-`tournamentId` dual-mount pattern the page already uses to resolve `tournamentId`
+    itself: `/organiser/${id}/operate/live/${matchId}` when `id` is present (the
+    organiser-operating mount), else `/operator/live/${matchId}`.
+  - `OperatorTeamMatches` (the `tournament_type === 'TEAM'` branch) untouched — team-tie
+    games keep opening the old `ScoreDialog` via `onScore` exactly as before, matching the
+    backend's own team-tie deferral (2.1.5's documented scope boundary).
+  - Verification: `npm run build`/`lint`/`lint:design` clean. Real-browser check via a
+    throwaway Playwright script (`.verify/zzz-scratch-2.2.5.mjs`, deleted after, not
+    committed), fully mocked via `page.route()` (`/tournaments/{id}` and
+    `/live/matches/{id}`, no backend needed): clicking "Enter score" on an `IN_PROGRESS`
+    match navigates to `/operator/live/{matchId}` and the tapper page's content renders;
+    clicking "Already played? Enter result" on a `SCHEDULED` match stays on the matches list
+    (no navigation) and opens the old `ScoreDialog`, confirmed via a screenshot. No new
+    visual elements were introduced (same button, same styling, only the click target
+    changed), so `/courtside-ui-review`'s manual checklist had nothing new to check beyond
+    what the automated checks and the navigation test above already covered.
+  - Committed: `frontend/src/pages/operator/operator-matches-page.tsx`, `PLAN.md`.
+  - **Phase 2.2 (frontend operator live-scoring UI) is complete end to end**: types/API/outbox
+    plumbing (2.2.0) → reconnect flush (2.2.1) → static tapper shape (2.2.2) → real optimistic
+    point-tapping (2.2.3) → durable end-game/walkover/no-result actions (2.2.4) → entry-point
+    wiring from the matches list (2.2.5). Next: Phase 2.3, the frontend viewer live page
+    (`tournament-live-page.tsx` wired to the new snapshot+SSE API) — not yet scoped in
+    detail; scope it via Plan mode + Explore agents before implementing, same as 2.1/2.2.

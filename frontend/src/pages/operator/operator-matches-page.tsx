@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX, WifiOff } from 'lucide-react'
@@ -95,6 +95,7 @@ function OperatorMatchesSkeleton() {
 
 export function OperatorMatchesPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const scopedTournamentId = useAuthStore((s) => s.tournamentId)
   const tournamentId = id ?? scopedTournamentId
   const { data: tournament, isLoading, isError, refetch } = useTournament(tournamentId ?? undefined, { refetchInterval: 10_000 })
@@ -177,6 +178,18 @@ export function OperatorMatchesPage() {
   function goTo(next: Tab) {
     setRawTab(next)
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // Phase 2.2.5: a live individual match's "Enter score" now opens the point-by-point tapper
+  // (Phase 2.2) instead of the old one-shot ScoreDialog -- mirrors router.tsx's own dual
+  // mount (`/operator/live/:matchId` vs `/organiser/:id/operate/live/:matchId`), same `id`
+  // param this page already uses to resolve `tournamentId` above. "Already played? Enter
+  // result" (a match never tracked live) and "Wrong score? Edit result" (correcting an
+  // already-completed one) stay on ScoreDialog below -- the live engine has no equivalent
+  // for either, by design: entering a final score directly, or editing one after the fact,
+  // isn't a point-by-point action.
+  function goToLiveScoring(matchId: string) {
+    navigate(id ? `/organiser/${id}/operate/live/${matchId}` : `/operator/live/${matchId}`)
   }
 
   function handleStart(match: Match) {
@@ -267,6 +280,7 @@ export function OperatorMatchesPage() {
                     canStart={online}
                     onStart={() => handleStart(m)}
                     onScore={() => setScoreTarget({ match: m, correcting: false })}
+                    onLiveScore={() => goToLiveScoring(m.id)}
                     onNoResult={() => setNoResultMatch(m)}
                     onEditScore={() => setScoreTarget({ match: m, correcting: true })}
                     readOnly={tab === 'completed'}
@@ -598,6 +612,7 @@ function OperatorMatchCard({
   canStart = true,
   onStart,
   onScore,
+  onLiveScore,
   onNoResult,
   onEditScore,
   readOnly,
@@ -611,7 +626,13 @@ function OperatorMatchCard({
       into a dead connection and assume succeeded. */
   canStart?: boolean
   onStart: () => void
+  /** Opens the old one-shot ScoreDialog -- used for "Already played?" (a match never
+      tracked live) and, via `onEditScore`, for correcting an already-completed result.
+      Neither has a live-engine equivalent. */
   onScore: () => void
+  /** A live match's primary "Enter score" action -- goes to the point-by-point tapper
+      (Phase 2.2), not the old dialog. */
+  onLiveScore: () => void
   onNoResult: () => void
   onEditScore: () => void
   readOnly?: boolean
@@ -703,7 +724,7 @@ function OperatorMatchCard({
         <div className="mt-2.5 space-y-1.5">
           {isLive ? (
             <>
-              <Button size="md" className="w-full rounded-lg text-white" onClick={onScore}>
+              <Button size="md" className="w-full rounded-lg text-white" onClick={onLiveScore}>
                 Enter score
                 <ChevronRight className="size-4" />
               </Button>
