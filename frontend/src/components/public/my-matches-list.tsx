@@ -1,7 +1,9 @@
 import { CalendarClock } from 'lucide-react'
 import { EmptyState } from '@/components/ui/empty-state'
 import { FixtureMatchRow } from '@/components/fixtures/fixture-match-row'
+import { LiveMatchCard } from '@/components/public/live-match-card'
 import { compareByScheduledTime } from '@/lib/utils'
+import type { LiveViewerMatch } from '@/lib/api/live-public'
 import type { Court, Match, Player } from '@/types/api'
 
 /**
@@ -9,17 +11,23 @@ import type { Court, Match, Player } from '@/types/api'
  * unfinished ones. Live/upcoming matches lead, soonest first, so the next thing on your
  * schedule is always at the top; completed matches trail underneath, most recent first, as
  * a scrollable record rather than competing with what's still ahead of you.
+ *
+ * Phase 2.3.2: a match that's currently live gets the same `LiveMatchCard` the Overview
+ * tab's "Live now" section uses, instead of `FixtureMatchRow`'s plain "On court now" badge --
+ * your own match is exactly the one you'd want the real running score for.
  */
 export function MyMatchesList({
   matches,
   playersById,
   courts,
   myPlayerId,
+  liveMatchesById,
 }: {
   matches: Match[]
   playersById: Map<string, Player>
   courts: Court[]
   myPlayerId: string
+  liveMatchesById: Map<string, LiveViewerMatch>
 }) {
   const courtsById = new Map(courts.map((c) => [c.id, c.name]))
   const myMatches = matches.filter((m) => m.player1_id === myPlayerId || m.player2_id === myPlayerId)
@@ -44,16 +52,21 @@ export function MyMatchesList({
 
   return (
     <div className="space-y-2.5">
-      {orderedMatches.map((match) => (
-        <FixtureMatchRow
-          key={match.id}
-          match={match}
-          playersById={playersById}
-          courtName={match.court_id ? courtsById.get(match.court_id) : undefined}
-          isNextUp={match.id === nextUpId}
-          variant="inline"
-        />
-      ))}
+      {orderedMatches.map((match) => {
+        const live = liveMatchesById.get(match.id)
+        return live ? (
+          <LiveMatchCard key={match.id} match={live} />
+        ) : (
+          <FixtureMatchRow
+            key={match.id}
+            match={match}
+            playersById={playersById}
+            courtName={match.court_id ? courtsById.get(match.court_id) : undefined}
+            isNextUp={match.id === nextUpId}
+            variant="inline"
+          />
+        )
+      })}
     </div>
   )
 }

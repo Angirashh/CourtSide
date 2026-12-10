@@ -140,8 +140,9 @@ owner decision that resolved the one open question):
 - [x] 2.3.1 The "Live now" section: a new read-only `LiveMatchCard` component + a section on
   `tournament-live-page.tsx`'s Overview tab, fed by `useLiveTournamentSnapshot` filtered to
   `IN_PROGRESS` and cross-referenced against `tournament.matches` by id — see note below
-- [ ] 2.3.2 (open, revisit after seeing 2.3.1 in the browser) whether "My matches" should
-  also surface `LiveMatchCard` for a logged-in player's own live match
+- [x] 2.3.2 "My matches" now surfaces `LiveMatchCard` for a logged-in player's own live
+  match, instead of `FixtureMatchRow`'s plain "On court now" badge — see note below —
+  **Phase 2.3 complete**
 
 **2.4 — Retire/scope down the old push mechanism**
 - [ ] Judgment call made 2026-12-07 (flagging, not re-deciding, when we get here):
@@ -2323,3 +2324,46 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     for one of their matches that's currently live? Genuinely undecided until this point;
     `LiveMatchCard` is now a small, self-contained, reusable component, so the cost of saying
     yes is low if the owner wants it.
+- **2026-12-10, Phase 2.3.2 done: "My matches" surfaces `LiveMatchCard` too — Phase 2.3 is
+  now complete end to end.**
+  - Owner decision: yes, add it.
+  - Refactored `tournament-live-page.tsx`'s own live-match derivation from a plain filtered
+    array into a `liveMatchesById: Map<string, LiveViewerMatch>`, keyed by id — the Overview
+    "Live now" section now reads `[...liveMatchesById.values()]` (same list as before, just
+    derived from the shared map instead of its own separate filter) so both consumers share
+    one derivation instead of computing the same filter twice.
+  - `MyMatchesList` (`components/public/my-matches-list.tsx`) gained a required
+    `liveMatchesById` prop (its one caller already updated in the same commit — no other
+    caller exists). Per match in its render loop: `liveMatchesById.get(match.id)` present →
+    render `LiveMatchCard` with that live data; absent → the existing `FixtureMatchRow` as
+    before. No change to the component's sort/grouping logic (live/upcoming-first, completed
+    trailing) — only which row component renders a given match.
+  - No new component, no new styling: `LiveMatchCard` itself is reused completely unchanged
+    from 2.3.1, just rendered in a second context.
+  - Verification: `npm run build`/`lint`/`lint:design` clean. Real-browser check via a
+    throwaway Playwright script (`.verify/zzz-scratch-2.3.2.mjs`, deleted after), mocking a
+    PLAYER-role session (seeded `tt-auth` localStorage, matching the existing convention from
+    earlier operator/organiser verification scripts) with one of their own matches live —
+    confirmed the "My matches" tab shows the live score and badge via `LiveMatchCard`, not
+    the old plain row. One real snag hit and fixed in the test itself, not the product: the
+    first attempt left several *other* authenticated endpoints unmocked (shell chrome,
+    next-match badge, etc.); one of those got proxied to the real dev backend and came back
+    401, which the app's own axios response interceptor treats as "log out" — silently
+    clearing the fake PLAYER session and hiding the whole PLAYER-only tab before the test
+    could even check it. Fixed by registering a catch-all `**/api/v1/**` → `route.abort()`
+    *before* (so lower-precedence than) the specific mocked routes, giving every
+    not-explicitly-mocked request a harmless network failure instead of a real 401.
+  - Ran `/courtside-ui-review`: no further findings — no new component or styling, and the
+    screenshot confirmed `LiveMatchCard` sits cleanly alongside `FixtureMatchRow` rows in the
+    same list with consistent spacing.
+  - Committed: `frontend/src/components/public/my-matches-list.tsx`,
+    `frontend/src/pages/public/tournament-live-page.tsx`, `PLAN.md`.
+  - **Phase 2.3 (frontend viewer live page) is complete end to end**: backend `mark_dirty`
+    fix + snapshot/SSE plumbing (2.3.0) → the public "Live now" section (2.3.1) → surfacing
+    the same live card in "My matches" (2.3.2). Combined with Phase 2.2 (operator scoring UI),
+    the live-scoring engine now has a real frontend on both the writing and reading side. Next
+    up per the broader Phase 2 roadmap: Phase 2.4, retiring/scoping down the OLD push
+    mechanism for match-score events specifically (deferred until now, per the 2026-12-07
+    decision note) — or, if the owner prefers, returning to the still-deferred Phase 2.0.3.6/
+    2.0.4 cleanup (actual `LegacyMatch`/`LegacyTeamTieGame` class deletion, old table drops),
+    still blocked on the parallel athlete-insights feature's uncommitted files.

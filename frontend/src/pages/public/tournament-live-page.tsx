@@ -157,11 +157,16 @@ export function TournamentLivePage() {
   // Cross-referencing against `tournament.matches` by id is what naturally excludes team-tie
   // games (they live in `tournament.team_ties`, not `tournament.matches`, so their live
   // snapshot entries never match anything here) without needing a new marker on the snapshot
-  // payload itself -- see Phase 2.3's own plan note on why this falls out for free.
+  // payload itself -- see Phase 2.3's own plan note on why this falls out for free. Keyed by
+  // id (not just filtered to a list) so both the Overview "Live now" section and
+  // MyMatchesList's per-row lookup (Phase 2.3.2) share the exact same derivation.
   const individualMatchIds = new Set(tournament.matches.map((m) => m.id))
-  const liveMatches = (liveSnapshot?.matches ?? []).filter(
-    (m) => m.status === 'IN_PROGRESS' && individualMatchIds.has(m.id)
+  const liveMatchesById = new Map(
+    (liveSnapshot?.matches ?? [])
+      .filter((m) => m.status === 'IN_PROGRESS' && individualMatchIds.has(m.id))
+      .map((m) => [m.id, m])
   )
+  const liveMatches = [...liveMatchesById.values()]
 
   const groupEntries = Object.entries(standings ?? {})
   // Team Friendly has no backend standings endpoint support (it's not a ranked bracket/
@@ -448,7 +453,13 @@ export function TournamentLivePage() {
                   <Eyebrow>Your schedule</Eyebrow>
                   <h2 className="font-display text-2xl leading-none text-court-cream">My matches</h2>
                 </div>
-                <MyMatchesList matches={tournament.matches} playersById={playersById} courts={tournament.courts} myPlayerId={myPlayerId} />
+                <MyMatchesList
+                  matches={tournament.matches}
+                  playersById={playersById}
+                  courts={tournament.courts}
+                  myPlayerId={myPlayerId}
+                  liveMatchesById={liveMatchesById}
+                />
               </TabsContent>
             )}
           </Tabs>
