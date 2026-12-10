@@ -120,9 +120,9 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
   matches) — see note below
 - [x] 2.2.2 Tapper screen, static shape (new route + scoreboard/tap-zone UI, no optimistic
   wiring yet, `/courtside-ui-review` before 2.2.3) — see note below
-- [ ] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
+- [x] 2.2.3 Real point-tapping interaction: `useLiveMatchTapper` hook (optimistic local
   state, outbox-routed `PUT .../score`, stale-response reconciliation) — this codebase's
-  first optimistic update
+  first optimistic update — see note below
 - [ ] 2.2.4 Durable actions wired: "End game" (client-side legality pre-check against
   `tournament.scoring`) + `games/{n}/complete`, walkover, no-result — each disabled while
   offline, behind `ConfirmDialog`
@@ -1986,3 +1986,71 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     local state, outbox-routed `PUT .../score`, stale-response reconciliation). This is where
     the tap zones built here actually start doing something, and where this codebase's first
     optimistic update gets built.
+- **2026-12-10, Phase 2.2.3 done: the real point-tapping interaction, this codebase's first
+  optimistic update.**
+  - New `frontend/src/hooks/use-live-match-tapper.ts` — `useLiveMatchTapper(matchId, match)`.
+    Local `{game_no, s1, s2, seq}` state (`TapperState`) updated instantly on `tap(side)`:
+    computes the next state off a ref (not stale closure state), writes it to the outbox via
+    `putPending` (2.2.0's module), then calls `PUT .../score` directly (not through
+    `useOutboxFlush` — that's the reconnect/visibility path, this is the immediate-attempt
+    path). On `accepted: true`, clears the outbox entry. On `accepted: false` (stale), adopts
+    the server's returned `state` immediately — our guess was provably wrong. On a thrown
+    error (offline or a genuine server failure), the tap is **not** rolled back and the
+    outbox entry is left in place for `useOutboxFlush` to resend later — architecture.md
+    S:6.3's point: point-tapping stays live offline on purpose, this *is* the offline
+    tolerance the feature exists to provide.
+  - Rapid-tap coalescing: a `sendingRef` guard means only one `PUT` is in flight at a time;
+    a tap that lands mid-flight just updates local state + the outbox (latest payload wins,
+    same rule the server's `seq` check applies) without starting a second request. When the
+    in-flight request's `.finally` runs, it checks whether a newer `seq` landed while it was
+    away and, if so, sends that instead of waiting for the next tap — so two fast taps during
+    one slow network round trip still end up fully synced, not dropped.
+  - Two reconciliation sources on mount, both guarded by "only adopt if their `seq` is ahead
+    of ours": (1) the live query's own data (first load, or a poll that picked up a change
+    made elsewhere), (2) the outbox itself (`getPending`) — resuming a crashed/reloaded
+    session shows the last tap that was taken but not yet confirmed, instead of momentarily
+    reverting to the server's older number before `useOutboxFlush`'s mount-flush catches up a
+    moment later.
+  - `live-scoring-page.tsx`: wired `useLiveMatchTapper(matchId, match)` and `useOutboxFlush()`
+    (built in 2.2.1, never actually mounted anywhere until now) at the top of the component,
+    unconditionally — **not** after the loading/error early returns, since conditionally
+    calling an extra hook only once data arrives would change the hook-call order between
+    the loading and loaded renders of the same mounted instance (a real rules-of-hooks
+    violation, caught by reasoning through it before writing the render, not by a lint rule).
+    `TapZone` gained a real `onTap` prop wired to `onClick`; the score tiles and the "Game N"
+    header now read from `tapper.state` (falling back to the plain query's `game_no`/`s1`/`s2`
+    for the one render that can land before the tapper's own sync effect first runs, so no
+    tile is ever blank). `CompletedGamesRow` still reads straight from the query — game
+    history only changes via `games/{n}/complete` (2.2.4), not point taps.
+  - Found and fixed a real oxlint finding on the new hook, not a baseline/pre-existing one:
+    `react(immutability): Cannot access variable while it is being initialized` — a plain
+    `const trySend = useCallback(() => { ...; trySend() })` recursion works at runtime (the
+    inner reference isn't evaluated until long after the `const` finishes initializing) but
+    the linter can't prove that. Fixed by routing the recursive call through a `trySendRef`
+    ref instead, kept in sync via a small `useEffect`. A first attempt at keeping that ref in
+    sync via a bare `trySendRef.current = trySend` assignment in the render body tripped a
+    second finding, `react(refs): Cannot access refs during render` — moved into the
+    `useEffect` for the final, clean version.
+  - Verification: `npm run build`/`lint`/`lint:design` all clean (no new findings beyond the
+    two described above, both fixed before finishing). Real-browser check via a throwaway
+    Playwright script (`.verify/zzz-scratch-tapper.mjs`, deleted after, not committed) against
+    the existing dev server with every `/live/matches/*` call mocked via `page.route()` (no
+    backend process needed) — four scenarios, all passing: (1) a single tap increments the
+    tile instantly and sends the exact expected `PUT` payload (`seq`/`game_no`/`s1`/`s2`); (2)
+    two rapid taps on the same side while mocked responses resolve asynchronously still end
+    up fully synced (server-side mock state reached the correct final `seq`); (3) a mocked
+    `{accepted: false, reason: "stale", state: {...}}` response makes both tiles immediately
+    adopt the server's `s1`/`s2`/`game_no`, overriding whatever was showing before; (4) a
+    mocked network failure on `PUT .../score` leaves the optimistic tap in place (not rolled
+    back) and confirmed via a direct IndexedDB read in the page that the outbox still holds
+    the pending payload afterward. Ran `/courtside-ui-review`: no new findings — this
+    sub-step only wires interactivity onto 2.2.2's already-reviewed static shape (no new
+    tokens, colors, tap targets, or layout), so everything the manual checklist covers
+    (tap-target size, aria-labels, tabular-nums, focus rings) was already verified then and
+    is unchanged now.
+  - Committed: `frontend/src/hooks/use-live-match-tapper.ts`,
+    `frontend/src/pages/operator/live-scoring-page.tsx`, `PLAN.md`.
+  - Next: 2.2.4 — durable actions ("End game" with a client-side legality pre-check against
+    `tournament.scoring`, `games/{n}/complete`; "End match"/walkover; no-result), each behind
+    a `ConfirmDialog`, each disabled with a reason while offline (unlike the ephemeral taps
+    built here, which deliberately stay live offline).

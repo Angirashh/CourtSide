@@ -1,6 +1,8 @@
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, Swords } from 'lucide-react'
 import { useLiveMatch } from '@/hooks/use-live-matches'
+import { useLiveMatchTapper } from '@/hooks/use-live-match-tapper'
+import { useOutboxFlush } from '@/hooks/use-outbox-flush'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
@@ -10,11 +12,12 @@ import { extractErrorMessage } from '@/lib/api/client'
 import { cn } from '@/lib/utils'
 import type { LiveMatchState } from '@/types/api'
 
-// Phase 2.2.2: the point-by-point tapper's static shape -- scoreboard, completed-game
-// history, and the two tap zones, consuming `useLiveMatch` via plain polling. No optimistic
-// wiring yet (Phase 2.2.3), and no "Start match"/"End game"/walkover/no-result actions yet
-// (Phase 2.2.4) -- those are state-transition actions this sub-step deliberately leaves out
-// so the visual shape can be reviewed on its own first.
+// Phase 2.2.2 built the point-by-point tapper's static shape -- scoreboard, completed-game
+// history, and the two tap zones, consuming `useLiveMatch` via plain polling, with the tap
+// zones deliberately inert. Phase 2.2.3 (this file now) wires the real interaction via
+// `useLiveMatchTapper` -- this codebase's first optimistic update. No "Start match"/"End
+// game"/walkover/no-result actions yet (Phase 2.2.4) -- those are durable, confirmation-
+// gated actions, not point taps, and still deliberately left out.
 
 const statusConfig: Record<string, { label: string; variant: 'neutral' | 'warning' | 'live' | 'success' }> = {
   PENDING: { label: 'Not ready', variant: 'neutral' },
@@ -63,13 +66,11 @@ function CompletedGamesRow({ games }: { games: LiveMatchState['games'] }) {
   )
 }
 
-function TapZone({ label, value }: { label: string; value: number }) {
+function TapZone({ label, value, onTap }: { label: string; value: number; onTap: () => void }) {
   return (
     <button
       type="button"
-      // Deliberately inert for now (Phase 2.2.3 wires the real optimistic PUT /score call) --
-      // kept as a real <button>, not a disabled-looking placeholder, so this sub-step's
-      // design review sees the actual tappable shape, not a stand-in for it.
+      onClick={onTap}
       // min-w-0 is load-bearing here: without it, a flex child's default min-width:auto stops
       // the label below from truncating, which grows this whole button past its flex-1 share
       // and overflows the row instead of just ellipsizing the name.
@@ -118,6 +119,8 @@ export function LiveScoringPage() {
   const { matchId } = useParams<{ matchId: string }>()
   const navigate = useNavigate()
   const { data: match, isLoading, isError, error, refetch } = useLiveMatch(matchId)
+  const tapper = useLiveMatchTapper(matchId, match)
+  useOutboxFlush()
 
   if (isLoading) return <LiveScoringSkeleton />
 
@@ -132,6 +135,9 @@ export function LiveScoringPage() {
   }
 
   const inProgress = match.status === 'IN_PROGRESS'
+  // Falls back to the plain query data for the one render that can land between `match`
+  // becoming available and the tapper's own sync effect running -- never shows a blank tile.
+  const tapState = tapper.state ?? { game_no: match.game_no, s1: match.s1, s2: match.s2 }
 
   return (
     <div className="space-y-5">
@@ -153,19 +159,19 @@ export function LiveScoringPage() {
       <Card className="p-4 sm:p-5">
         <div className="mb-3 flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-[.16em] text-court-cream/60">
           <Swords className="size-3" aria-hidden="true" />
-          Game {match.game_no}
+          Game {tapState.game_no}
         </div>
         <div className="flex items-start justify-center gap-3 sm:gap-6">
           <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
             <InitialsAvatar name={match.side1} seed={`${match.id}-side1`} />
             <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side1}</span>
-            <ScoreTile value={match.s1} active={inProgress} />
+            <ScoreTile value={tapState.s1} active={inProgress} />
           </div>
           <span className="mt-9 shrink-0 text-sm font-bold text-court-cream/60">–</span>
           <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
             <InitialsAvatar name={match.side2} seed={`${match.id}-side2`} />
             <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side2}</span>
-            <ScoreTile value={match.s2} active={inProgress} />
+            <ScoreTile value={tapState.s2} active={inProgress} />
           </div>
         </div>
       </Card>
@@ -174,8 +180,8 @@ export function LiveScoringPage() {
 
       {inProgress ? (
         <div className="flex gap-3">
-          <TapZone label={match.side1} value={match.s1} />
-          <TapZone label={match.side2} value={match.s2} />
+          <TapZone label={match.side1} value={tapState.s1} onTap={() => tapper.tap(1)} />
+          <TapZone label={match.side2} value={tapState.s2} onTap={() => tapper.tap(2)} />
         </div>
       ) : (
         <Card className="flex flex-col items-center gap-1 px-6 py-10 text-center">
