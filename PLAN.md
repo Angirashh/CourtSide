@@ -145,11 +145,12 @@ owner decision that resolved the one open question):
   **Phase 2.3 complete**
 
 **2.4 — Retire/scope down the old push mechanism**
-- [ ] Judgment call made 2026-12-07 (flagging, not re-deciding, when we get here):
-  `notify_tournament_changed` also fires from non-score routes (schedule regen, tournament
-  start/end, player withdraw, court reschedule, operator revoke) that the new broadcaster
-  doesn't cover (§6.5 scopes it to live *match* state only). Current plan: keep Postgres NOTIFY
-  for those, move only match-score push to the new SSE channel. Revisit if this turns out wrong.
+- [x] Investigated 2026-12-10 (see note below) — **superseded, not executed as originally
+  written**: the 2026-12-07 call's premise ("move match-score push to the new SSE channel")
+  turned out not to correspond to any real redundant call site once Phases 2.1–2.3 were
+  actually built. Every `notify_tournament_changed` call site, including the three durable
+  live-engine actions, earns its keep; removing any of them would be a regression, not a
+  cleanup. Closed out with two clarifying code comments instead of a functional change.
 
 ## Phase 3 — Read models
 - [ ] Create Layer B tables: `player_profile`, `player_tournament_results`, `player_match_history`, `tournament_summary`
@@ -2367,3 +2368,57 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     decision note) — or, if the owner prefers, returning to the still-deferred Phase 2.0.3.6/
     2.0.4 cleanup (actual `LegacyMatch`/`LegacyTeamTieGame` class deletion, old table drops),
     still blocked on the parallel athlete-insights feature's uncommitted files.
+- **2026-12-10, Phase 2.4 investigated and closed out — no functional change.**
+  - Scoped via Plan mode + 2 parallel Explore agents (one backend: every
+    `notify_tournament_changed` call site across the whole app; one frontend: exactly what
+    depends on the old SSE push for `tournament-live-page.tsx`) before touching anything,
+    since the 2026-12-07 judgment call predated Phases 2.1–2.3 actually being built and its
+    premise needed checking against what exists now, not assumed still true.
+  - **What the investigation found, concretely**:
+    1. The worry that motivated the original call — needless Postgres NOTIFY traffic on every
+       point tap — never materialized in the engine as built. `update_live_match_score` (the
+       `PUT /live/matches/{id}/score` point-tap handler) never called `notify_tournament_changed`
+       at all; it's a pure in-memory/buffered write with no `db.commit()` in that function.
+       Nothing to remove there.
+    2. The three durable live-engine actions (`complete_live_match_game`, `walkover_live_match`,
+       `no_result_live_match` in `app/live/routes.py`) each call `notify_tournament_changed`
+       once, and it's the **only** mechanism pushing, to a spectator on
+       `tournament-live-page.tsx`: a completed match's final score/winner in `FixtureMatchRow`,
+       `BracketTree` filling in a next-round TBD slot (via `_propagate_knockout_winner`,
+       `match_progression.py`), group/Swiss stage transitions, Round Robin/Team Friendly
+       standings, and the podium reveal. Confirmed via grep: `match_progression.py` never
+       touches `registry`/`mark_dirty`/`broadcaster` — the Phase 2.1 engine's own SSE channel
+       is deliberately scoped to one match's live game-state only (architecture.md S:6.5), so
+       it structurally cannot carry any of the above. Removing these three NOTIFY calls would
+       drop all of it to the 45s `LIVE_PAGE_BACKSTOP_MS` poll — explicitly documented in
+       `use-public.ts` as insurance for a *missed* push, not a primary channel — making the
+       live page feel slower, the opposite of this whole effort's point.
+    3. Team-tie game scoring (`routes_team_ties.py`) has no live-engine equivalent at all (the
+       same scope boundary repeated throughout Phases 2.1–2.3) — its `notify_tournament_changed`
+       calls are its only push mechanism, full stop.
+  - **Conclusion**: every current call site earns its keep. The 2026-12-07 note's "move
+    match-score push to the new channel" doesn't correspond to any real, currently-redundant
+    call site — the new channel and the old one were never actually carrying overlapping
+    data, so there was nothing to "move." This is a legitimate, honest outcome of properly
+    scoping a phase: not every phase ends in new code, and executing a stale pre-decision
+    mechanically here would have been a real regression, not a cleanup.
+  - **Action taken instead of a functional change**: two clarifying code comments, so this
+    doesn't get silently rediscovered or — worse — "cleaned up" by a future pass based on the
+    now-superseded 2026-12-07 note:
+    - `backend/app/live/routes.py`: a short comment at each of the three durable-action
+      `notify_tournament_changed` calls, explaining it is not superseded by this module's own
+      `mark_dirty`/delta-flush, and why.
+    - `frontend/src/hooks/use-public.ts`: a note on `useLiveTournamentEvents` clarifying it is
+      not legacy/redundant with `useLiveTournamentSnapshot` — they carry genuinely different
+      data (REST-visible structural truth vs. one match's ephemeral live game-state) and both
+      stay.
+  - Verification: full backend suite (`python -m pytest tests`, 231 passed — comment-only
+    change, included anyway since it costs nothing) and `npm run build`/`lint`/`lint:design`
+    on the frontend (clean) — confirming the comments themselves introduced no syntax issues.
+  - Committed: `backend/app/live/routes.py`, `frontend/src/hooks/use-public.ts`, `PLAN.md`.
+  - Phase 2 (architecture.md's live-scoring rework) is now fully built and documented end to
+    end: backend engine (2.1) → operator UI (2.2) → spectator UI (2.3) → old-mechanism
+    reconciliation (2.4). Next: Phase 3 (read models/ratings, has an open rating-system
+    decision blocking it) or the still-deferred Phase 2.0.3.6/2.0.4 legacy-class/table
+    cleanup, blocked on the parallel athlete-insights feature's uncommitted files — owner's
+    call which to pick up next.

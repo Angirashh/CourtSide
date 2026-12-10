@@ -237,6 +237,13 @@ def complete_live_match_game(
     else:
         match.games = updated_games
 
+    # Phase 2.4 (investigated, not removed): this is NOT superseded by this module's own
+    # mark_dirty/delta-flush below. That channel only ever carries this one match's live
+    # game-state (architecture.md S:6.5's deliberate scope). finalize_match_result's
+    # knockout-winner propagation / group-swiss stage transitions write to OTHER matches'
+    # rows (see match_progression.py) and never call mark_dirty for them -- the public
+    # bracket/standings/final-score views (tournament-live-page.tsx) only learn about those
+    # through this NOTIFY. Removing it would make the live page feel slower, not cleaner.
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
@@ -267,6 +274,10 @@ def walkover_live_match(
         raise HTTPException(status_code=400, detail="That side has no resolved player to award the walkover to.")
 
     finalize_match_result(match, winner_id, db, is_walkover=True)
+    # Phase 2.4 (investigated, not removed) -- same reasoning as complete_live_match_game's
+    # own call above: this is the only thing that pushes this walkover's knockout-progression/
+    # standings effects on OTHER matches to spectators; this module's mark_dirty below only
+    # ever covers this one match's live game-state.
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
@@ -299,6 +310,9 @@ def no_result_live_match(
         )
 
     mark_match_no_result(match, db)
+    # Phase 2.4 (investigated, not removed) -- same reasoning as the two calls above: drives
+    # the public bracket/standings/final-score views, which this module's mark_dirty below
+    # never covers for matches other than this one.
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
