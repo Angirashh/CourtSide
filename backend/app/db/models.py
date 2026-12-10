@@ -17,6 +17,7 @@ from sqlalchemy import (
     JSON,
     Index,
     UniqueConstraint,
+    CheckConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import declarative_base, relationship
@@ -811,3 +812,162 @@ class Match(Base):
     @property
     def is_skipped(self):
         return self.is_no_result
+
+
+# =====================================================================
+# LAYER B -- READ MODELS (Phase 3.0, architecture.md S:4)
+# =====================================================================
+# Denormalized, rebuildable-only read tables: written exclusively by
+# rebuild_tournament_read_models()/refresh_player_profile() (Phase 3.1, not yet built) --
+# never edited directly from any other code path, safe to delete and rebuild at any time. No
+# ORM relationships on these classes on purpose: the entire point of this layer is "no joins
+# on the read path" (every value a screen needs is already inline on the row), so nothing
+# here should tempt a caller into joining back to the normalized core.
+#
+# Rating/ranking fields are deliberately excluded from this pass (architecture.md's `rating`,
+# `global_rank`, `ranking_points_earned`, and every table's `rating_before`/`rating_after`) --
+# backlogged pending the Elo-vs-Glicko-2 decision (architecture.md S:11 item 1) rather than
+# shipped as a column that's always the same placeholder value. Adding them later is an
+# isolated follow-up migration, not a rework of what's here.
+#
+# `player_profile`'s copied identity fields mirror what `Player` (players.id) actually has
+# today -- a single `name` field, no first/last split, no `avatar_url` column -- rather than
+# architecture.md's fuller aspirational list; nothing here invents a field with no source data.
+_MATCH_HISTORY_RESULT_CHECK = "result in ('W','L','NR')"
+_MATCH_HISTORY_RESULT_TYPE_CHECK = "result_type in ('NORMAL','WALKOVER','NO_RESULT')"
+_MATCH_HISTORY_MATCH_TYPE_CHECK = "match_type in ('SINGLES','DOUBLES')"
+
+
+class PlayerProfile(Base):
+    """One row per player (SCD Type 4 "current" table) -- architecture.md S:4.1."""
+    __tablename__ = "player_profile"
+    __table_args__ = (
+        Index("ix_player_profile_last_played", "last_played_at"),
+    )
+
+    player_id = Column(String, ForeignKey("players.id", ondelete="CASCADE"), primary_key=True)
+
+    # Copied profile fields (SCD Type 1, synced on edit)
+    display_name = Column(String, nullable=False)
+    club_or_city = Column(String, nullable=True)
+    gender = Column(String, nullable=True)
+    dominant_hand = Column(String, nullable=True)
+    preferred_formats = Column(StringList, nullable=False, default=list)
+    bio = Column(String, nullable=True)
+
+    # Derived career aggregates
+    tournaments_played = Column(Integer, nullable=False, default=0)
+    matches_played = Column(Integer, nullable=False, default=0)
+    wins = Column(Integer, nullable=False, default=0)
+    losses = Column(Integer, nullable=False, default=0)
+    win_pct = Column(Float, nullable=False, default=0.0)
+    games_won = Column(Integer, nullable=False, default=0)
+    games_lost = Column(Integer, nullable=False, default=0)
+    points_won = Column(Integer, nullable=False, default=0)
+    points_lost = Column(Integer, nullable=False, default=0)
+    titles = Column(Integer, nullable=False, default=0)
+    podiums = Column(Integer, nullable=False, default=0)
+    best_placement = Column(Integer, nullable=True)
+    current_streak = Column(Integer, nullable=False, default=0)
+    recent_form = Column(String, nullable=False, default="")
+    last_played_at = Column(DateTime(timezone=True), nullable=True)
+    last_tournament = Column(JSON, nullable=True)  # {"id","name","date","placement","label"}
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+
+
+class PlayerTournamentResult(Base):
+    """One row per player per tournament (SCD Type 4 history) -- architecture.md S:4.2."""
+    __tablename__ = "player_tournament_results"
+    __table_args__ = (
+        Index("ix_ptr_player_date", "player_id", "tournament_date"),
+    )
+
+    player_id = Column(String, ForeignKey("players.id", ondelete="CASCADE"), primary_key=True)
+    tournament_id = Column(String, primary_key=True)
+
+    tournament_name = Column(String, nullable=False)
+    tournament_date = Column(DateTime(timezone=True), nullable=False)
+    category = Column(String, nullable=True)
+    format = Column(String, nullable=True)
+    venue = Column(String, nullable=True)
+
+    entry_id = Column(String, nullable=False)
+    seed = Column(Integer, nullable=True)
+    field_size = Column(Integer, nullable=False, default=0)
+    final_placement = Column(Integer, nullable=True)
+    placement_label = Column(String, nullable=True)  # 'Champion','Runner-up','Semi-finalist',...
+
+    matches_played = Column(Integer, nullable=False, default=0)
+    wins = Column(Integer, nullable=False, default=0)
+    losses = Column(Integer, nullable=False, default=0)
+    games_won = Column(Integer, nullable=False, default=0)
+    games_lost = Column(Integer, nullable=False, default=0)
+    points_won = Column(Integer, nullable=False, default=0)
+    points_lost = Column(Integer, nullable=False, default=0)
+
+
+class PlayerMatchHistory(Base):
+    """One row per player per match played -- architecture.md S:4.3. NO_RESULT matches are
+    inserted (result='NR') and excluded from stats; BYE matches are never inserted at all."""
+    __tablename__ = "player_match_history"
+    __table_args__ = (
+        Index("ix_pmh_player_time", "player_id", "played_at"),
+        Index("ix_pmh_h2h", "player_id", "opponent_player_id", "played_at"),
+        CheckConstraint(_MATCH_HISTORY_RESULT_CHECK, name="ck_pmh_result"),
+        CheckConstraint(_MATCH_HISTORY_RESULT_TYPE_CHECK, name="ck_pmh_result_type"),
+        CheckConstraint(_MATCH_HISTORY_MATCH_TYPE_CHECK, name="ck_pmh_match_type"),
+    )
+
+    player_id = Column(String, ForeignKey("players.id", ondelete="CASCADE"), primary_key=True)
+    match_id = Column(String, primary_key=True)
+    tournament_id = Column(String, nullable=False)
+    tournament_name = Column(String, nullable=False)
+
+    played_at = Column(DateTime(timezone=True), nullable=False)
+    stage = Column(String, nullable=False)
+    round_label = Column(String, nullable=True)  # 'Final','Semi-final','Group A · R2'
+    court_name = Column(String, nullable=True)
+    match_type = Column(String, nullable=False)
+
+    partner_player_id = Column(String, nullable=True)
+    partner_name = Column(String, nullable=True)
+    opponent_player_id = Column(String, nullable=True)
+    opponent_name = Column(String, nullable=False)  # "Ravi S" or "Ravi S / Neha P"
+    opponent2_player_id = Column(String, nullable=True)
+
+    result = Column(String, nullable=False)
+    result_type = Column(String, nullable=False)
+    score_summary = Column(String, nullable=True)  # from THIS player's side: '21-18, 19-21'
+    games = Column(JSON, nullable=False, default=list)  # [{"g":1,"me":21,"opp":18}, ...]
+    games_won = Column(Integer, nullable=False, default=0)
+    games_lost = Column(Integer, nullable=False, default=0)
+    points_won = Column(Integer, nullable=False, default=0)
+    points_lost = Column(Integer, nullable=False, default=0)
+
+
+class TournamentSummary(Base):
+    """One row per closed tournament -- architecture.md S:4.4."""
+    __tablename__ = "tournament_summary"
+    __table_args__ = (
+        Index("ix_tsum_starts", "starts_at"),
+    )
+
+    tournament_id = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    starts_at = Column(DateTime(timezone=True), nullable=True)
+    venue = Column(String, nullable=True)
+    category = Column(String, nullable=True)
+    format = Column(String, nullable=True)
+    tournament_type = Column(String, nullable=True)
+    organiser_name = Column(String, nullable=True)
+
+    field_size = Column(Integer, nullable=False, default=0)
+    matches_played = Column(Integer, nullable=False, default=0)
+    champion = Column(JSON, nullable=True)  # {"player_id"|"team_id","name"}
+    podium = Column(JSON, nullable=True)  # [{"place":1,...},{"place":2,...},{"place":3,...}]
+    standings = Column(JSON, nullable=True)  # final tables per group/overall, names inline
+    bracket = Column(JSON, nullable=True)  # every match: round, pos, side names, scores, winner
+    stats = Column(JSON, nullable=True)  # {"longest_match":...,"biggest_upset":...,...}
+
+    closed_at = Column(DateTime(timezone=True), nullable=False)
+    version = Column(Integer, nullable=False, default=1)  # bumped on every rebuild (cache-busting)

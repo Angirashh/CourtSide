@@ -152,12 +152,25 @@ owner decision that resolved the one open question):
   live-engine actions, earns its keep; removing any of them would be a regression, not a
   cleanup. Closed out with two clarifying code comments instead of a functional change.
 
-## Phase 3 — Read models
-- [ ] Create Layer B tables: `player_profile`, `player_tournament_results`, `player_match_history`, `tournament_summary`
-- [ ] Implement close pipeline (`POST /tournaments/{id}/close`) + `rebuild_tournament_read_models` + rating system
-  - OPEN decision blocking this: Elo (default) vs Glicko-2, K values — confirm with owner before coding ratings
-- [ ] Backfill: run rebuild for every closed tournament in date order; compare totals with old athlete stats; drop old stat columns
-- [ ] Switch profile/history/leaderboard/tournament-history endpoints to read tables
+## Phase 3 — Read models (scoped via Plan mode + 3 parallel Explore agents on 2026-12-10 —
+see note below for findings, the parallel-feature conflict found, and the owner decision to
+defer rating entirely rather than resolve it now)
+- [x] 3.0 Create Layer B tables: `player_profile`, `player_tournament_results`,
+  `player_match_history`, `tournament_summary` — **rating/ranking fields deliberately
+  excluded**, see note below — see note below
+- [ ] 3.1 `rebuild_tournament_read_models(tournament_id)` + wire into the existing
+  `end_tournament` route (extend, don't replace) + extend `finalize_athlete_career_stats` to
+  cover TEAM tournaments too (currently INDIVIDUAL-only, a real gap found during 3.0's scoping)
+- [ ] 3.2 Backfill: run rebuild for every already-completed tournament in date order; compare
+  totals against `Player`'s existing stat columns before trusting the new tables
+- [ ] 3.3 Switch `routes_athletes.py`'s profile/history endpoints to read from the new tables
+  — explicitly deferred until the parallel, uncommitted athlete-insights feature's fate is
+  resolved (it currently extends the exact function this sub-step would replace, built on
+  the `LegacyMatch` table Phase 2.0.3.6 wants gone); a leaderboard endpoint/page is new work
+  here too, since none exists today
+- [ ] **Backlog, not scheduled**: the rating system decision (Elo vs Glicko-2, K values) and
+  the columns/computation/replay logic it requires — deferred by owner decision 2026-12-10,
+  not stubbed with placeholder values
 
 ## Phase 4 — Hosting move
 - [ ] Specified in `docs/DEPLOYMENT_AWS.md` (doesn't exist in this repo yet — create or confirm location/contents before this phase). Independent of Phases 1–3; can ship before/after/alongside.
@@ -2422,3 +2435,84 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     decision blocking it) or the still-deferred Phase 2.0.3.6/2.0.4 legacy-class/table
     cleanup, blocked on the parallel athlete-insights feature's uncommitted files — owner's
     call which to pick up next.
+- **2026-12-10, Phase 3 scoped via Plan mode + 3 parallel Explore agents; 3.0 done.**
+  - **Findings, ground truth vs. architecture.md's (sometimes aspirational) design**: there
+    are **three** match-shaped tables today, not the two architecture.md describes —
+    `LegacyMatch` (table `matches`, pre-cutover, explicitly "do not add new functionality
+    here... delete once nothing references it," Phase 2.0.3.6), `LiveMatch` (table
+    `live_matches`, the live engine every Phase 2 sub-step built against), and `Match` (table
+    `matches_v2`) — an **already-scaffolded, currently-unused** archive model whose own
+    docstring says it exists specifically for "Phase 3's close pipeline." So this phase wasn't
+    starting from nothing. Career stats (`ranking_points`, `tournaments_played`,
+    `matches_played/won/lost`) live on `Player` today; no `rating`/Elo/Glicko field exists
+    anywhere; `ranking_points` is never actually incremented by anything (confirmed on both
+    backend and frontend — a frontend comment says "`points_earned` is currently always 0...
+    disabled until a real points/rating system exists"). There's no `POST .../close` — only
+    `POST /tournaments/{id}/end`, which already has the right structural guards and already
+    calls `finalize_athlete_career_stats`, but **only for `TournamentType.INDIVIDUAL`** — team
+    tournaments get no stat update at all today, a real gap to fix in 3.1. Layer B itself is
+    genuinely greenfield. There is **no leaderboard page anywhere in the frontend** (the only
+    "leaderboard" hit in the whole repo is marketing copy on `/about`) and **no
+    cross-tournament match-history/head-to-head UI** — "My matches" is strictly scoped to one
+    tournament — so `routes_athletes.py`'s live-joined, process-cached `_build_athlete_detail`
+    is the entire current surface this phase would eventually replace.
+  - **A real conflict found, not created by this phase**: a separate, parallel, uncommitted
+    feature in this working tree (`athlete_insights.py`, a `routes_athletes.py` diff, several
+    frontend player-profile components — recent form, rivals/head-to-head, game/point-level
+    stats) is built entirely against **`LegacyMatch`**, the exact table marked for deletion
+    since Phase 2.0.3.6, and reflects none of the matches scored through the live engine
+    since. Pre-existing, not something this phase caused — but it means `routes_athletes.py`
+    isn't a safe place for 3.0/3.1 to touch yet. Per this engagement's standing rule, those
+    files are untouched, uncommitted, and will stay that way; 3.3 (switching the live
+    endpoints over) is explicitly deferred until that feature's fate is resolved.
+  - **Owner decision**: when asked Elo vs Glicko-2 (architecture.md's own explicitly-flagged
+    blocking decision), the owner asked first whether rating was even in scope for this phase,
+    then chose to **defer the whole rating system to backlog** rather than decide now, and
+    proceed with everything else. Resolved by excluding `rating`, `global_rank`,
+    `ranking_points`/`ranking_points_earned`, and both tables' `rating_before`/`rating_after`
+    from today's schema **outright** — not stubbed with a placeholder value (a column that's
+    always 1500 or always 0 is a half-finished feature, and Elo vs Glicko-2 would need
+    different columns anyway, since Glicko-2 needs a rating-deviation/volatility pair Elo
+    doesn't). Adding them later is an isolated follow-up migration once the algorithm is
+    picked; architecture.md's own `replay_all_ratings()` correction story already assumes
+    ratings can be computed after the fact, so nothing is lost by waiting.
+  - **3.0 implemented**: four new SQLAlchemy models appended to `backend/app/db/models.py`
+    (`PlayerProfile`, `PlayerTournamentResult`, `PlayerMatchHistory`, `TournamentSummary`),
+    matching architecture.md S:4.1–4.4 minus the excluded rating/points columns/indexes.
+    `PlayerProfile`'s copied identity fields mirror what `Player` actually has today (a single
+    `name` field, no first/last split, no `avatar_url` column) rather than inventing fields
+    with no source data. No ORM relationships on any of the four classes, deliberately — the
+    whole point of Layer B is "no joins on the read path." New Alembic revision
+    `bffaf0a6e2b7` (head was `25673a9d5a19`) creates the four tables + their (non-rating)
+    indexes + `player_match_history`'s three CHECK constraints (`result`/`result_type`/
+    `match_type`), following this repo's own established convention of CHECK-constraining
+    enum-like text columns rather than native Postgres enums. `preferred_formats` uses the
+    same Postgres-`ARRAY`/SQLite-`JSON` split `StringList`/the `preferred_format` migration
+    already established, via a standalone `_formats_type(bind)` helper (not importing
+    `StringList` itself, so this migration keeps working even if that class later changes).
+    Autogenerate also surfaced two pre-existing, unrelated drift items (`matches.is_no_result`
+    and `players.ranking_points` nullability) — left untouched, consistent with this
+    engagement's established practice of not bundling unrelated fixes into one migration.
+  - No service/route/pipeline code yet, no `end_tournament`/`routes_athletes.py` changes —
+    this sub-step is schema only, mirroring every other phase's own "plumbing first"
+    precedent (2.1.0/2.2.0/2.3.0).
+  - **Verified, same order as every schema sub-step in this engagement**: fresh SQLite
+    `upgrade head` clean; fresh SQLite `downgrade -1`/`upgrade head` round trip clean; fresh
+    local Postgres (`courtside_test`, the dedicated scratch test DB this repo already uses
+    for its real test suite — confirmed via `tests/conftest.py`, not the shared dev/Supabase
+    DB) `upgrade head` → `compare_metadata` **0 diffs**; `downgrade -1`/`upgrade head` round
+    trip on that same DB → `compare_metadata` 0 diffs again; full `pytest` suite against the
+    same freshly-migrated Postgres (**231 passed**, same count as before this change, since
+    `Base.metadata.create_all()` — what the test suite's own fixture uses — builds the new
+    tables identically to the Alembic path).
+  - **A real database-safety moment, handled correctly**: autogenerating the migration
+    requires introspecting a live Postgres DB at the current head revision — used the local
+    `courtside_test` DB for this (read-only introspection regardless), not the shared
+    dev/Supabase instance, consistent with this engagement's standing database-safety rules.
+  - Committed: `backend/app/db/models.py`,
+    `backend/alembic/versions/bffaf0a6e2b7_create_player_profile_player_tournament_.py`,
+    `PLAN.md`.
+  - Next: 3.1 — `rebuild_tournament_read_models(tournament_id)`, wired into the existing
+    `end_tournament` route (extend, don't replace — it already has the right guards), reading
+    from `LiveMatch`/`TeamTie`/`TeamTieGame` (never `LegacyMatch`), and extending
+    `finalize_athlete_career_stats` to cover TEAM tournaments too.
