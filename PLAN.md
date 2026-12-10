@@ -137,9 +137,9 @@ owner decision that resolved the one open question):
   delta-flush loop, not just point taps) + frontend plumbing: `livePublicApi`,
   `useLiveTournamentSnapshot` (backstop poll + real SSE snapshot/delta cache merge) — no UI
   yet — see note below
-- [ ] 2.3.1 The "Live now" section: a new read-only `LiveMatchCard` component + a section on
+- [x] 2.3.1 The "Live now" section: a new read-only `LiveMatchCard` component + a section on
   `tournament-live-page.tsx`'s Overview tab, fed by `useLiveTournamentSnapshot` filtered to
-  `IN_PROGRESS` and cross-referenced against `tournament.matches` by id
+  `IN_PROGRESS` and cross-referenced against `tournament.matches` by id — see note below
 - [ ] 2.3.2 (open, revisit after seeing 2.3.1 in the browser) whether "My matches" should
   also surface `LiveMatchCard` for a logged-in player's own live match
 
@@ -2266,3 +2266,60 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     `IN_PROGRESS` and cross-referenced against `tournament.matches` by `id` (the mechanism
     that naturally excludes team-tie entries, keeping this phase inside the same
     individual-matches-only boundary every other live-scoring sub-step has kept).
+- **2026-12-10, Phase 2.3.1 done: the "Live now" section is live.**
+  - New `frontend/src/components/public/live-match-card.tsx` — `LiveMatchCard({ match:
+    LiveViewerMatch })` + a private `CompletedGamesRow`, both fresh/duplicated rather than
+    extracted from the operator tapper's private sub-components, per the plan's own call.
+    Layout is deliberately **not** the operator tapper's horizontal avatar-beside-score row:
+    side names sit on their own full-width row above the score (`min-w-0 flex-1 truncate`
+    each), a lesson carried over directly from Phase 2.2.2's own bug (a flex child squeezed
+    beside a score tile truncates badly or overflows at 390px) rather than re-discovering it
+    the hard way a third time. `Badge variant="live" pulse` for the live indicator (the
+    design system's own `signal`-token convention, used correctly here unlike
+    `team-fixture-visualizer.tsx`'s pre-existing, out-of-scope `variant="success"` drift noted
+    in 2.3's planning). Court + "Game N" as a single meta line; `tabular-nums` on both the
+    running score and the completed-game chips.
+  - `tournament-live-page.tsx`: added `useLiveTournamentSnapshot(id, enabled)` alongside the
+    existing `useLiveTournamentEvents` call (same "skip once COMPLETED" condition, called
+    unconditionally for every tournament type — a TEAM tournament's `tournament.matches` is
+    always empty, so the id cross-reference below naturally yields nothing without needing a
+    tournament-type check). Derived `liveMatches` (filtered to `status === 'IN_PROGRESS'` and
+    `id` present in `tournament.matches`) computed right after the early-return guards,
+    alongside the page's other derived values. The new section is the **first** child of the
+    Overview tab's post-start branch — ahead of `winnerCard`/`FormatOverviewBlock` — on the
+    reasoning that "what's happening right now" is the most time-sensitive thing a spectator
+    wants, and in practice the two sections never really compete for attention anyway (a
+    tournament with a decided winner has no in-progress matches left to show).
+  - **Scope decision made explicitly, not by default**: the section hides entirely when
+    nothing is live, rather than showing a persistent "Nothing live right now" line (the
+    design system's own state rule permits either). Reasoning: the Overview tab already
+    stacks several other conditionally-rendered teaser sections; adding a static "nothing
+    live" banner for what is, in practice, the common case (between rounds, pre-tournament,
+    post-completion) would be more clutter than signal — consistent with how `winnerCard`
+    itself already renders nothing rather than an explicit "no winner yet" placeholder.
+  - Verification: `npm run build`/`lint`/`lint:design` clean (the design-lint hook caught 2
+    `faint-text` violations live, during writing — both `text-court-cream/40` — fixed to
+    `/60` immediately, same as every prior sub-step's pattern). Real-browser check via a
+    throwaway Playwright script (`.verify/zzz-scratch-2.3.1.mjs`, deleted after, not
+    committed), fully mocked via `page.route()` (`/public/tournaments/{id}` +
+    `/standings` + the old `/events` SSE route + the new `/live/tournaments/{id}/snapshot`
+    and `/stream`, no backend needed) at 390×844, covering: (1) an individual tournament with
+    one real live match shows the section with the correct score and a completed-game chip;
+    (2) nothing live → the section is fully absent from the DOM, not just visually empty; (3)
+    a TEAM tournament whose live snapshot contains a team-tie-shaped entry correctly shows no
+    "Live now" section at all, confirming the id-cross-reference exclusion mechanism actually
+    works, not just in theory; (4) deliberately very long player names truncate cleanly with
+    zero horizontal page overflow, confirmed via `document.documentElement.scrollWidth` vs.
+    `clientWidth` rather than just eyeballing a screenshot. All four scenarios additionally
+    screenshotted and reviewed. Ran `/courtside-ui-review`'s manual checklist on top of the
+    clean automated checks: no further findings — nothing interactive was added (no new tap
+    targets/focus rings to check), tokens/`tabular-nums`/truncation were all already verified
+    above, and the `Badge` component's pulse animation already respects
+    `prefers-reduced-motion` with no new code needed for that.
+  - Committed: `frontend/src/components/public/live-match-card.tsx`,
+    `frontend/src/pages/public/tournament-live-page.tsx`, `PLAN.md`.
+  - Next: 2.3.2 — open, revisit now that 2.3.1 is actually visible in the browser: should
+    "My matches" (a logged-in player's own registered matches) also surface `LiveMatchCard`
+    for one of their matches that's currently live? Genuinely undecided until this point;
+    `LiveMatchCard` is now a small, self-contained, reusable component, so the cost of saying
+    yes is low if the owner wants it.

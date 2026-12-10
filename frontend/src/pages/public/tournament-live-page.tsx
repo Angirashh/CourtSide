@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, GitBranch, MapPin, Network, Repeat, Swords, Trophy, UserX, Users } from 'lucide-react'
 import axios from 'axios'
 import { useLiveTournamentEvents, usePublicStandings, usePublicTournament } from '@/hooks/use-public'
+import { useLiveTournamentSnapshot } from '@/hooks/use-live-tournament-snapshot'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useMyRegistrations } from '@/hooks/use-player-auth'
 import { useOnlineStatus } from '@/hooks/use-online-status'
@@ -27,6 +28,7 @@ import { TeamStandingsView } from '@/components/fixtures/team-standings-view'
 import { CaptainLineupPanel } from '@/components/tournament/captain-lineup-panel'
 import { PublicStandingsTable } from '@/components/public/public-standings-table'
 import { MedalPodium } from '@/components/public/medal-podium'
+import { LiveMatchCard } from '@/components/public/live-match-card'
 // Hidden for now — didn't look good. import { MatchProgressBar } from '@/components/public/match-progress-bar'
 import { extractErrorMessage } from '@/lib/api/client'
 import { computeStandings, computeTeamStandings } from '@/lib/standings'
@@ -99,6 +101,12 @@ export function TournamentLivePage() {
   // further, so there's nothing left to push. Defaults to connected while status is still
   // unknown (tournament not loaded yet) so live/upcoming tournaments connect immediately.
   useLiveTournamentEvents(id, tournament?.status !== 'COMPLETED')
+  // Same "skip once COMPLETED" condition as the SSE hook above -- a finished tournament can't
+  // have anything live left to show. Safe to call unconditionally for every tournament type
+  // (including TEAM, where `tournament.matches` is always empty): the cross-reference below
+  // against `tournament.matches` naturally yields nothing for a team tournament, the same
+  // mechanism that keeps every live-scoring sub-step scoped to individual matches only.
+  const { data: liveSnapshot } = useLiveTournamentSnapshot(id, tournament?.status !== 'COMPLETED')
   const user = useAuthStore((state) => state.user)
   const isPlayer = user?.role === 'PLAYER'
   useCourtChangeAlerts(tournament?.courts ?? [], tournament?.matches ?? [])
@@ -145,6 +153,15 @@ export function TournamentLivePage() {
   }
 
   const playersById = new Map(tournament.players.map((p) => [p.id, p]))
+
+  // Cross-referencing against `tournament.matches` by id is what naturally excludes team-tie
+  // games (they live in `tournament.team_ties`, not `tournament.matches`, so their live
+  // snapshot entries never match anything here) without needing a new marker on the snapshot
+  // payload itself -- see Phase 2.3's own plan note on why this falls out for free.
+  const individualMatchIds = new Set(tournament.matches.map((m) => m.id))
+  const liveMatches = (liveSnapshot?.matches ?? []).filter(
+    (m) => m.status === 'IN_PROGRESS' && individualMatchIds.has(m.id)
+  )
 
   const groupEntries = Object.entries(standings ?? {})
   // Team Friendly has no backend standings endpoint support (it's not a ranked bracket/
@@ -299,6 +316,17 @@ export function TournamentLivePage() {
                 </>
               ) : (
                 <div className="space-y-6">
+                  {liveMatches.length > 0 && (
+                    <div className="space-y-3">
+                      <Eyebrow>Right now</Eyebrow>
+                      <h2 className="font-display text-2xl leading-none text-court-cream">Live now</h2>
+                      <div className="space-y-3">
+                        {liveMatches.map((m) => (
+                          <LiveMatchCard key={m.id} match={m} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {winnerCard}
                   <FormatOverviewBlock format={tournament.format} isTeam={isTeamTournament} numGroups={numGroups} avgGroupSize={avgGroupSize} swissRounds={swissRounds} />
 
