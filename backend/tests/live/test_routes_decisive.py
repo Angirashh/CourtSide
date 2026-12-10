@@ -1,5 +1,6 @@
 from app.core.security import create_access_token
 from app.db import models
+from app.live import registry
 
 API = "/api/v1/live"
 STANDARD_SCORING = {"points_to_win": 21, "win_by": 2, "cap": 30, "best_of": 3}
@@ -315,3 +316,58 @@ def test_no_result_requires_organiser_not_operator(client, db_session):
 
     resp = client.post(f"{API}/matches/{match.id}/no-result", headers=headers)
     assert resp.status_code == 403
+
+
+# =====================================================================
+# mark_dirty regression (Phase 2.3.0): `start`/`games/{n}/complete`/`walkover`/`no-result`
+# all call `upsert_match` but, before this fix, never `mark_dirty` -- meaning none of these
+# transitions ever reached the viewer API's delta-flush loop or got broadcast over SSE. Only
+# `PUT .../score` (tested separately) did. Each test below exercises one of the four and
+# confirms its tournament now shows up as dirty, the same observable effect the delta-flush
+# loop itself relies on (see test_viewer_routes.py's `_flush_dirty_tournaments` tests).
+# =====================================================================
+def test_start_marks_tournament_dirty(client, db_session):
+    tournament = _tournament(db_session)
+    match = _ready_match(db_session, tournament.id)
+    headers = _headers(db_session)
+
+    _start(client, headers, match.id)
+
+    assert tournament.id in registry.store.list_dirty_tournaments()
+
+
+def test_complete_game_marks_tournament_dirty(client, db_session):
+    tournament = _tournament(db_session, scoring=STANDARD_SCORING)
+    match = _ready_match(db_session, tournament.id)
+    headers = _headers(db_session)
+    _start(client, headers, match.id)
+    registry.store.drain_dirty(tournament.id)  # clear the dirty flag `_start` just set
+
+    resp = _complete_game(client, headers, match.id, 1, seq=1, s1=21, s2=15)
+    assert resp.status_code == 200, resp.text
+
+    assert tournament.id in registry.store.list_dirty_tournaments()
+
+
+def test_walkover_marks_tournament_dirty(client, db_session):
+    tournament = _tournament(db_session)
+    match = _ready_match(db_session, tournament.id)
+    headers = _headers(db_session)
+    _start(client, headers, match.id)
+    registry.store.drain_dirty(tournament.id)
+
+    resp = client.post(f"{API}/matches/{match.id}/walkover", json={"winner_side": 1}, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    assert tournament.id in registry.store.list_dirty_tournaments()
+
+
+def test_no_result_marks_tournament_dirty(client, db_session):
+    tournament = _tournament(db_session)
+    match = _ready_match(db_session, tournament.id, stage=models.LiveMatchStage.ROUND_ROBIN)
+    headers = _headers(db_session)
+
+    resp = client.post(f"{API}/matches/{match.id}/no-result", headers=headers)
+    assert resp.status_code == 200, resp.text
+
+    assert tournament.id in registry.store.list_dirty_tournaments()

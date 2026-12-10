@@ -105,6 +105,7 @@ def start_live_match(
     # by the checks above), so latest_point=None's 1/0/0 defaults are always correct.
     state = build_match_state(match, latest_point=None)
     registry.store.upsert_match(state)
+    registry.store.mark_dirty(match.tournament_id, match.id)
     return state.to_operator_dict()
 
 
@@ -243,6 +244,7 @@ def complete_live_match_game(
     new_state = build_match_state(match, latest_point=None)
     new_state.game_no, new_state.s1, new_state.s2, new_state.seq = game_no, payload.s1, payload.s2, payload.seq
     registry.store.upsert_match(new_state)
+    registry.store.mark_dirty(match.tournament_id, match.id)
     return ScoreUpdateResponse(accepted=True, seq=payload.seq)
 
 
@@ -271,6 +273,7 @@ def walkover_live_match(
 
     state = build_match_state(match, latest_point=None)
     registry.store.upsert_match(state)
+    registry.store.mark_dirty(match.tournament_id, match.id)
     return state.to_operator_dict()
 
 
@@ -302,6 +305,7 @@ def no_result_live_match(
 
     state = build_match_state(match, latest_point=None)
     registry.store.upsert_match(state)
+    registry.store.mark_dirty(match.tournament_id, match.id)
     return state.to_operator_dict()
 
 

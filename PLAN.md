@@ -130,8 +130,18 @@ agents on 2026-12-09 — see note below for findings and owner decisions):
   "Enter score" to the new tapper; team-tie games keep the old `ScoreDialog` (matches the
   backend's own team-tie deferral) — see note below — **Phase 2.2 complete**
 
-**2.3 — Frontend viewer live page**
-- [ ] `tournament-live-page.tsx`: NOTIFY-based SSE + polling backstop → snapshot+delta stream
+**2.3 — Frontend viewer live page** (scoped via Plan mode + 3 parallel Explore agents on
+2026-12-10 — see note below for findings, the backend bug found along the way, and the
+owner decision that resolved the one open question):
+- [x] 2.3.0 Backend `mark_dirty` fix (start/complete-game/walkover/no-result now reach the
+  delta-flush loop, not just point taps) + frontend plumbing: `livePublicApi`,
+  `useLiveTournamentSnapshot` (backstop poll + real SSE snapshot/delta cache merge) — no UI
+  yet — see note below
+- [ ] 2.3.1 The "Live now" section: a new read-only `LiveMatchCard` component + a section on
+  `tournament-live-page.tsx`'s Overview tab, fed by `useLiveTournamentSnapshot` filtered to
+  `IN_PROGRESS` and cross-referenced against `tournament.matches` by id
+- [ ] 2.3.2 (open, revisit after seeing 2.3.1 in the browser) whether "My matches" should
+  also surface `LiveMatchCard` for a logged-in player's own live match
 
 **2.4 — Retire/scope down the old push mechanism**
 - [ ] Judgment call made 2026-12-07 (flagging, not re-deciding, when we get here):
@@ -2173,3 +2183,86 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     wiring from the matches list (2.2.5). Next: Phase 2.3, the frontend viewer live page
     (`tournament-live-page.tsx` wired to the new snapshot+SSE API) — not yet scoped in
     detail; scope it via Plan mode + Explore agents before implementing, same as 2.1/2.2.
+- **2026-12-10, Phase 2.3 scoped via Plan mode + 3 parallel Explore agents; 2.3.0 done.**
+  - **Findings**: today's public `tournament-live-page.tsx` shows no live running score
+    anywhere — only a pulsing "On court now" badge (`FixtureMatchRow`); `Match.scores` is
+    only populated/shown once a match is completed. The OLD `useLiveTournamentEvents`
+    (`use-public.ts`) SSE hook gets a bare wake-up ping with no data, then invalidates 3 REST
+    query keys — a different mechanism from the new live engine's own viewer SSE, and one
+    that keeps doing its job (standings/roster refresh) untouched throughout this phase, per
+    the already-recorded Phase 2.4 deferral. No spectator-facing live-score component exists
+    anywhere in `components/public/`/`components/fixtures/` to build on.
+  - **Real bug found while reading the backend** (not by running anything — by grepping every
+    `mark_dirty` call site in `app/live/`): it was only ever called from
+    `update_live_match_score` (`PUT .../score`, point taps). `complete_live_match_game`,
+    `walkover_live_match`, `no_result_live_match`, and `start_live_match` all call
+    `store.upsert_match(...)` but never `store.mark_dirty(...)` — so none of those four
+    transitions ever reached the 500ms delta-flush loop or got broadcast over SSE. A
+    spectator's live view would only ever update for point taps; a completed game, walkover,
+    no-result, or match start would silently never push until a polling backstop happened to
+    catch it (and before this session, no frontend polling backstop for this data existed
+    either — see below). Fixed by adding the same one-line
+    `registry.store.mark_dirty(match.tournament_id, match.id)` call `update_live_match_score`
+    already used, right after each of the four `upsert_match` calls in
+    `backend/app/live/routes.py`.
+  - Added a regression test section to `backend/tests/live/test_routes_decisive.py`
+    (`test_start_marks_tournament_dirty`, `test_complete_game_marks_tournament_dirty`,
+    `test_walkover_marks_tournament_dirty`, `test_no_result_marks_tournament_dirty`) — each
+    calls the real route via `client`, then asserts the tournament now appears in
+    `registry.store.list_dirty_tournaments()`, the same observable effect
+    `test_viewer_routes.py`'s own `_flush_dirty_tournaments` tests already rely on. Full
+    backend suite: **231 passed** (227 + 4 new), fresh SQLite, no migration involved since
+    this was a pure logic change.
+  - **Owner decision resolved this session**: live scores surface in a new, dedicated "Live
+    now" section (e.g. top of the Overview tab) via a self-contained new component, rather
+    than threading live-score display into the three existing, differently-built match-row
+    renderers (`FixtureMatchRow`, bracket-tree's own `PlayerRow`, `TeamFixtureVisualizer`'s
+    inline rendering) — lower risk, touches one new thing instead of three already-tuned
+    layouts, and gives spectators one obvious place to check what's live.
+  - **2.3.0 implemented** (plumbing only, no UI, mirroring 2.2.0's own precedent):
+    `frontend/src/lib/api/live-public.ts` — `livePublicApi.getSnapshot(tournamentId)` +
+    `LiveViewerMatch`/`LiveTournamentSnapshot`/`LiveTournamentDelta` types (a distinct shape
+    from the operator API's `LiveMatchState`: the backend's `to_delta_dict()` excludes `seq`,
+    operator-only bookkeeping a viewer never needs).
+    `frontend/src/hooks/use-live-tournament-snapshot.ts` — `useLiveTournamentSnapshot(id,
+    enabled)`: a `useQuery` backstop poll (`LIVE_SNAPSHOT_BACKSTOP_MS = 10_000` — deliberately
+    much shorter than the OLD system's 45s `LIVE_PAGE_BACKSTOP_MS`, since this is genuinely
+    live point-score data and SSE is the primary path, polling just the reconnect-gap
+    backstop) combined with a `useEffect` that opens the real
+    `GET /api/v1/live/tournaments/{id}/stream` `EventSource` and, unlike the OLD
+    `useLiveTournamentEvents`'s "ping → invalidate → refetch," **writes the payload straight
+    into the query cache** via `queryClient.setQueryData`: a `snapshot` event replaces the
+    cached value wholesale, a `delta` event merges its `matches` into the cached value by
+    `id` and bumps `version`. A dropped/reconnected SSE connection self-heals for free, since
+    the backend always sends a full `snapshot` event first on any new connection.
+  - Verification: `npm run build`/`lint`/`lint:design` clean on both new files (pure plumbing,
+    nothing for design-lint to flag). Real-browser check via a throwaway Playwright script
+    (`.verify/zzz-scratch-2.3.0.mjs`, deleted after) against a **temporary scratch page +
+    route** (`zzz-verify-live-snapshot.tsx`, added to `router.tsx` then fully reverted —
+    confirmed via `git diff` showing zero net change to `router.tsx` after cleanup), with
+    both the REST snapshot endpoint and the SSE stream fully mocked via `page.route()` — the
+    SSE route's response body deliberately contained a `snapshot` event followed by a `delta`
+    event in one fulfilled response, since a real multi-message stream can't be scripted
+    through `route.fulfill()`'s single-shot body. Confirmed: the REST backstop query actually
+    fires; the `snapshot` event populates the cache; the `delta` event correctly merges on
+    top of it by id (changed field updated, unrelated fields preserved, no duplicate entries).
+  - **A real database-safety moment, handled correctly rather than worked around**: the first
+    verification attempt tried creating a throwaway tournament/match directly in the shared
+    dev Postgres DB via a small script, to test against a real running backend (the same
+    already-running instance from earlier sessions, port 8000). That write was blocked by the
+    auto-mode permission classifier as a destructive/unwanted action. Rather than trying to
+    bypass it, switched entirely to the mocked-`page.route()` approach above, which needed no
+    real backend or database at all — strictly better for this kind of plumbing-only check,
+    consistent with the same lesson learned during 2.2.2's UI verification.
+  - Committed: `backend/app/live/routes.py`,
+    `backend/tests/live/test_routes_decisive.py`, `frontend/src/lib/api/live-public.ts`,
+    `frontend/src/hooks/use-live-tournament-snapshot.ts`, `PLAN.md`.
+  - Next: 2.3.1 — the "Live now" section itself: a new read-only `LiveMatchCard` component in
+    `components/public/` (fresh, small, duplicated from — not abstracted with — the operator
+    tapper's private `ScoreTile`/`CompletedGamesRow`/`LiveStatusBadge`, since those aren't
+    shared and three small presentational pieces reused in exactly two places isn't worth a
+    forced abstraction yet), wired into a new Overview-tab section on
+    `tournament-live-page.tsx`, built from `useLiveTournamentSnapshot`'s data filtered to
+    `IN_PROGRESS` and cross-referenced against `tournament.matches` by `id` (the mechanism
+    that naturally excludes team-tie entries, keeping this phase inside the same
+    individual-matches-only boundary every other live-scoring sub-step has kept).
