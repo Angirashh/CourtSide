@@ -835,7 +835,7 @@ class Match(Base):
 # architecture.md's fuller aspirational list; nothing here invents a field with no source data.
 _MATCH_HISTORY_RESULT_CHECK = "result in ('W','L','NR')"
 _MATCH_HISTORY_RESULT_TYPE_CHECK = "result_type in ('NORMAL','WALKOVER','NO_RESULT')"
-_MATCH_HISTORY_MATCH_TYPE_CHECK = "match_type in ('SINGLES','DOUBLES')"
+_MATCH_HISTORY_MATCH_TYPE_CHECK = "match_type in ('SINGLES','DOUBLES','MIXED_DOUBLES')"
 
 
 class PlayerProfile(Base):

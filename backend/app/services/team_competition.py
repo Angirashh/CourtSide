@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Union
 from sqlalchemy.orm import Session
 
 from app.db import models
+from app.services import athlete_cache
 from app.services.match_progression import scores_to_games
 
 # A team tie's games can be either LegacyTeamTieGame rows (a tie created before the Phase
@@ -328,3 +329,58 @@ def calculate_team_standings(teams: List[models.TournamentTeam], ties: List[mode
     for index, row in enumerate(ordered, start=1):
         row.rank = index
     return ordered
+
+
+def finalize_team_athlete_career_stats(tournament_id: str, db: Session) -> None:
+    """TEAM-tournament equivalent of `match_progression.finalize_athlete_career_stats` --
+    no such path existed before (confirmed: nothing in this module or routes_team_ties.py
+    ever touched `models.Player`). Rolls each player's own personal win/loss across every
+    team-tie game they played into their career `Player` totals -- a player's own record,
+    not the team-level `TeamStanding` tally `calculate_team_standings` above produces.
+
+    Lives here (not match_progression.py) to avoid a circular import: this module already
+    imports from match_progression.py, so the reverse can't also be true.
+
+    Team games are read from `LiveMatch` only (via `tie_id`), not the older
+    `LegacyTeamTieGame` table `current_tie_games` falls back to -- every currently-running
+    tournament already writes team games through `LiveMatch` (Phase 2.0.3.5's retargeting);
+    a genuinely old, never-touched-since-cutover tournament is a backfill (Phase 3.2) concern.
+    """
+    ties = db.query(models.TeamTie).filter(
+        models.TeamTie.tournament_id == tournament_id, models.TeamTie.is_completed == True,
+    ).all()
+
+    results_by_entry: Dict[str, List[bool]] = {}
+    for tie in ties:
+        games = db.query(models.LiveMatch).filter(
+            models.LiveMatch.tie_id == tie.id, models.LiveMatch.status == models.LiveMatchStatus.COMPLETED,
+        ).all()
+        for game in games:
+            if game.is_bye or game.is_no_result:
+                continue
+            winner_team_id = _winner_team_id(game, tie)
+            if winner_team_id is None:
+                continue
+            for side, team_id in ((1, tie.team1_id), (2, tie.team2_id)):
+                ids = game_player_ids(game, side)
+                if not ids:
+                    continue
+                won = winner_team_id == team_id
+                for entry_id in ids:
+                    results_by_entry.setdefault(entry_id, []).append(won)
+
+    players = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id, models.Entry.is_placeholder == False,
+    ).all()
+    for player in players:
+        if not player.athlete_id:
+            continue
+        athlete = db.query(models.Player).filter(models.Player.id == player.athlete_id).first()
+        if not athlete:
+            continue
+        results = results_by_entry.get(player.id, [])
+        athlete.matches_played += len(results)
+        athlete.matches_won += sum(1 for w in results if w)
+        athlete.matches_lost += sum(1 for w in results if not w)
+        athlete.tournaments_played += 1
+        athlete_cache.invalidate(athlete.id)

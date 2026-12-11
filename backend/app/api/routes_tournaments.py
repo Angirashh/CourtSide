@@ -29,8 +29,9 @@ from app.services.fixture_engine.generators.team_friendly import TeamFriendlyGen
 from app.services.fixture_engine.generators.flexible_round_robin import FlexibleRoundRobinGenerator
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
+from app.services.read_models import rebuild_tournament_read_models
 from app.services.match_lookup import current_individual_matches
-from app.services.team_competition import complete_team_tie, current_tie_games, game_response_dict
+from app.services.team_competition import complete_team_tie, current_tie_games, finalize_team_athlete_career_stats, game_response_dict
 from app.services.team_progression import finalize_team_tie
 from app.services.scheduling_engine.cp_sat_solver import CourtScheduler
 
@@ -1088,6 +1089,15 @@ def end_tournament(
     tournament.status = models.TournamentStatus.COMPLETED
     if tournament.tournament_type == models.TournamentType.INDIVIDUAL:
         finalize_athlete_career_stats(tournament_id, db)
+    else:
+        # Phase 3.1: real gap found while scoping Phase 3 -- team tournaments never updated
+        # career stats at all before this (confirmed: nothing in team_competition.py/
+        # routes_team_ties.py ever touched models.Player).
+        finalize_team_athlete_career_stats(tournament_id, db)
+    # Phase 3.1: builds the new Layer B read-model rows (player_tournament_results/
+    # player_match_history/tournament_summary/player_profile) for this tournament. Runs for
+    # both tournament types; nothing reads these tables yet (Phase 3.3's job).
+    rebuild_tournament_read_models(tournament_id, db)
     notify_tournament_changed(db, tournament_id)
     db.commit()
     db.refresh(tournament)

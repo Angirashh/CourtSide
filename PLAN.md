@@ -158,9 +158,9 @@ defer rating entirely rather than resolve it now)
 - [x] 3.0 Create Layer B tables: `player_profile`, `player_tournament_results`,
   `player_match_history`, `tournament_summary` — **rating/ranking fields deliberately
   excluded**, see note below — see note below
-- [ ] 3.1 `rebuild_tournament_read_models(tournament_id)` + wire into the existing
-  `end_tournament` route (extend, don't replace) + extend `finalize_athlete_career_stats` to
-  cover TEAM tournaments too (currently INDIVIDUAL-only, a real gap found during 3.0's scoping)
+- [x] 3.1 `rebuild_tournament_read_models(tournament_id)` + wire into the existing
+  `end_tournament` route (extend, don't replace) + new `finalize_team_athlete_career_stats`
+  (TEAM tournaments never updated career stats at all before this) — see note below
 - [ ] 3.2 Backfill: run rebuild for every already-completed tournament in date order; compare
   totals against `Player`'s existing stat columns before trusting the new tables
 - [ ] 3.3 Switch `routes_athletes.py`'s profile/history endpoints to read from the new tables
@@ -2516,3 +2516,94 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     `end_tournament` route (extend, don't replace — it already has the right guards), reading
     from `LiveMatch`/`TeamTie`/`TeamTieGame` (never `LegacyMatch`), and extending
     `finalize_athlete_career_stats` to cover TEAM tournaments too.
+- **2026-12-11, Phase 3.1 done: `rebuild_tournament_read_models` built and wired into
+  `end_tournament`; the TEAM career-stats gap is fixed.**
+  - Scoped with 2 parallel Explore agents first (standings/podium/round-label computation to
+    reuse; the exact current `end_tournament`/`finalize_athlete_career_stats` code and
+    whether any TEAM-tournament stat path exists at all) before writing anything, since this
+    sub-step is real pipeline logic, not just schema.
+  - **Findings that shaped the design**: `podium.py::compute_podium` only ever resolves
+    champion+runner-up (2 places) for an individual KNOCKOUT final — nothing anywhere
+    computes a true 3rd place, for either individual or TEAM tournaments. `TournamentTeam`
+    has no placement column at all; team champion/runner-up today is read inline in
+    `routes_public.py` straight off the max-round KNOCKOUT `TeamTie.winner_team_id`.
+    Architecture.md's own `placement_label` example set (`'Champion','Runner-up',
+    'Semi-finalist','Group stage'`) turned out to directly resolve what looked like an open
+    design question: the intended granularity is these 4 coarse tiers, not a full numeric
+    rank for every bracket loser — so that's exactly what got built, nothing finer invented.
+    Confirmed (grep, not assumption) that no code anywhere — not `team_competition.py`, not
+    `routes_team_ties.py`, not `team_progression.py` — ever touches `models.Player` for a
+    TEAM tournament; `finalize_athlete_career_stats`'s `if tournament_type == INDIVIDUAL`
+    guard in `end_tournament` was the only thing standing between TEAM tournaments and a
+    stats update that plain doesn't happen today.
+  - **A real near-miss caught before it could matter**: `MatchType` has three values
+    (`SINGLES`/`DOUBLES`/`MIXED_DOUBLES` — the third used by team ties), but 3.0's own CHECK
+    constraint on `player_match_history.match_type` only allowed the first two. Caught by
+    re-reading the enum definition before writing team-match code that would have violated it
+    on the first mixed-doubles insert. Fixed the same way this codebase already fixed the
+    identical mistake once before on `live_matches`/`matches_v2`
+    (`b18f7015dbc8_widen_live_matches_match_type_check...`): a small follow-up migration
+    (`4222e7b59fd5`) widening the constraint, rather than amending the already-committed 3.0
+    migration.
+  - **New `backend/app/services/read_models.py`** — `rebuild_tournament_read_models(id, db)`
+    (idempotent: deletes this tournament's existing `player_match_history`/
+    `player_tournament_results`/`tournament_summary` rows first, then rebuilds) +
+    `refresh_player_profile(athlete_id, db)` (recomputes `player_profile` from SUM/COUNT over
+    *all* of that player's tournament results/history, not just this tournament's). Both
+    individual and team matches get normalized into a shared `_Participation` dataclass
+    (one player's involvement in one match, with W/L/games/points already resolved) before
+    being written out — individual matches via `current_individual_matches` (unchanged,
+    already correctly excludes team-tie rows), team games read from `LiveMatch` only (via
+    `tie_id`), deliberately not the older `LegacyTeamTieGame` table `current_tie_games` also
+    knows how to fall back to — every currently-running tournament already writes team games
+    through `LiveMatch` since Phase 2.0.3.5's retargeting; a genuinely old, never-touched-
+    since-cutover tournament's legacy-shaped rows are explicitly left as Phase 3.2's backfill
+    problem, not this one's.
+  - `tournament_summary.champion`/`podium`/`standings`/`bracket` are left `None` this
+    sub-step, deliberately, with a comment explaining why: nothing reads this table yet
+    (3.3's endpoint switch is what would first consume it), champion/podium need genuinely
+    different shapes for INDIVIDUAL (a player) vs TEAM (a team), and building those well plus
+    the full standings/bracket JSON is a real, separable follow-up once something actually
+    depends on it. `field_size`/`matches_played`/`stats` (total matches, total points) are
+    populated now since they're cheap and format-agnostic.
+  - **New `finalize_team_athlete_career_stats`** — lives in `team_competition.py`, not
+    `match_progression.py`, for a concrete reason: `team_competition.py` already imports from
+    `match_progression.py` (for `scores_to_games`), so the reverse import would have created
+    a circular dependency. Tallies each player's own personal win/loss across every team-tie
+    game they played (reading `LiveMatch` via `tie_id`, same scope note as above) into their
+    `Player.matches_played/won/lost`/`tournaments_played` — the TEAM-tournament equivalent of
+    `finalize_athlete_career_stats`'s existing INDIVIDUAL-only logic, left completely
+    untouched (zero regression risk to its existing `StandingsEngine`-based behavior).
+  - `routes_tournaments.py::end_tournament`: the `if tournament_type == INDIVIDUAL` branch
+    now has a real `else: finalize_team_athlete_career_stats(...)`, and
+    `rebuild_tournament_read_models(tournament_id, db)` runs unconditionally for both types,
+    right before the existing `notify_tournament_changed`/`db.commit()`. No endpoint
+    rename (`/end` stays `/end`, not renamed to `/close` — architecture.md's naming is just a
+    label, the route already has the right behavior and guards).
+  - Verification: full backend suite **237 passed** (231 + 6 new) on real local Postgres —
+    5 new service-level tests (`tests/services/test_read_models.py`: individual KNOCKOUT
+    champion/runner-up/semi-finalist/group-stage placements + match history + profile
+    aggregates; idempotency — rebuilding twice doesn't duplicate or double-count anything;
+    ROUND_ROBIN full-rank placement via `StandingsEngine`; NO_RESULT matches get a history
+    row with `result='NR'` but are excluded from every stat, per architecture.md) + 1 new
+    API-level test (`tests/api/test_team_tournament_end.py`, hitting the real
+    `POST /tournaments/{id}/end` route end-to-end for a TEAM tournament — directly proving
+    the fix for the gap this sub-step exists to close). The new migration verified with the
+    same rigor as every other schema change: fresh SQLite + fresh local Postgres (`courtside_
+    test`) upgrade/downgrade round trips, `compare_metadata` 0 diffs both times.
+  - **What's explicitly still not done, by design, not oversight**: no copy of `LiveMatch`
+    rows into the `Match` archive table (`matches_v2`, architecture.md S:7 step 4) — matches
+    stay in `live_matches` after close, exactly like today's actual (not yet fully built)
+    behavior; that's separate, not-yet-scoped work. `tournament_summary`'s richer JSON
+    fields, noted above. Rating (backlogged per the owner's own 3.0 decision).
+  - Committed: `backend/app/db/models.py` (CHECK-constraint fix only),
+    `backend/app/api/routes_tournaments.py`, `backend/app/services/team_competition.py`,
+    `backend/app/services/read_models.py` (new),
+    `backend/alembic/versions/4222e7b59fd5_widen_player_match_history_match_type_.py` (new),
+    `backend/tests/services/test_read_models.py` (new),
+    `backend/tests/api/test_team_tournament_end.py` (new), `PLAN.md`.
+  - Next: 3.2 — backfill: run `rebuild_tournament_read_models` for every already-completed
+    tournament in date order; compare totals against `Player`'s existing stat columns before
+    trusting the new tables. (3.2 will also be where a genuinely old tournament's
+    `LegacyTeamTieGame`-shaped team data, if any still exists, needs real handling — deferred
+    from 3.1 on purpose, see above.)
