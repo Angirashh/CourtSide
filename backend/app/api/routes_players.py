@@ -403,8 +403,10 @@ def get_my_next_match(
 
     # Phase 2.0.3 transition: whichever table holds this tournament's real data (see
     # match_lookup.current_individual_matches) -- status compared via .value throughout
-    # below, not enum identity, since LegacyMatch/LiveMatch use different Enum classes.
-    matches = tournament.matches or current_individual_matches(tournament_id, db)
+    # below, not enum identity, since LegacyMatch/LiveMatch use different Enum classes. Never
+    # short-circuit on the raw `tournament.matches` relationship -- see that function's own
+    # docstring for why that bypasses its LiveMatch-first preference entirely.
+    matches = current_individual_matches(tournament_id, db)
     my_matches = [
         m for m in matches
         if m.status.value != "COMPLETED"

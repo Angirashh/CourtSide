@@ -12,17 +12,24 @@ from app.db import models
 
 def current_individual_matches(tournament_id: str, db: Session) -> List[Union["models.LegacyMatch", "models.LiveMatch"]]:
     """Individual (non-team) matches for a tournament, from whichever table currently holds
-    its real data during the Phase 2.0.3 transition: `LegacyMatch` if generated before the
-    cutover (and not regenerated since), else `LiveMatch`. Prefers `LegacyMatch` when both are
-    non-empty rather than guessing from recency, since Phase 2.0.2's one-time backfill left a
-    stale `LiveMatch` copy alongside every pre-cutover tournament's still-current `LegacyMatch`
-    rows -- regenerating (which clears whichever table held the prior data) is what actually
-    flips a tournament over. Callers that already have `tournament.matches` loaded can check
-    that first and skip calling this at all; this always does a fresh query."""
-    legacy = db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).all()
-    if legacy:
-        return legacy
-    return db.query(models.LiveMatch).filter(
+    its real data: `LiveMatch` if it holds any rows, else `LegacyMatch`.
+
+    Prefers `LiveMatch` first (flipped 2026-12-11, see PLAN.md) because every match-mutating
+    action (`start_match`/`start_live_match`, scoring, the point-tapper, etc.) was retargeted
+    onto `LiveMatch` exclusively back in Phase 2.0.3.3, regardless of which table a tournament's
+    schedule was originally generated into. A tournament whose matches still live in
+    `LegacyMatch` only gets there because nothing has mutated them since -- most commonly
+    because the one-time Phase 2.0.2 backfill routed a `COMPLETED` tournament's rows into the
+    archive table (`matches_v2`) instead of `LiveMatch`, leaving `LiveMatch` genuinely empty for
+    it (completed tournaments are never mutated again, so this is permanent and safe, not a
+    race). A tournament whose backfill *did* land in `LiveMatch` (anything not completed at
+    backfill time) must prefer it, or any start/score action since would be invisible to every
+    reader here -- the exact bug this flip fixes (a `LiveMatch` row showing `IN_PROGRESS` while
+    every GET still read the untouched `LegacyMatch` row stuck on `SCHEDULED`)."""
+    live = db.query(models.LiveMatch).filter(
         models.LiveMatch.tournament_id == tournament_id,
         models.LiveMatch.tie_id.is_(None),
     ).all()
+    if live:
+        return live
+    return db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).all()

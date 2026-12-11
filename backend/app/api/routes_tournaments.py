@@ -207,7 +207,12 @@ def get_tournament(
     # Derive one from the persisted match times so the cost/savings figures still show up.
     # Also self-heals a summary stored before court_bookings was keyed by court ID (it used to
     # be keyed by name, which went stale the moment a court was renamed).
-    current_matches = tournament.matches or current_individual_matches(tournament.id, db)
+    # Always goes through current_individual_matches -- never short-circuit on the raw
+    # `tournament.matches` (LegacyMatch) relationship, which would bypass its LiveMatch-first
+    # preference entirely whenever LegacyMatch happens to be non-empty (see that function's
+    # own docstring for the 2026-12-11 bug this caused: a started/scored match never showing
+    # as such here).
+    current_matches = current_individual_matches(tournament.id, db)
 
     # Phase 2.0.3 transition: each tie's real games may be in the legacy `tie.games`
     # relationship or in `LiveMatch` (via tie_id) -- current_tie_games resolves whichever one

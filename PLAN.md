@@ -2860,3 +2860,56 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     invertible from the `Player` row alone, which is why the fix needs its own scoping pass,
     not a quick patch bolted onto an unrelated conversation).
   - No code changed for this entry — investigation and documentation only.
+
+- **2026-12-11, fixed a real production bug found live: starting a match on an existing
+  tournament silently didn't show up anywhere.** Owner reported "can't start a match" as an
+  operator; after ruling out a dev-server port collision (separate incident, no code
+  involved) the real cause turned out to be a genuine, previously-undetected regression.
+  - **Root cause**: `current_individual_matches` (`match_lookup.py`) has always preferred
+    `LegacyMatch` over `LiveMatch` whenever `LegacyMatch` is non-empty — correct at the time it
+    was written (Phase 2.0.2), when nothing yet wrote to `LiveMatch` for an unregenerated
+    tournament. But Phase 2.0.3.3 later retargeted **every** match-mutating action
+    (`start_match`/`start_live_match`, scoring, the point-tapper) onto `LiveMatch`
+    exclusively, for every tournament, regardless of which table its schedule originally
+    lived in. From that point on, any tournament that still had non-empty `LegacyMatch` rows
+    (i.e. every one of this app's 6 real tournaments — none has ever been "regenerated") would
+    have every start/score action write to `LiveMatch`, while every *read* path kept
+    preferring the untouched `LegacyMatch` row. Confirmed directly: `TOURN_1d8c1525_CROSS_M20`
+    showed `IN_PROGRESS` with a real `operator_id`/`actual_start` in `live_matches`, while its
+    `matches` (`LegacyMatch`) row was still `SCHEDULED` with every field `NULL` — and
+    `GET /tournaments/{id}` was reading the latter. Three call sites additionally made this
+    worse by bypassing `current_individual_matches` entirely via a
+    `tournament.matches or current_individual_matches(...)` shortcut, which always wins on the
+    raw ORM relationship when it's non-empty, same bug either way.
+  - **Why this wasn't caught earlier**: every phase since 2.0.3.3 that touched match data
+    worked with *completed* tournaments or fresh test fixtures (`LiveMatch`-only, matching the
+    post-cutover shape) — nothing in this whole engagement had tried starting a *new* match on
+    one of the app's actual pre-existing, still-active tournaments until the owner did it live
+    just now.
+  - **Fix**: flipped `current_individual_matches`'s preference to `LiveMatch` first, falling
+    back to `LegacyMatch` only when `LiveMatch` is empty for that tournament. Verified this is
+    safe for every completed tournament before making the change: `live_matches` is
+    *genuinely empty* for all 4 of them (Phase 2.0.2a's backfill routed a completed
+    tournament's rows into the archive table, `matches_v2`, not `live_matches`) — so they fall
+    straight through to the unchanged `LegacyMatch` path, identical to today's behavior. Only
+    the 2 non-completed tournaments (where `live_matches` is genuinely non-empty) see any
+    change, and that change is exactly the fix. Also removed the
+    `tournament.matches or current_individual_matches(...)` shortcut everywhere it appeared —
+    5 call sites, not the 3 originally spotted: `routes_tournaments.py::get_tournament`,
+    `routes_public.py` (tournament list, tournament detail, standings, hub stats), and
+    `routes_players.py` (the "next match" widget) — found the other two only by grepping for
+    the literal pattern after fixing the first three, rather than assuming the initial list
+    was complete. Removed a now-dead `selectinload(Tournament.matches)` eager-load in the hub
+    stats function as a direct consequence (nothing there reads `t.matches` anymore).
+  - Added `tests/services/test_match_lookup.py` (2 new tests: prefers `LiveMatch` when both
+    tables have the same match id with different status; falls back to `LegacyMatch` when
+    `LiveMatch` is empty). Full backend suite: **242 passed** (240 + 2 new).
+  - **Verified against the real database** (not just tests) after restarting the dev server:
+    `GET /tournaments/TOURN_1d8c1525` now correctly shows all 3 matches the owner actually
+    started as `IN_PROGRESS` with their real start times, and the untouched 4th match still
+    correctly `SCHEDULED`. Cross-checked the public tournaments list endpoint too — its
+    `live_matches`/`court_queues` fields now agree exactly with the organiser view.
+  - No migration involved — this is a pure read-path logic fix, no schema change.
+  - Committed: `backend/app/services/match_lookup.py`, `backend/app/api/routes_tournaments.py`,
+    `backend/app/api/routes_public.py`, `backend/app/api/routes_players.py`,
+    `backend/tests/services/test_match_lookup.py`, `PLAN.md`.

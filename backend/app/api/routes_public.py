@@ -95,11 +95,15 @@ def _load_public_tournaments(db: Session) -> List[PublicTournamentSummary]:
     for t in tournaments:
         players_by_id = {p.id: p.name for p in t.players}
         courts_by_id = {c.id: c.name for c in t.courts}
-        # Phase 2.0.3 transition: prefer the eagerly-loaded legacy relationship (already
-        # fetched above, no extra query) if it has rows, else query LiveMatch for this one
-        # tournament specifically -- individual-match status/stage below are compared via
-        # .value, not enum identity, since LegacyMatch/LiveMatch use different Enum classes.
-        current_matches = t.matches or current_individual_matches(t.id, db)
+        # Phase 2.0.3 transition: whichever table holds this tournament's real data (see
+        # match_lookup.current_individual_matches) -- individual-match status/stage below are
+        # compared via .value, not enum identity, since LegacyMatch/LiveMatch use different
+        # Enum classes. Deliberately not the eagerly-loaded `t.matches` relationship even
+        # though it's already fetched with no extra query -- that "optimization" is exactly
+        # what caused the 2026-12-11 bug this function's docstring describes: it silently
+        # wins over LiveMatch whenever LegacyMatch happens to be non-empty, hiding every
+        # started/scored match for a tournament that hasn't fully cut over.
+        current_matches = current_individual_matches(t.id, db)
 
         live_matches = []
         # Same Phase 2.0.3 transition policy, per tie this time: team_tie_games were folded
@@ -227,8 +231,11 @@ def get_public_tournament(tournament_id: str, response: Response, db: Session = 
     # Phase 2.0.3 transition: the auto-populated `matches`/`team_ties[].games` fields above
     # came off tournament.matches/tie.games (the legacy relationships), empty for a
     # tournament/tie scheduled after the cutover -- override both with whichever table
-    # actually holds the real data, same policy as everywhere else in this rework.
-    current_matches = tournament.matches or current_individual_matches(tournament_id, db)
+    # actually holds the real data, same policy as everywhere else in this rework. Never
+    # short-circuit on the raw `tournament.matches` relationship itself -- see
+    # current_individual_matches's own docstring for why that bypasses its LiveMatch-first
+    # preference entirely.
+    current_matches = current_individual_matches(tournament_id, db)
     response_model.matches = [MatchResponse.model_validate(m) for m in current_matches]
     for tie_row, tie in zip(tournament.team_ties, response_model.team_ties):
         games = current_tie_games(tie_row, db)
@@ -398,7 +405,7 @@ def get_public_standings(tournament_id: str, db: Session = Depends(get_db)):
         for p in tournament.players
         if not p.is_placeholder
     }
-    matches = [_to_engine_match(m) for m in (tournament.matches or current_individual_matches(tournament_id, db))]
+    matches = [_to_engine_match(m) for m in current_individual_matches(tournament_id, db)]
 
     if tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:
         swiss_matches = [m for m in matches if m.stage == EngineMatchStage.SWISS]
@@ -467,16 +474,18 @@ def get_public_hub_stats(response: Response, db: Session = Depends(get_db)):
 def _load_public_hub_stats(db: Session) -> PublicHubStats:
     live_tournaments = db.query(models.Tournament).filter(
         models.Tournament.status == models.TournamentStatus.IN_PROGRESS
-    ).options(selectinload(models.Tournament.players), selectinload(models.Tournament.matches)).all()
+    ).options(selectinload(models.Tournament.players)).all()
 
     upcoming_tournaments = db.query(models.Tournament).filter(
         models.Tournament.status.in_([models.TournamentStatus.DRAFT, models.TournamentStatus.SCHEDULING])
     ).count()
 
-    # Phase 2.0.3 transition: prefer the eagerly-loaded legacy relationship, else query
-    # LiveMatch per tournament -- is_completed/court_id are plain bool/column reads either
-    # way (no enum-identity concern here, unlike stage/status elsewhere in this file).
-    matches_by_tournament = {t.id: t.matches or current_individual_matches(t.id, db) for t in live_tournaments}
+    # Phase 2.0.3 transition: whichever table holds this tournament's real data (see
+    # match_lookup.current_individual_matches) -- is_completed/court_id are plain bool/column
+    # reads either way (no enum-identity concern here, unlike stage/status elsewhere in this
+    # file). Not the eagerly-loaded `t.matches` relationship -- see current_individual_
+    # matches's own docstring for the bug that shortcut caused.
+    matches_by_tournament = {t.id: current_individual_matches(t.id, db) for t in live_tournaments}
     matches_completed = sum(len([m for m in ms if m.is_completed]) for ms in matches_by_tournament.values())
     courts_in_use = len({m.court_id for ms in matches_by_tournament.values() for m in ms if m.court_id})
     athletes_in_competition = len({p.id for t in live_tournaments for p in t.players if not p.is_placeholder})
