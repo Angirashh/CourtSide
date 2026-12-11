@@ -161,7 +161,7 @@ defer rating entirely rather than resolve it now)
 - [x] 3.1 `rebuild_tournament_read_models(tournament_id)` + wire into the existing
   `end_tournament` route (extend, don't replace) + new `finalize_team_athlete_career_stats`
   (TEAM tournaments never updated career stats at all before this) — see note below
-- [ ] 3.2 Backfill: run rebuild for every already-completed tournament in date order; compare
+- [x] 3.2 Backfill: run rebuild for every already-completed tournament in date order; compare
   totals against `Player`'s existing stat columns before trusting the new tables
 - [ ] 3.3 Switch `routes_athletes.py`'s profile/history endpoints to read from the new tables
   — explicitly deferred until the parallel, uncommitted athlete-insights feature's fate is
@@ -2607,3 +2607,79 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     trusting the new tables. (3.2 will also be where a genuinely old tournament's
     `LegacyTeamTieGame`-shaped team data, if any still exists, needs real handling — deferred
     from 3.1 on purpose, see above.)
+
+- **2026-12-11, Phase 3.2 done: backfill run, verified against `Player`'s existing stat
+  columns, root cause of every mismatch found and documented.**
+  - **Real finding before writing anything**: the real Supabase DB was still stamped at
+    `25673a9d5a19` — **two migrations behind head** (`bffaf0a6e2b7`/Phase 3.0's table
+    creation, `4222e7b59fd5`/Phase 3.1's CHECK widen). Both were verified against local
+    Postgres in their own sessions but never actually applied to the real DB — the
+    `player_profile`/`player_tournament_results`/`player_match_history`/`tournament_summary`
+    tables plain didn't exist there yet. Owner confirmed applying; ran `alembic upgrade head`
+    against the real DB (purely additive — 4 new tables + one constraint widen, nothing
+    dropped/altered), re-verified all four tables now exist and `alembic_version` is at head.
+  - **Scoped the real data first**: exactly 4 `COMPLETED` tournaments exist in the whole DB,
+    all `tournament_type=INDIVIDUAL` — **zero `TEAM` tournaments exist anywhere** (completed
+    or not), so there was no historical TEAM career-stats gap to backfill this session; that
+    part of the original 2026-12-10 concern turned out moot for current data. Also confirmed
+    all 4 completed tournaments' real match data still lives entirely in `LegacyMatch`
+    (`matches`), not `LiveMatch` — `match_lookup.current_individual_matches` correctly prefers
+    it since it's non-empty, exactly per that module's own documented rule.
+  - **Gap found and closed before trusting the backfill on real data**: Phase 3.1's own test
+    suite (`test_read_models.py`) only ever exercised `LiveMatch` fixtures — the exact shape
+    every real completed tournament is *not* in right now. Added
+    `test_legacy_match_backfill_path` (knockout champion/runner-up/semi-finalist placements,
+    match history, profile aggregates, same assertions as the existing `LiveMatch` knockout
+    test but built entirely from `models.LegacyMatch` rows) before running anything against
+    Supabase. Full suite: 238 passed (237 + 1 new).
+  - **New `backend/scripts/backfill_read_models.py`** (one-off, not part of the app, matching
+    this repo's own `scripts/` convention) — queries every `COMPLETED` tournament ordered by
+    `starts_at`, calls the existing `rebuild_tournament_read_models` once per tournament
+    (committing after each, so a mid-run failure doesn't lose already-backfilled tournaments),
+    then prints a per-player comparison between the new `player_profile` aggregates and
+    `Player.matches_played/matches_won/matches_lost/tournaments_played`. Deliberately does
+    **not** call `finalize_athlete_career_stats`/`finalize_team_athlete_career_stats` — both
+    are `+=`-additive and already ran once at each tournament's original `end_tournament` call;
+    re-running them here would double-count every historical stat.
+  - Ran it against the real DB: all 4 tournaments backfilled cleanly. The comparison then
+    flagged 31 of 47 players with a mismatch — investigated by hand rather than assumed benign,
+    down to two fully-explained, pre-existing causes, neither a bug in Phase 3's own code:
+    1. **15 of 67 completed non-bye matches in "Testing Tournament" (`TOURN_58d0f87b`), every
+       one of them in Swiss Round 4, have `winner_id` set to the literal string of a
+       *next-round placeholder slot* (e.g. `'TOURN_58d0f87b_TBD_R4_8B'`) instead of the real
+       winning entry's id — a pre-existing data bug in whatever process resolved that round,
+       predating this engagement entirely. `rebuild_tournament_read_models` correctly can't
+       determine a winner from a `winner_id` matching neither side, so it records that
+       participation as unresolved and excludes it from `matches_played` for both players —
+       while the OLD `StandingsEngine`-based tally (`standings.py` lines 94–107) still counted
+       it as "played" for both (unconditional `matches_played += 1` before the winner check)
+       with no win/loss credited to either side either, since `winner_id` matched neither `p1`
+       nor `p2` there too. Confirmed the exact count: 15 bad matches × 2 participants = 30 —
+       matching all but one of the 31 mismatched players exactly.
+    2. **One player ("Shashwat") has `Player.tournaments_played=5` but only 4 `COMPLETED`
+       tournaments exist anywhere.** Their 6 entries span 6 tournament ids; 2 aren't in the
+       completed set at all (almost certainly the current `IN_PROGRESS`/`SCHEDULING` ones).
+       The only explanation for a 5th completed-tournament credit is a tournament that was
+       once completed (incrementing this column, which never decrements) and has since been
+       deleted — there's no surviving data to reconstruct what it was, so this is a permanent,
+       pre-existing artifact, not something any backfill can repair.
+    - **Owner decision**: leave both as documented, known discrepancies rather than writing a
+      data-repair migration for the corrupted `winner_id` rows — this is test/demo data
+      (literally named "Testing Tournament") in the owner's own testing Supabase instance, not
+      real production results, and the new read models are behaving correctly given what's
+      actually in the match data; "fixing" 15 years-old simulated match outcomes isn't a real
+      product need.
+  - **What backfilling did NOT need to touch, confirmed before finishing**: no `Player` stat
+    column was written by this step — only the 4 new Layer B tables. `rebuild_tournament_read_
+    models`'s own idempotency (delete-then-rebuild per tournament) means re-running the script
+    again later (e.g. after a future tournament completes, though that already happens
+    automatically via `end_tournament`) is always safe.
+  - Committed: `backend/scripts/backfill_read_models.py` (new),
+    `backend/tests/services/test_read_models.py`, `PLAN.md`. (The two Alembic migrations
+    applied to Supabase this session were already committed in Phase 3.0/3.1's own commits —
+    nothing new to commit for the upgrade itself, only running it.)
+  - Next: 3.3 — switch `routes_athletes.py`'s profile/history endpoints to read from the new
+    Layer B tables, plus a new leaderboard endpoint/page (none exists today). Still explicitly
+    blocked on the parallel, uncommitted athlete-insights feature's fate (built against
+    `LegacyMatch`, the table Phase 2.0.3.6 wants deleted) — unchanged since Phase 3's own
+    2026-12-10 scoping note; raise with the owner before starting.

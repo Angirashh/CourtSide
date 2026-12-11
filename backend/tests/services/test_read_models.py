@@ -237,3 +237,61 @@ def test_team_tournament_career_stats_and_placements(db_session):
     assert result2.final_placement == 2
     assert result2.placement_label == "Runner-up"
     assert result2.losses == 1
+
+
+# =====================================================================
+# Phase 3.2 backfill target: a pre-cutover tournament whose matches never moved off
+# `LegacyMatch` (every real completed tournament today is in this shape -- `current_
+# individual_matches` prefers `LegacyMatch` whenever it's non-empty, see match_lookup.py).
+# =====================================================================
+def test_legacy_match_backfill_path(db_session):
+    t = _tournament(db_session, format=models.TournamentFormat.KNOCKOUT)
+    a1, p1 = _athlete_entry(db_session, t.id, "Asha", seed=1)
+    a2, p2 = _athlete_entry(db_session, t.id, "Dev", seed=2)
+    a3, p3 = _athlete_entry(db_session, t.id, "Rhea", seed=3)
+    a4, p4 = _athlete_entry(db_session, t.id, "Kabir", seed=4)
+
+    def legacy_match(round_num, p1, p2, games):
+        winner_side = 1 if sum(1 for s1, s2 in games if s1 > s2) > len(games) / 2 else 2
+        winner = p1 if winner_side == 1 else p2
+        match = models.LegacyMatch(
+            tournament_id=t.id, stage=models.MatchStage.KNOCKOUT, round_num=round_num,
+            player1_id=p1.id, player2_id=p2.id, winner_id=winner.id,
+            status=models.MatchStatus.COMPLETED, is_completed=True,
+            scores=[{"p1": s1, "p2": s2} for s1, s2 in games],
+            actual_end_time=datetime.now(timezone.utc),
+        )
+        db_session.add(match)
+        db_session.flush()
+        return match
+
+    legacy_match(1, p1, p2, [(21, 15), (21, 18)])
+    legacy_match(1, p3, p4, [(21, 10), (21, 12)])
+    legacy_match(2, p1, p3, [(21, 19), (18, 21), (21, 16)])
+    db_session.commit()
+
+    rebuild_tournament_read_models(t.id, db_session)
+    db_session.commit()
+
+    results = {
+        r.player_id: r
+        for r in db_session.query(models.PlayerTournamentResult).filter(models.PlayerTournamentResult.tournament_id == t.id).all()
+    }
+    assert results[a1.id].final_placement == 1
+    assert results[a1.id].placement_label == "Champion"
+    assert results[a1.id].matches_played == 2
+    assert results[a1.id].wins == 2
+    assert results[a1.id].games_won == 4
+    assert results[a1.id].games_lost == 1
+    assert results[a2.id].placement_label == "Semi-finalist"
+    assert results[a4.id].placement_label == "Semi-finalist"
+
+    history = db_session.query(models.PlayerMatchHistory).filter(models.PlayerMatchHistory.player_id == a1.id).all()
+    assert len(history) == 2
+    assert all(h.result == "W" for h in history)
+    assert history[0].score_summary is not None
+
+    profile = db_session.query(models.PlayerProfile).filter(models.PlayerProfile.player_id == a1.id).first()
+    assert profile is not None
+    assert profile.matches_played == 2
+    assert profile.titles == 1
