@@ -163,11 +163,28 @@ defer rating entirely rather than resolve it now)
   (TEAM tournaments never updated career stats at all before this) — see note below
 - [x] 3.2 Backfill: run rebuild for every already-completed tournament in date order; compare
   totals against `Player`'s existing stat columns before trusting the new tables
-- [ ] 3.3 Switch `routes_athletes.py`'s profile/history endpoints to read from the new tables
+- [x] 3.3 Switch `routes_athletes.py`'s profile/history endpoints to read from the new tables
   — explicitly deferred until the parallel, uncommitted athlete-insights feature's fate is
   resolved (it currently extends the exact function this sub-step would replace, built on
   the `LegacyMatch` table Phase 2.0.3.6 wants gone); a leaderboard endpoint/page is new work
   here too, since none exists today
+  - [x] 3.3.1 Fix `read_models.py`: populate `opponent_player_id`/`partner_player_id`/
+    `opponent2_player_id` on `player_match_history` (currently hardcoded `None`); re-run the
+    3.2 backfill so already-written rows pick it up
+  - [x] 3.3.2 Port `athlete_insights.py` to compute `AthleteInsights`/`AthleteFormResult`/
+    `AthleteRival` from `PlayerMatchHistory`/`PlayerTournamentResult` rows instead of raw
+    `LegacyMatch` — same output shape, so the already-built frontend needs no changes
+  - [x] 3.3.3 Port `routes_athletes.py`'s `_build_athlete_detail`/`_compute_stats_by_category`
+    to read `PlayerProfile`/`PlayerTournamentResult`/`PlayerMatchHistory` instead of live-
+    joining `Entry`/`Tournament`/`LegacyMatch` — same `COMPLETED`-only scope, so no behavior
+    change
+  - [x] 3.3.4 Rewrite `test_athlete_insights.py`'s fixtures onto Layer B rows; full suite green
+  - **Explicitly out of scope, flagged not forgotten**: a frontend leaderboard page (the
+    backend `GET /athletes/leaderboard` endpoint already exists and is untouched by this
+    item — it was the page, not the endpoint, that didn't exist); actually deleting
+    `LegacyMatch`/dropping the old tables (Phase 2.0.3.6/2.0.4) — that needs every current
+    tournament's *live* operational data moved off the legacy table too, a separate, larger
+    piece of work this item doesn't unblock by itself.
 - [ ] **Backlog, not scheduled**: the rating system decision (Elo vs Glicko-2, K values) and
   the columns/computation/replay logic it requires — deferred by owner decision 2026-12-10,
   not stubbed with placeholder values
@@ -2683,3 +2700,109 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     blocked on the parallel, uncommitted athlete-insights feature's fate (built against
     `LegacyMatch`, the table Phase 2.0.3.6 wants deleted) — unchanged since Phase 3's own
     2026-12-10 scoping note; raise with the owner before starting.
+
+- **2026-12-11, Phase 3.3 done: the parallel athlete-insights feature's fate resolved by
+  porting it onto Layer B — this *is* 3.3, not a separate decision.** Owner said to tackle it.
+  - **Why porting (not discarding, not leaving it on `LegacyMatch`) was the right call**: the
+    uncommitted `athlete_insights.py`/`routes_athletes.py` diff extends `_build_athlete_detail`
+    — the exact function 3.3 was always going to rewrite — and `_build_athlete_detail` was
+    *already* scoped to `COMPLETED` tournaments only (a pre-existing, deliberate filter, see
+    its own comment). That's the identical scope Layer B covers after 3.2's backfill. So
+    there's no behavior change at stake, only which tables the same computation reads from —
+    porting unifies two items that were never really in tension once looked at closely.
+  - **4 sub-steps, each verified before moving to the next** (see checklist above):
+    - **3.3.1**: `read_models.py`'s `_build_participations` hardcoded `partner_player_id`/
+      `opponent_player_id`/`opponent2_player_id` to `None` on every `player_match_history` row
+      — fixed to resolve them from `entries_by_id`, same way opponent/partner *names* were
+      already resolved. Added `test_opponent_player_id_is_populated`. Re-ran the 3.2 backfill
+      script against the real DB afterward — all 278 existing rows picked up the fix (confirmed
+      by direct query), same 31 pre-existing mismatches as 3.2 left (no new ones).
+    - **3.3.2**: rewrote `athlete_insights.py` to compute `AthleteInsights`/`AthleteFormResult`/
+      `AthleteRival` from `player_match_history` rows instead of raw `LegacyMatch` — same
+      output Pydantic shapes, so the already-built, already-working frontend
+      (`player-insights.tsx` etc.) needed zero changes. `PlayedMatch` now wraps a
+      `PlayerMatchHistory` row directly (games already oriented, no `LegacyMatch`
+      join/orientation logic needed anymore).
+    - **3.3.3**: rewrote `_build_athlete_detail`/`_compute_stats_by_category` to query
+      `PlayerTournamentResult`/`PlayerMatchHistory` instead of live-joining
+      `Entry`/`Tournament`/`LegacyMatch` and re-tallying on every request. One real,
+      deliberate field-semantics change: `AthleteTournamentHistory.tournament_date` now comes
+      from `PlayerTournamentResult.tournament_date` (sourced from `tournament.starts_at`) —
+      the old code used `tournament.created_at`. Judged this a correctness fix, not a
+      regression: "tournament_date" should mean when the tournament happened, not when the DB
+      row was created, and Phase 1's own `starts_at` rename already established that the real
+      event date lives there. `points_earned` is now a literal `0.0` (was
+      `player.ranking_points_earned` before) — no regression, since the rating/points system
+      is backlogged (Phase 3.0's own owner decision) and the frontend already shows this field
+      as disabled either way.
+    - **3.3.4**: fixed the full suite to green, surfacing (and fixing) two real, *pre-existing*
+      gaps along the way that this switch is what finally exercised:
+      1. **A real bug in `read_models.py` itself, not just a test-fixture quirk**:
+         `_build_participations`'s `played_at=m.actual_end_time or m.scheduled_start_time`
+         had no further fallback — if a completed match had neither timestamp set (any test
+         fixture built directly, or any other, non-standard way a match could get marked
+         complete), the participation was silently dropped entirely (not even a `result='NR'`
+         row — nothing), since `player_match_history.played_at` is `NOT NULL` and the insert
+         would've failed, so the code just skipped it instead. Fixed with a
+         `tournament.starts_at or datetime.utcnow()` fallback, threaded through
+         `_individual_participations`/`_team_participations`. Added
+         `test_match_with_no_timestamp_still_counts`. This is a correctness fix with real
+         stakes beyond today's tests — any genuinely old match missing both timestamps would
+         have silently vanished from a player's career stats under the new read path.
+      2. **A real semantic gap in the ported `athlete_insights.py` itself**: the pre-port
+         module's own docstring says byes/walkovers/no-results are all excluded from insights
+         ("none of them say anything about how the athlete actually plays"), but
+         `player_match_history` rows DO include walkovers (correctly — a walkover is a real
+         win for career-stats purposes, same as `finalize_athlete_career_stats` already
+         treats it) with `result_type='WALKOVER'`. `collect_played_matches` only filtered
+         `result != 'NR'` at first, missing this. Fixed by also filtering
+         `result_type != 'NORMAL'`. Caught by `test_athlete_insights.py`'s own pre-existing
+         walkover test case once ported, not invented new for this fix.
+      - **Two tests needed updating because they bypass `end_tournament` entirely** (set
+        `status=COMPLETED` directly via raw DB writes, a pre-existing test shortcut) —
+        `test_athletes.py::test_me_history_includes_per_tournament_win_rate` and
+        `test_athlete_insights.py`'s `_setup`. Both now call `rebuild_tournament_read_models`
+        explicitly after building their fixtures, matching what `end_tournament` would do for
+        real. Worth flagging generally: any *other* test built the same way (direct-DB
+        `status=COMPLETED`, never hitting `/end`) will need the same fix if it starts touching
+        athlete profile data — not exhaustively audited for every such test across the suite,
+        just the two this specific change broke.
+      - Ported `test_athlete_insights.py`'s existing, already-well-designed fixture (streaks,
+        comebacks, deciding games, byes, walkovers, per-category insights) needed **zero
+        assertion changes** once the rebuild call + walkover fix landed — including the
+        placement-derived `titles`/`podiums`/`best_finish` checks, which depend on
+        `_knockout_placements`'s bracket-walk logic (Phase 3.1, unmodified) correctly deriving
+        Champion/Runner-up from this fixture's match shape rather than the fixture's own
+        manually-set (and, it turns out, never actually read by the new code)
+        `Entry.final_placement=3` field.
+      - Full backend suite: **240 passed** (238 + 2 new: `test_opponent_player_id_is_populated`,
+        `test_match_with_no_timestamp_still_counts`).
+      - Frontend: `npm run build`/`lint` both clean, zero files needed changing — confirms the
+        output-shape-preservation goal held in practice, not just in theory.
+      - **Smoke-tested against the real DB** (local `uvicorn` pointed at the real
+        `DATABASE_URL`, not the local test DB): `GET /api/v1/athletes/ATH_3522f832` (the
+        owner's own seeded athlete) returned correct per-category insights, resolved
+        `opponent_athlete_id` links, and sensible rivals — including the "Testing Tournament"
+        category correctly showing only the 3 matches with a resolvable `winner_id` (the 15
+        corrupted-`winner_id` Round 4 matches 3.2 found are, correctly, invisible here too,
+        same root cause, not a new issue).
+  - **Explicitly still not done** (flagged in the checklist, not forgotten): a frontend
+    leaderboard *page* (the backend `GET /athletes/leaderboard` endpoint already existed before
+    this session and reads `Player.ranking_points`/`matches_won` directly, untouched here — no
+    frontend page renders it, confirmed via the Phase 3.0 note that the only "leaderboard" hit
+    in the repo is marketing copy); and actually deleting `LegacyMatch`/dropping the old
+    `matches`/`team_tie_games` tables (Phase 2.0.3.6/2.0.4) — that needs every current
+    tournament's *live* operational data moved off the legacy table too (confirmed in 3.2: all
+    6 real tournaments, completed or not, still have their real data in `LegacyMatch`), a
+    separate, larger piece of work this item doesn't unblock by itself.
+  - Committed: `backend/app/services/read_models.py`, `backend/app/services/athlete_insights.py`
+    (was uncommitted, now ported), `backend/app/api/routes_athletes.py`,
+    `backend/app/schemas/athlete.py`, `backend/tests/services/test_read_models.py`,
+    `backend/tests/api/test_athletes.py`, `backend/tests/api/test_athlete_insights.py` (was
+    uncommitted), the already-built frontend insights UI (`player-insights.tsx`,
+    `player-hero.tsx`, and the modified `career-stats-section.tsx`/`profile-summary.tsx`/
+    `profile-meta.ts`/`player-profile-page.tsx`/`public-player-profile-page.tsx`/`types/api.ts`
+    — all were uncommitted before this session, unmodified by this session's own changes, now
+    committed as working code), `PLAN.md`.
+  - Phase 3 is now fully current except the two explicitly-backlogged items above (leaderboard
+    page, `LegacyMatch` deletion) and the rating-system backlog item from 3.0.

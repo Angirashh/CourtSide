@@ -3,7 +3,7 @@ from typing import Optional, List, Literal
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 
 from app.core.phone import normalize_indian_phone
-from app.db.models import TournamentCategory, TournamentFormat, TournamentStatus
+from app.db.models import MatchStage, TournamentCategory, TournamentFormat, TournamentStatus
 
 Gender = Literal["MALE", "FEMALE", "PREFER_NOT_TO_SAY"]
 DominantHand = Literal["LEFT", "RIGHT"]
@@ -117,6 +117,56 @@ class AthleteTournamentHistory(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AthleteFormResult(BaseModel):
+    """One played match, from the athlete's point of view -- `games` is [[mine, theirs], ...]."""
+    match_id: str
+    won: bool
+    opponent_name: str
+    opponent_athlete_id: Optional[str] = None
+    tournament_id: str
+    tournament_name: str
+    stage: MatchStage
+    games: List[List[int]] = []
+
+
+class AthleteRival(BaseModel):
+    opponent_name: str
+    opponent_athlete_id: Optional[str] = None
+    played: int
+    won: int
+    lost: int
+
+
+class AthleteInsights(BaseModel):
+    """Match-level stats derived on read (see app/services/athlete_insights.py). Byes,
+    walkovers and no-results are excluded from every figure here."""
+    titles: int = 0
+    runner_ups: int = 0
+    podiums: int = 0
+    best_finish: Optional[int] = None
+    current_streak_kind: Optional[Literal["W", "L"]] = None
+    current_streak_length: int = 0
+    longest_win_streak: int = 0
+    recent_form: List[AthleteFormResult] = []  # newest first
+    games_won: int = 0
+    games_lost: int = 0
+    game_win_rate_percentage: float = 0.0
+    points_won: int = 0
+    points_lost: int = 0
+    avg_point_margin_per_game: float = 0.0
+    straight_game_wins: int = 0
+    comeback_wins: int = 0  # lost the first game, won the match
+    deciding_games_played: int = 0
+    deciding_games_won: int = 0
+    close_games_played: int = 0  # games decided by 2 points or fewer
+    close_games_won: int = 0
+    knockout_matches_played: int = 0
+    knockout_matches_won: int = 0
+    opponents_faced: int = 0
+    biggest_win: Optional[AthleteFormResult] = None
+    rivals: List[AthleteRival] = []
+
+
 class AthleteCategoryStats(BaseModel):
     category: Optional[TournamentCategory] = None  # None = tournaments with no category set
     tournaments_played: int
@@ -124,9 +174,11 @@ class AthleteCategoryStats(BaseModel):
     matches_won: int
     matches_lost: int
     win_rate_percentage: float
+    insights: AthleteInsights = AthleteInsights()
 
 
 class AthleteDetailResponse(AthleteResponse):
     win_rate_percentage: float
     history: List[AthleteTournamentHistory] = []
     stats_by_category: List[AthleteCategoryStats] = []
+    insights: AthleteInsights = AthleteInsights()

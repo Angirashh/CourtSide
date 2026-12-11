@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
-import { ArrowRight, CalendarDays, LogOut, MapPin, Trophy } from 'lucide-react'
+import { ArrowRight, CalendarDays, LogOut, MapPin, Pencil, Trophy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -14,7 +14,10 @@ import { Badge } from '@/components/ui/badge'
 import { InitialsAvatar } from '@/components/ui/avatar'
 import { CareerStatsSection, CareerStatsSectionSkeleton } from '@/components/player/career-stats-section'
 import { EditProfileDialog } from '@/components/player/edit-profile-dialog'
-import { ProfileSummary } from '@/components/player/profile-summary'
+import { ProfileInfoNudge } from '@/components/player/profile-summary'
+import { hasProfileInfo } from '@/lib/profile-meta'
+import { PlayerHero, PlayerHeroSkeleton } from '@/components/player/player-hero'
+import { SectionHeading } from '@/components/player/player-insights'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMyAthleteProfile } from '@/hooks/use-athletes'
 import { useCompleteSignup, useGoogleAuth, useMyRegistrations } from '@/hooks/use-player-auth'
@@ -154,31 +157,98 @@ function LoggedInView() {
   const completedHistory = (athleteProfile?.history ?? []).filter((h) => h.tournament_status === 'COMPLETED')
   const categoriesPresent = (athleteProfile?.stats_by_category ?? []).filter((s) => s.tournaments_played > 0)
 
+  const heroActions = (
+    <>
+      <button
+        onClick={() => setEditingProfile(true)}
+        className="flex size-10 items-center justify-center rounded-full bg-white/10 text-court-cream/70 transition-colors hover:bg-white/15 hover:text-court-cream active:scale-95"
+        aria-label="Edit profile"
+        title="Edit profile"
+      >
+        <Pencil className="size-4" />
+      </button>
+      <button
+        onClick={clearSession}
+        className="flex size-10 items-center justify-center rounded-full bg-white/10 text-court-cream/70 transition-colors hover:bg-white/15 hover:text-court-cream active:scale-95"
+        aria-label="Log out"
+        title="Log out"
+      >
+        <LogOut className="size-4" />
+      </button>
+    </>
+  )
+
   return (
     <div className="space-y-8 py-6">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          {user && <InitialsAvatar name={user.name} seed={athleteProfile?.id ?? user.id} size="lg" />}
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-2xl tracking-tight text-court-cream sm:text-3xl">Hey, {user?.name}</h1>
-            <p className="mt-1 truncate text-sm text-court-cream/60">{user?.email}</p>
-          </div>
-        </div>
-        <button
-          onClick={clearSession}
-          className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-court-cream/60 transition-colors hover:bg-white/15 hover:text-court-cream active:scale-95"
-          aria-label="Log out"
-        >
-          <LogOut className="size-4" />
-        </button>
-      </div>
-
       {athleteLoading ? (
-        <ProfileSummarySkeleton />
+        <PlayerHeroSkeleton />
+      ) : athleteProfile ? (
+        <PlayerHero
+          profile={athleteProfile}
+          actions={heroActions}
+          subtitle={
+            <p className="mt-1 flex items-center gap-1.5 truncate text-sm text-court-cream/60">
+              {athleteProfile.club_or_city ? (
+                <>
+                  <MapPin className="size-3.5 shrink-0" aria-hidden="true" /> {athleteProfile.club_or_city}
+                </>
+              ) : (
+                user?.email
+              )}
+            </p>
+          }
+          footer={!hasProfileInfo(athleteProfile) ? <ProfileInfoNudge onEdit={() => setEditingProfile(true)} /> : undefined}
+        />
       ) : (
-        athleteProfile && <ProfileSummary profile={athleteProfile} onEdit={() => setEditingProfile(true)} />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {user && <InitialsAvatar name={user.name} seed={user.id} size="lg" />}
+            <h1 className="truncate font-display text-2xl tracking-tight text-court-cream">Hey, {user?.name}</h1>
+          </div>
+          {heroActions}
+        </div>
       )}
       {athleteProfile && <EditProfileDialog profile={athleteProfile} open={editingProfile} onOpenChange={setEditingProfile} />}
+
+      {/* Up next first -- the one thing on this page a player can act on today. */}
+      {(isLoading || registrationsError || upcomingRegistrations.length > 0) && (
+        <section>
+          <SectionHeading title="Up next" hint={upcomingRegistrations.length ? `${upcomingRegistrations.length} registered` : undefined} />
+          {isLoading ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TournamentCardSkeleton />
+            </div>
+          ) : registrationsError && !registrations ? (
+            <ErrorState title="Couldn't load your registrations" description="Check your connection and try again." onRetry={() => refetchRegistrations()} />
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {upcomingRegistrations.map((r) => (
+                <Link key={r.player_id} to={`/tournaments/${r.tournament_id}`} className="block active:scale-[0.98]">
+                  <Card className="p-4 transition-shadow hover:shadow-md">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="min-w-0 truncate font-display text-base text-court-cream">{r.tournament_name}</p>
+                      <TournamentStatusBadge status={r.tournament_status} />
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/60">
+                      {r.venue && (
+                        <span className="flex items-center gap-1.5">
+                          <MapPin className="size-3.5" /> {r.venue}
+                        </span>
+                      )}
+                      {r.tournament_date && (
+                        <span className="flex items-center gap-1.5">
+                          <CalendarDays className="size-3.5" /> {formatPlainDate(r.tournament_date)}
+                        </span>
+                      )}
+                    </div>
+                    {r.is_withdrawn && <p className="mt-2 text-xs font-semibold text-danger">You’ve withdrawn</p>}
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {athleteLoading ? (
         <CareerStatsSectionSkeleton />
@@ -186,70 +256,36 @@ function LoggedInView() {
         <ErrorState title="Couldn't load your stats" description="Check your connection and try again." onRetry={() => refetchAthlete()} />
       ) : athleteProfile && athleteProfile.tournaments_played > 0 ? (
         <Tabs defaultValue="ALL">
-          <TabsList>
-            <TabsTrigger value="ALL">All</TabsTrigger>
-            {categoriesPresent.map((s) => (
-              <TabsTrigger key={s.category ?? 'UNCATEGORIZED'} value={s.category ?? 'UNCATEGORIZED'}>
-                {s.category ? categoryMeta[s.category].label : 'Other'}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          {categoriesPresent.length > 1 && (
+            <TabsList className="mb-6">
+              <TabsTrigger value="ALL">All</TabsTrigger>
+              {categoriesPresent.map((s) => (
+                <TabsTrigger key={s.category ?? 'UNCATEGORIZED'} value={s.category ?? 'UNCATEGORIZED'}>
+                  {s.category ? categoryMeta[s.category].label : 'Other'}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          )}
 
           <TabsContent value="ALL">
-            <CareerStatsSection stats={athleteProfile} history={completedHistory} />
+            <CareerStatsSection stats={athleteProfile} history={completedHistory} perspective="self" />
           </TabsContent>
           {categoriesPresent.map((s) => (
             <TabsContent key={s.category ?? 'UNCATEGORIZED'} value={s.category ?? 'UNCATEGORIZED'}>
-              <CareerStatsSection stats={s} history={completedHistory.filter((h) => h.category === s.category)} />
+              <CareerStatsSection stats={s} history={completedHistory.filter((h) => h.category === s.category)} perspective="self" />
             </TabsContent>
           ))}
         </Tabs>
       ) : (
-        <EmptyState icon={Trophy} title="No stats yet" description="Play at least 1 tournament to get your stats." />
+        <EmptyState
+          icon={Trophy}
+          title="Your stats start with your first tournament"
+          description="Once you've played one, you'll see your form, win rate, rivals and trophy cabinet here."
+        />
       )}
 
       <section>
-        <h2 className="mb-3 font-display text-lg text-court-cream">My registrations</h2>
-        {isLoading ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <TournamentCardSkeleton />
-            <TournamentCardSkeleton />
-          </div>
-        ) : registrationsError && !registrations ? (
-          <ErrorState title="Couldn't load your registrations" description="Check your connection and try again." onRetry={() => refetchRegistrations()} />
-        ) : upcomingRegistrations.length === 0 ? (
-          <EmptyState icon={Trophy} title="No upcoming registrations" description="Join a tournament below to get started." />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {upcomingRegistrations.map((r) => (
-              <Link key={r.player_id} to={`/tournaments/${r.tournament_id}`} className="block active:scale-[0.98]">
-                <Card className="p-4 transition-shadow hover:shadow-md">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="min-w-0 truncate font-display text-base text-court-cream">{r.tournament_name}</p>
-                    <TournamentStatusBadge status={r.tournament_status} />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-court-cream/60">
-                    {r.venue && (
-                      <span className="flex items-center gap-1.5">
-                        <MapPin className="size-3.5" /> {r.venue}
-                      </span>
-                    )}
-                    {r.tournament_date && (
-                      <span className="flex items-center gap-1.5">
-                        <CalendarDays className="size-3.5" /> {formatPlainDate(r.tournament_date)}
-                      </span>
-                    )}
-                  </div>
-                  {r.is_withdrawn && <p className="mt-2 text-xs font-semibold text-danger">You’ve withdrawn</p>}
-                </Card>
-              </Link>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section>
-        <h2 className="mb-3 font-display text-lg text-court-cream">Tournaments you can join</h2>
+        <SectionHeading title="Tournaments you can join" />
         {tournamentsLoading ? (
           <div className="grid gap-3 sm:grid-cols-2">
             <TournamentCardSkeleton />
@@ -267,16 +303,6 @@ function LoggedInView() {
           </div>
         )}
       </section>
-    </div>
-  )
-}
-
-function ProfileSummarySkeleton() {
-  return (
-    <div className="flex flex-wrap items-center gap-2" aria-busy="true">
-      <Skeleton className="h-6 w-20 rounded-full" aria-hidden="true" />
-      <Skeleton className="h-6 w-24 rounded-full" aria-hidden="true" />
-      <Skeleton className="h-6 w-16 rounded-full" aria-hidden="true" />
     </div>
   )
 }

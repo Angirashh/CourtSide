@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { Hand, Mars, User, Users, UsersRound, Venus, VenusAndMars } from 'lucide-react'
-import type { DominantHand, Gender, PreferredFormat } from '@/types/api'
+import type { DominantHand, Gender, MyAthleteProfile, PreferredFormat } from '@/types/api'
 
 /** Shared icon+label vocabulary for the profile fields -- used by the edit dialog's toggle
     groups, the read-only summary on the player's own page, and the public profile page, so the
@@ -20,4 +20,9 @@ export const preferredFormatMeta: Record<PreferredFormat, { label: string; icon:
   SINGLES: { label: 'Singles', icon: User },
   DOUBLES: { label: 'Doubles', icon: Users },
   MIXED_DOUBLES: { label: 'Mixed doubles', icon: UsersRound },
+}
+
+/** Whether the player has filled in any of the optional self-service profile fields. */
+export function hasProfileInfo(profile: MyAthleteProfile): boolean {
+  return !!profile.gender || !!profile.dominant_hand || profile.preferred_formats.length > 0 || !!profile.bio
 }

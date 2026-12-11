@@ -2,6 +2,7 @@ import pytest
 
 from app.core.security import create_access_token
 from app.db import models
+from app.services.read_models import rebuild_tournament_read_models
 
 API = "/api/v1"
 
@@ -139,6 +140,13 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
         player1_id=me_player.id, player2_id=opp.id, is_completed=True, is_no_result=True,
     )
     db_session.add_all([won_match, no_result_match])
+    db_session.commit()
+
+    # This test builds the tournament/matches directly rather than going through the real
+    # POST /tournaments/{id}/end route -- Phase 3.3: the profile endpoint now reads Layer B
+    # read models, which only get built by rebuild_tournament_read_models (normally called
+    # from end_tournament), so a direct-DB fixture like this one has to call it explicitly.
+    rebuild_tournament_read_models(tournament.id, db_session)
     db_session.commit()
 
     resp = client.get(f"{API}/athletes/me", headers=headers)

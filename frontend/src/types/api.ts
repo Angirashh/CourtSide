@@ -464,6 +464,55 @@ export interface AthleteTournamentHistoryEntry {
   win_rate_percentage: number
 }
 
+/** One genuinely-played match from the athlete's point of view -- `games` is [[mine, theirs], ...]. */
+export interface AthleteFormResult {
+  match_id: string
+  won: boolean
+  opponent_name: string
+  opponent_athlete_id: string | null
+  tournament_id: string
+  tournament_name: string
+  stage: MatchStage
+  games: [number, number][]
+}
+
+export interface AthleteRival {
+  opponent_name: string
+  opponent_athlete_id: string | null
+  played: number
+  won: number
+  lost: number
+}
+
+/** Match-level stats derived on read by the backend (byes, walkovers and no-results excluded). */
+export interface AthleteInsights {
+  titles: number
+  runner_ups: number
+  podiums: number
+  best_finish: number | null
+  current_streak_kind: 'W' | 'L' | null
+  current_streak_length: number
+  longest_win_streak: number
+  recent_form: AthleteFormResult[] // newest first
+  games_won: number
+  games_lost: number
+  game_win_rate_percentage: number
+  points_won: number
+  points_lost: number
+  avg_point_margin_per_game: number
+  straight_game_wins: number
+  comeback_wins: number
+  deciding_games_played: number
+  deciding_games_won: number
+  close_games_played: number
+  close_games_won: number
+  knockout_matches_played: number
+  knockout_matches_won: number
+  opponents_faced: number
+  biggest_win: AthleteFormResult | null
+  rivals: AthleteRival[]
+}
+
 export interface AthleteCategoryStats {
   category: TournamentCategory | null
   tournaments_played: number
@@ -471,6 +520,7 @@ export interface AthleteCategoryStats {
   matches_won: number
   matches_lost: number
   win_rate_percentage: number
+  insights?: AthleteInsights
 }
 
 export type Gender = 'MALE' | 'FEMALE' | 'PREFER_NOT_TO_SAY'
@@ -494,6 +544,8 @@ export interface MyAthleteProfile {
   win_rate_percentage: number
   history: AthleteTournamentHistoryEntry[]
   stats_by_category: AthleteCategoryStats[]
+  /** Optional so an older backend deploy (pre-insights) still renders the basic profile. */
+  insights?: AthleteInsights
 }
 
 export interface ApiErrorBody {

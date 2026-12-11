@@ -295,3 +295,58 @@ def test_legacy_match_backfill_path(db_session):
     assert profile is not None
     assert profile.matches_played == 2
     assert profile.titles == 1
+
+
+# =====================================================================
+# Phase 3.3.1: opponent_player_id/partner_player_id must actually be populated, not left NULL --
+# the athlete-insights port (rivals grouping, profile links) depends on these.
+# =====================================================================
+def test_opponent_player_id_is_populated(db_session):
+    t = _tournament(db_session, format=models.TournamentFormat.KNOCKOUT)
+    a1, p1 = _athlete_entry(db_session, t.id, "Asha")
+    a2, p2 = _athlete_entry(db_session, t.id, "Dev")
+    _completed_match(db_session, t.id, models.LiveMatchStage.KNOCKOUT, 1, p1, p2, [(21, 15), (21, 18)])
+    db_session.commit()
+
+    rebuild_tournament_read_models(t.id, db_session)
+    db_session.commit()
+
+    h1 = db_session.query(models.PlayerMatchHistory).filter(models.PlayerMatchHistory.player_id == a1.id).first()
+    h2 = db_session.query(models.PlayerMatchHistory).filter(models.PlayerMatchHistory.player_id == a2.id).first()
+    assert h1.opponent_player_id == a2.id
+    assert h2.opponent_player_id == a1.id
+    assert h1.partner_player_id is None  # singles -- no partner
+
+
+# =====================================================================
+# A completed match with neither actual_end_time nor scheduled_start_time set (e.g. test
+# fixtures, or any other path that marks a match completed without the normal start/score
+# flow) must still produce a participation, not vanish silently -- player_match_history.
+# played_at is NOT NULL, and a tournament's own starts_at is the fallback.
+# =====================================================================
+def test_match_with_no_timestamp_still_counts(db_session):
+    t = _tournament(db_session, format=models.TournamentFormat.KNOCKOUT)
+    a1, p1 = _athlete_entry(db_session, t.id, "Asha")
+    a2, p2 = _athlete_entry(db_session, t.id, "Dev")
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=t.id, stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id, status=models.LiveMatchStatus.COMPLETED,
+        result_type=models.MatchResultType.NORMAL, winner_side=1,
+        games=[{"g": 1, "s1": 21, "s2": 15, "winner": 1}, {"g": 2, "s1": 21, "s2": 18, "winner": 1}],
+    )
+    db_session.add(match)
+    db_session.commit()
+
+    rebuild_tournament_read_models(t.id, db_session)
+    db_session.commit()
+
+    result = db_session.query(models.PlayerTournamentResult).filter(
+        models.PlayerTournamentResult.player_id == a1.id, models.PlayerTournamentResult.tournament_id == t.id,
+    ).first()
+    assert result is not None
+    assert result.matches_played == 1
+    assert result.wins == 1
+
+    history = db_session.query(models.PlayerMatchHistory).filter(models.PlayerMatchHistory.player_id == a1.id).first()
+    assert history is not None
+    assert history.played_at is not None

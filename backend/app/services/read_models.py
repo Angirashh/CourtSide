@@ -63,7 +63,10 @@ class _Participation:
     court_name: Optional[str]
     match_type: str
     partner_name: Optional[str]
+    partner_athlete_id: Optional[str]
     opponent_name: str
+    opponent_athlete_id: Optional[str]
+    opponent2_athlete_id: Optional[str]
     result: str  # 'W' / 'L' / 'NR'
     result_type: str  # NORMAL / WALKOVER / NO_RESULT
     games: List[dict]  # [{"g":1,"me":21,"opp":18}, ...]
@@ -137,6 +140,8 @@ def _build_participations(
     out: List[_Participation] = []
     for side, own_ids in sides.items():
         opp_side = 2 if side == 1 else 1
+        opp_ids = sides[opp_side]
+        opp_athlete_ids = [entries_by_id[e].athlete_id for e in opp_ids if e in entries_by_id and entries_by_id[e].athlete_id]
         if winner_side is None:
             result = "NR"
         else:
@@ -153,7 +158,11 @@ def _build_participations(
                 entry_id=entry_id, athlete_id=entry.athlete_id, match_id=match_id,
                 played_at=played_at, stage=stage, round_label=round_label, court_name=court_name,
                 match_type=match_type, partner_name=partner.name if partner else None,
-                opponent_name=names[opp_side] or "TBD", result=result, result_type=result_type,
+                partner_athlete_id=partner.athlete_id if partner else None,
+                opponent_name=names[opp_side] or "TBD",
+                opponent_athlete_id=opp_athlete_ids[0] if opp_athlete_ids else None,
+                opponent2_athlete_id=opp_athlete_ids[1] if len(opp_athlete_ids) > 1 else None,
+                result=result, result_type=result_type,
                 games=own_games if is_real else [],
                 games_won=games_won[side] if is_real else 0,
                 games_lost=games_won[opp_side] if is_real else 0,
@@ -165,6 +174,7 @@ def _build_participations(
 
 def _individual_participations(
     matches: List[IndividualMatch], entries_by_id: Dict[str, "models.Entry"], courts_by_id: Dict[str, str],
+    fallback_played_at: datetime,
 ) -> List[_Participation]:
     completed = [m for m in matches if m.is_completed and not m.is_bye]
     label_fn = build_round_label_fn(completed)
@@ -179,7 +189,13 @@ def _individual_participations(
         out.extend(_build_participations(
             match_id=m.id, stage=m.stage.value, round_label=label_fn(m.stage, m.round_num, m.group_id),
             court_name=courts_by_id.get(m.court_id), match_type=match_type,
-            played_at=m.actual_end_time or m.scheduled_start_time, result_type=_result_type(m),
+            # Falls back to the tournament's own start date when a match was never actually
+            # timestamped (e.g. test fixtures, or data entered by some other means than the
+            # normal start/score flow) -- `played_at` is NOT NULL on player_match_history, and
+            # silently dropping the participation entirely (the old behavior here) meant a
+            # genuinely completed match could vanish from career stats with no trace.
+            played_at=m.actual_end_time or m.scheduled_start_time or fallback_played_at,
+            result_type=_result_type(m),
             side1=side1, side2=side2, games=games, winner_side=winner_side, entries_by_id=entries_by_id,
         ))
     return out
@@ -187,6 +203,7 @@ def _individual_participations(
 
 def _team_participations(
     tournament_id: str, db: Session, entries_by_id: Dict[str, "models.Entry"], courts_by_id: Dict[str, str],
+    fallback_played_at: datetime,
 ) -> List[_Participation]:
     ties = db.query(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id, models.TeamTie.is_completed == True,
@@ -210,7 +227,8 @@ def _team_participations(
             out.extend(_build_participations(
                 match_id=game.id, stage=tie.stage.value, round_label=round_label,
                 court_name=courts_by_id.get(game.court_id), match_type=game.match_type.value,
-                played_at=game.actual_end_time or game.scheduled_start_time, result_type=_result_type(game),
+                played_at=game.actual_end_time or game.scheduled_start_time or fallback_played_at,
+                result_type=_result_type(game),
                 side1=side1, side2=side2, games=games_list, winner_side=winner_side, entries_by_id=entries_by_id,
             ))
     return out
@@ -398,17 +416,18 @@ def rebuild_tournament_read_models(tournament_id: str, db: Session) -> None:
         c.id: c.name for c in db.query(models.Court).filter(models.Court.tournament_id == tournament_id).all()
     }
     is_individual = tournament.tournament_type == models.TournamentType.INDIVIDUAL
+    fallback_played_at = tournament.starts_at or datetime.utcnow()
 
     if is_individual:
         matches = current_individual_matches(tournament_id, db)
-        participations = _individual_participations(matches, entries_by_id, courts_by_id)
+        participations = _individual_participations(matches, entries_by_id, courts_by_id, fallback_played_at)
         placements = (
             _knockout_placements(entries, matches) if tournament.format in _KNOCKOUT_FORMATS
             else _standings_placements(entries, matches)
         )
         field_size = len(entries)
     else:
-        participations = _team_participations(tournament_id, db, entries_by_id, courts_by_id)
+        participations = _team_participations(tournament_id, db, entries_by_id, courts_by_id, fallback_played_at)
         placements = _team_placements(tournament_id, entries, db)
         field_size = db.query(models.TournamentTeam).filter(models.TournamentTeam.tournament_id == tournament_id).count()
 
@@ -419,8 +438,9 @@ def rebuild_tournament_read_models(tournament_id: str, db: Session) -> None:
             player_id=p.athlete_id, match_id=p.match_id, tournament_id=tournament_id,
             tournament_name=tournament.name, played_at=p.played_at, stage=p.stage,
             round_label=p.round_label, court_name=p.court_name, match_type=p.match_type,
-            partner_player_id=None, partner_name=p.partner_name,
-            opponent_player_id=None, opponent_name=p.opponent_name, opponent2_player_id=None,
+            partner_player_id=p.partner_athlete_id, partner_name=p.partner_name,
+            opponent_player_id=p.opponent_athlete_id, opponent_name=p.opponent_name,
+            opponent2_player_id=p.opponent2_athlete_id,
             result=p.result, result_type=p.result_type, score_summary=_score_summary(p.games),
             games=p.games, games_won=p.games_won, games_lost=p.games_lost,
             points_won=p.points_won, points_lost=p.points_lost,

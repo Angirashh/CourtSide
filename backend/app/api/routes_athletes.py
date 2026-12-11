@@ -7,6 +7,7 @@ from sqlalchemy import or_
 from app.api.dependencies import CurrentUser, get_db, require_organiser, require_player
 from app.db import models
 from app.services import athlete_cache
+from app.services.athlete_insights import PlayedMatch, build_insights, collect_played_matches
 from app.schemas.athlete import (
     AthleteCreate,
     AthleteUpdate,
@@ -133,41 +134,34 @@ def create_athlete(
 # =====================================================================
 # CAREER PROFILE & TOURNAMENT HISTORY
 # =====================================================================
-def _compute_stats_by_category(athlete_id: str, db: Session) -> List[AthleteCategoryStats]:
+def _compute_stats_by_category(
+    results: List["models.PlayerTournamentResult"], played: List[PlayedMatch],
+) -> List[AthleteCategoryStats]:
     """
-    Breaks the athlete's career record down per tournament category, computed live from
-    already-finalized (COMPLETED) tournaments rather than a persisted counter — there's
-    only one career total stored on Athlete, so a category split is derived on read.
+    Breaks the athlete's career record down per tournament category. Phase 3.3: reads
+    straight off the precomputed `player_tournament_results` rows (Layer B, built by
+    `rebuild_tournament_read_models` at tournament close) instead of re-querying/re-tallying
+    raw match rows on every request -- `results`/`played` are fetched once by the caller and
+    passed in here, and again into `build_insights` per category, to avoid querying twice.
     """
-    rows = (
-        db.query(models.Entry, models.Tournament)
-        .join(models.Tournament, models.Entry.tournament_id == models.Tournament.id)
-        .filter(models.Entry.athlete_id == athlete_id, models.Tournament.status == models.TournamentStatus.COMPLETED)
-        .all()
-    )
-
-    buckets: Dict[Optional[models.TournamentCategory], List[str]] = {}
-    for player, tourn in rows:
-        buckets.setdefault(tourn.category, []).append(player.id)
+    buckets: Dict[Optional[str], List["models.PlayerTournamentResult"]] = {}
+    for r in results:
+        buckets.setdefault(r.category, []).append(r)
 
     stats = []
-    for category, player_ids in buckets.items():
-        id_set = set(player_ids)
-        matches = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.is_completed == True,
-            or_(models.LegacyMatch.player1_id.in_(player_ids), models.LegacyMatch.player2_id.in_(player_ids)),
-        ).all()
-        matches_played = len(matches)
-        # Byes/walkovers are already resolved to a winner_id before a match is marked
-        # completed, so every completed match here has one — no separate loss tally needed.
-        matches_won = sum(1 for m in matches if m.winner_id in id_set)
+    for category, rows in buckets.items():
+        matches_played = sum(r.matches_played for r in rows)
+        matches_won = sum(r.wins for r in rows)
+        tournament_ids = {r.tournament_id for r in rows}
+        cat_played = [pm for pm in played if pm.history.tournament_id in tournament_ids]
         stats.append(AthleteCategoryStats(
             category=category,
-            tournaments_played=len(player_ids),
+            tournaments_played=len(rows),
             matches_played=matches_played,
             matches_won=matches_won,
             matches_lost=matches_played - matches_won,
             win_rate_percentage=round((matches_won / matches_played) * 100.0, 1) if matches_played else 0.0,
+            insights=build_insights(cat_played, [r.final_placement for r in rows]),
         ))
     return stats
 
@@ -177,64 +171,58 @@ def _build_athlete_detail(athlete_id: str, db: Session) -> AthleteDetailResponse
     if not athlete:
         raise HTTPException(status_code=404, detail="Athlete not found")
 
-    # Fetch tournament roster entries for this athlete. Scoped to COMPLETED tournaments only --
-    # career totals (athlete.matches_won/played, below) and stats_by_category are both only
-    # ever updated once the organiser closes a tournament (finalize_athlete_career_stats,
-    # match_progression.py), so an in-progress tournament's matches would otherwise show up
-    # here immediately while the headline numbers stay frozen until closure -- an inconsistency
-    # within this same response. The frontend already filtered history to COMPLETED client-side
-    # (CareerStatsSection's source data), so this just stops sending data it discarded anyway.
-    roster_entries = (
-        db.query(models.Entry, models.Tournament)
-        .join(models.Tournament, models.Entry.tournament_id == models.Tournament.id)
-        .filter(
-            models.Entry.athlete_id == athlete_id,
-            models.Tournament.status == models.TournamentStatus.COMPLETED,
-        )
-        .order_by(models.Tournament.created_at.desc())
+    # Phase 3.3: reads the Layer B read models (built by `rebuild_tournament_read_models` at
+    # tournament close, see app/services/read_models.py) instead of live-joining
+    # Entry/Tournament/LegacyMatch on every request. Same scope as before -- these tables are
+    # only ever populated for COMPLETED tournaments, matching the old query's own explicit
+    # `status == COMPLETED` filter (an in-progress tournament's matches still don't show up
+    # here until the organiser closes it, for the same reason the old comment gave: career
+    # totals on `athlete` itself only update at close too, so showing more here than that would
+    # be an inconsistency within this same response).
+    results = (
+        db.query(models.PlayerTournamentResult)
+        .filter(models.PlayerTournamentResult.player_id == athlete_id)
+        .order_by(models.PlayerTournamentResult.tournament_date.desc())
         .all()
     )
+    history_rows = (
+        db.query(models.PlayerMatchHistory)
+        .filter(models.PlayerMatchHistory.player_id == athlete_id)
+        .order_by(models.PlayerMatchHistory.played_at)
+        .all()
+    )
+    played = collect_played_matches(history_rows)
 
-    # One query for every completed match across every tournament this athlete has played in,
-    # then grouped per-tournament below — avoids an N+1 query per roster entry.
-    tournament_ids = [tourn.id for _, tourn in roster_entries]
-    player_ids = [player.id for player, _ in roster_entries]
-    matches_by_tournament: Dict[str, List[models.LegacyMatch]] = {}
-    if tournament_ids:
-        all_matches = db.query(models.LegacyMatch).filter(
-            models.LegacyMatch.tournament_id.in_(tournament_ids),
-            models.LegacyMatch.is_completed == True,
-            models.LegacyMatch.is_no_result == False,
-            or_(models.LegacyMatch.player1_id.in_(player_ids), models.LegacyMatch.player2_id.in_(player_ids)),
-        ).all()
-        for m in all_matches:
-            matches_by_tournament.setdefault(m.tournament_id, []).append(m)
-
-    history = []
-    for player, tourn in roster_entries:
-        relevant = [m for m in matches_by_tournament.get(tourn.id, []) if player.id in (m.player1_id, m.player2_id)]
-        matches_played = len(relevant)
-        matches_won = sum(1 for m in relevant if m.winner_id == player.id)
-        history.append(AthleteTournamentHistory(
-            tournament_id=tourn.id,
-            tournament_name=tourn.name,
-            tournament_date=tourn.created_at,
-            category=tourn.category,
-            format=tourn.format,
-            tournament_status=tourn.status,
-            seed=player.seed,
-            final_placement=player.final_placement,
-            points_earned=player.ranking_points_earned,
-            matches_played=matches_played,
-            matches_won=matches_won,
-            win_rate_percentage=round((matches_won / matches_played) * 100.0, 1) if matches_played else 0.0,
-        ))
+    history = [
+        AthleteTournamentHistory(
+            tournament_id=r.tournament_id,
+            tournament_name=r.tournament_name,
+            tournament_date=r.tournament_date,
+            category=r.category,
+            format=r.format,
+            tournament_status=models.TournamentStatus.COMPLETED,
+            seed=r.seed,
+            final_placement=r.final_placement,
+            # Rating/points system is backlogged (Phase 3.0's own owner decision) -- no
+            # points-earned column exists on player_tournament_results to read instead of a
+            # literal 0 here, matching the pre-port value (the frontend already shows this as
+            # disabled, see profile-meta.ts).
+            points_earned=0.0,
+            matches_played=r.matches_played,
+            matches_won=r.wins,
+            win_rate_percentage=round((r.wins / r.matches_played) * 100.0, 1) if r.matches_played else 0.0,
+        )
+        for r in results
+    ]
 
     win_rate = (
         round((athlete.matches_won / athlete.matches_played) * 100.0, 1)
         if athlete.matches_played > 0
         else 0.0
     )
+
+    insights = build_insights(played, [r.final_placement for r in results])
+    stats_by_category = _compute_stats_by_category(results, played)
 
     return AthleteDetailResponse(
         id=athlete.id,
@@ -253,7 +241,8 @@ def _build_athlete_detail(athlete_id: str, db: Session) -> AthleteDetailResponse
         matches_lost=athlete.matches_lost,
         win_rate_percentage=win_rate,
         history=history,
-        stats_by_category=_compute_stats_by_category(athlete_id, db),
+        stats_by_category=stats_by_category,
+        insights=insights,
         created_at=athlete.created_at,
         updated_at=athlete.updated_at
     )
