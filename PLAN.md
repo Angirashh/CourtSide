@@ -188,6 +188,17 @@ defer rating entirely rather than resolve it now)
 - [ ] **Backlog, not scheduled**: the rating system decision (Elo vs Glicko-2, K values) and
   the columns/computation/replay logic it requires — deferred by owner decision 2026-12-10,
   not stubbed with placeholder values
+- [ ] **Backlog, not scheduled (bug, found 2026-12-11)**: `DELETE /tournaments/{id}` doesn't
+  clean up anything stats-related — see Notes below for the full writeup. Needs: (1) roll back
+  the affected players' `Player.matches_played/matches_won/matches_lost/tournaments_played/
+  ranking_points` before deleting (requires figuring out the right un-apply logic, since
+  `finalize_athlete_career_stats`/`finalize_team_athlete_career_stats` are a one-way `+=` with
+  no corresponding `-=`), and (2) delete the orphaned `player_tournament_results`/
+  `player_match_history`/`tournament_summary` rows for that `tournament_id` (no FK exists to
+  cascade this automatically, by Layer B's own no-joins design — see Phase 3.0's note). Also
+  worth deciding whether `delete_tournament` should even be allowed on a `COMPLETED`/
+  `IN_PROGRESS` tournament at all, vs. requiring it be reset to DRAFT first (today it has no
+  status guard whatsoever).
 
 ## Phase 4 — Hosting move
 - [ ] Specified in `docs/DEPLOYMENT_AWS.md` (doesn't exist in this repo yet — create or confirm location/contents before this phase). Independent of Phases 1–3; can ship before/after/alongside.
@@ -2806,3 +2817,46 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     committed as working code), `PLAN.md`.
   - Phase 3 is now fully current except the two explicitly-backlogged items above (leaderboard
     page, `LegacyMatch` deletion) and the rating-system backlog item from 3.0.
+
+- **2026-12-11, found (not fixed) a real bug while answering an owner question: deleting a
+  tournament doesn't clean up any of the stats it contributed.** Owner asked whether deleting
+  a live/completed tournament cleans up related player stats; verified against the actual code
+  rather than assuming, since this connects directly to the unexplained `tournaments_played`
+  mismatch Phase 3.2 already found for one real athlete.
+  - **What `DELETE /tournaments/{id}` (`routes_tournaments.py::delete_tournament`) actually
+    does**: no status guard at all — it will delete a `DRAFT`, `IN_PROGRESS`, or `COMPLETED`
+    tournament identically. `db.delete(tournament)` cascades correctly to `Entry`/`Court`/
+    `TeamTie`/`TournamentStaff` (ORM `cascade="all, delete-orphan"`) and to `LiveMatch`/`Match`
+    (`matches_v2`) via a real DB-level `ForeignKey(..., ondelete="CASCADE")` — confirmed by
+    reading the actual column definitions, not assumed from the relationship list alone, since
+    `LiveMatch`/`Match` are deliberately *not* ORM relationships on `Tournament` (per
+    `match_lookup.py`'s own Phase 2.0.3 transition note) and only cascade via the raw FK.
+  - **What it does NOT clean up, confirmed by reading every `tournament_id` column's exact
+    definition in `models.py`**:
+    1. **`Player.matches_played`/`matches_won`/`matches_lost`/`tournaments_played`/
+       `ranking_points`** — incremented once, with a plain `+=`, by
+       `finalize_athlete_career_stats`/`finalize_team_athlete_career_stats` at `end_tournament`.
+       Nothing anywhere subtracts them back on delete. This is the exact, now-explained root
+       cause of the "Shashwat" mismatch Phase 3.2 flagged as unexplained
+       (`tournaments_played=5` vs. only 4 `COMPLETED` tournaments existing) — a 5th tournament
+       was completed, then deleted, and its contribution to that counter is now permanent and
+       unreconstructable (the source match data is gone).
+    2. **`player_tournament_results`/`player_match_history`/`tournament_summary`** (the Phase
+       3 Layer B tables) — their `tournament_id` columns are plain `String`, **not**
+       `ForeignKey`s (confirmed: `grep` for every `tournament_id = Column(...)` in
+       `models.py` and checked each one by line), a deliberate Phase 3.0 design choice (no
+       joins on the read path). So these rows are never cascade-deleted either — they become
+       permanently orphaned, and since they're denormalized snapshots (don't need to join back
+       to `Tournament` to render), a player's profile/history page would keep showing that
+       tournament's name, placement and match-by-match record forever, with no way for the
+       organiser to trace it back to anything once it's gone from their own dashboard.
+    3. `match_points` also has no FK (deliberately, per its own docstring, for an unrelated
+       reason — surviving a match's move from live to archive) and would orphan too, though
+       it's not visible anywhere so lower-stakes.
+  - **Owner decision**: documented as a backlog item (see checklist above), not fixed now.
+    Deliberately not attempted inline — un-applying `finalize_athlete_career_stats`'s tally
+    needs real thought (it's not a simple negation: byes/walkovers count differently, and
+    `StandingsEngine`-derived per-player deltas for a multi-round tournament aren't trivially
+    invertible from the `Player` row alone, which is why the fix needs its own scoping pass,
+    not a quick patch bolted onto an unrelated conversation).
+  - No code changed for this entry — investigation and documentation only.
