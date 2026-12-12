@@ -59,3 +59,29 @@ def test_falls_back_to_legacy_when_live_is_empty(db_session):
     matches = current_individual_matches(t.id, db_session)
     assert len(matches) == 1
     assert matches[0].is_completed is True
+
+
+def test_prefers_archived_match_over_legacy_when_live_is_empty(db_session):
+    """Phase 2.0.3.6.2/.3: once a tournament closes, archive_tournament_matches moves its rows
+    from LiveMatch into Match and deletes the LiveMatch rows -- LiveMatch then goes empty for
+    it, and the archive must be preferred over whatever's left in LegacyMatch (which could be
+    stale rows from before the tournament was ever on the live engine at all)."""
+    t = _tournament(db_session)
+    p1, p2 = _entries(db_session, t.id)
+    legacy = models.LegacyMatch(
+        tournament_id=t.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
+        player1_id=p1.id, player2_id=p2.id, winner_id=p1.id,
+        status=models.MatchStatus.COMPLETED, is_completed=True,
+    )
+    archived = models.Match(
+        id="M_shared", tournament_id=t.id, stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id, status=models.LiveMatchStatus.COMPLETED,
+        winner_side=1,
+    )
+    db_session.add_all([legacy, archived])
+    db_session.commit()
+
+    matches = current_individual_matches(t.id, db_session)
+    assert len(matches) == 1
+    assert matches[0].id == "M_shared"
+    assert matches[0].winner_id == p1.id

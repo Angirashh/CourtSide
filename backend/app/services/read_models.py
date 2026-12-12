@@ -36,7 +36,7 @@ from app.services.match_lookup import current_individual_matches
 from app.services.podium import compute_podium
 from app.services.round_labels import build_round_label_fn
 from app.services.standings import StandingsEngine
-from app.services.team_competition import game_player_ids, _winner_team_id
+from app.services.team_competition import current_tie_games, game_player_ids, _winner_team_id
 
 IndividualMatch = Union["models.LegacyMatch", "models.LiveMatch"]
 
@@ -91,7 +91,7 @@ def _normalize_games(match) -> List[dict]:
 def _match_sides(match) -> Tuple[List[str], List[str]]:
     """Entry ids on each side -- 1 for singles, 2 for doubles. LegacyMatch never supported
     doubles, so it only ever has one id per side."""
-    if isinstance(match, models.LiveMatch):
+    if isinstance(match, (models.LiveMatch, models.Match)):
         side1 = [e for e in (match.side1_entry1_id, match.side1_entry2_id) if e]
         side2 = [e for e in (match.side2_entry1_id, match.side2_entry2_id) if e]
     else:
@@ -210,9 +210,14 @@ def _team_participations(
     ).all()
     out: List[_Participation] = []
     for tie in ties:
-        games = db.query(models.LiveMatch).filter(
-            models.LiveMatch.tie_id == tie.id, models.LiveMatch.status == models.LiveMatchStatus.COMPLETED,
-        ).order_by(models.LiveMatch.order_in_tie).all()
+        # current_tie_games (not a direct LiveMatch query) so a tie whose games have already
+        # been archived to Match (Phase 2.0.3.6.2, e.g. on a rebuild run some time after the
+        # tournament closed) is still found -- a plain LiveMatch-only query would silently
+        # return nothing for it, since archiving deletes the LiveMatch rows.
+        # Compared via .value, not enum identity -- a LegacyTeamTieGame's `status` is a
+        # MatchStatus, not LiveMatchStatus, and the two enum classes never compare `==` even
+        # for a matching string value (same reason podium.py compares `.stage.value`).
+        games = [g for g in current_tie_games(tie, db) if g.status.value == "COMPLETED"]
         for game in games:
             if game.is_bye:
                 continue

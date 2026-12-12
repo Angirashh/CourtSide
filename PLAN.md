@@ -79,9 +79,40 @@ most of the "big rewrite" fear turned out not to apply):
   see note below
 - [ ] 2.0.3.6 Cleanup: delete `LegacyMatch`/`LegacyTeamTieGame` once grep confirms nothing
   references them; confirm the app never touches the old `matches`/`team_tie_games` *tables*
-  either (sets up 2.0.4's drop) — **partially done, blocked on deletion itself, see note below**
-- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches` —
-  **blocked by the same thing as 2.0.3.6** (see note below)
+  either (sets up 2.0.4's drop) — **re-scoped 2026-12-12, see note below: original blocker
+  (athlete-insights) resolved by Phase 3.3, but a bigger gap found underneath it. Broken into
+  sub-steps below, same discipline as 2.1/2.2/2.3/Phase 3.**
+  - [x] 2.0.3.6.1 ~~Add `LiveMatch`'s missing property shims to `Match` (`matches_v2`)~~ —
+    **already done, no work needed.** Found during 2026-12-12 scoping that this was missing,
+    based on a truncated file read (limit cut off right before the shim block); re-checked
+    with a full read and a property-by-property diff against `LiveMatch` — all 14 shims
+    (`is_completed`/`is_bye`/`is_walkover`/`is_no_result`/`scores`/`player1_id`/`player2_id`/
+    `winner_id`/`scheduled_start_time`/`scheduled_end_time`/`actual_start_time`/
+    `actual_end_time`/`order_num`/`is_skipped`) already exist identically on `Match`. The
+    other scoping finding stands (re-verified with a plain grep, not a truncated read):
+    nothing anywhere constructs a `Match(...)` row, confirmed again — the archive-on-close
+    pipeline genuinely doesn't exist, that part of the scoping was correct.
+  - [x] 2.0.3.6.2 Build the missing archive-on-close pipeline: `end_tournament` copies every
+    `LiveMatch` row (individual matches and team-tie games via `tie_id`) for that tournament
+    into `Match`, denormalizing `side1_names`/`side2_names`/`court_name`, then deletes the
+    `LiveMatch` rows — matches architecture.md's intended `live_matches` (active only) vs
+    `matches` (archived) split, which currently doesn't exist as an ongoing process (only ran
+    once, by hand, in the 2026-12-07 backfill)
+  - [x] 2.0.3.6.3 Extend `current_individual_matches` (`match_lookup.py`) to check `Match`
+    (`matches_v2`) as a third source — `LiveMatch` (active) → `Match` (archived) →
+    `LegacyMatch` (final fallback for anything never migrated) — so a completed tournament
+    reads from the archive once 2.0.3.6.2 starts populating it
+  - [x] 2.0.3.6.4 Verify the 4 already-completed tournaments' existing (one-time-backfilled)
+    `matches_v2` rows are field-level correct, not just matching row counts (already spot-
+    checked one row during scoping, looked right — do this properly, not just once)
+  - [x] 2.0.3.6.5 End-to-end verification: standings/podium/bracket/public page for a
+    completed tournament render identically via the new `Match`-archive path as they did via
+    `LegacyMatch` — full test suite plus real-DB spot checks
+  - [ ] 2.0.3.6.6 Grep-confirm nothing references `models.LegacyMatch`/`models.LegacyTeamTieGame`
+    except confirmed-dead code (`tasks_scheduling.py`), then delete both classes
+- [ ] 2.0.4 Drop old `matches`/`team_tie_games` tables; rename `matches_v2` → `matches` — real
+  migration (guarded, verified fresh-SQLite/fresh-Postgres/real-DB same as every prior
+  migration in this engagement), only once every 2.0.3.6 sub-step above is done
 
 **2.1 — Backend live engine** (scoped via Plan mode + 3 parallel Explore agents on
 2026-12-08 — see note below for findings and the owner decisions that resolved open
@@ -2913,3 +2944,115 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - Committed: `backend/app/services/match_lookup.py`, `backend/app/api/routes_tournaments.py`,
     `backend/app/api/routes_public.py`, `backend/app/api/routes_players.py`,
     `backend/tests/services/test_match_lookup.py`, `PLAN.md`.
+
+- **2026-12-12, Phase 2.0.3.6/2.0.4 re-scoped; owner confirmed proceeding with the full scope
+  (not just the smaller 2.1.8 alternative offered).**
+  - **The 2026-12-08 blocker is resolved**: that session deferred deletion specifically because
+    `routes_athletes.py`/`athlete_insights.py` queried `LegacyMatch` directly and exclusively.
+    Confirmed via fresh grep: both files now only mention `LegacyMatch` in comments, zero real
+    references — Phase 3.3's port onto Layer B tables (2026-12-11) resolved this as a side
+    effect, not its original purpose.
+  - **A bigger, previously-unflagged gap found underneath it**: the architecture's intended
+    `live_matches` (active) / `matches` (archived at close) split has never actually been
+    built as an ongoing process. Confirmed by grep: nothing in the live app ever constructs a
+    `models.Match(...)` — `matches_v2` was populated exactly once, by the one-time Phase 2.0.2
+    backfill script on 2026-12-07, and never since. Also confirmed `Match` (the `matches_v2`
+    model) only has the `is_completed` property shim — none of `LiveMatch`'s other shims
+    (`is_bye`/`player1_id`/`winner_id`/`scores`/etc.) exist on it, so generic consumers like
+    `podium.py` would break if handed a `Match` row today, not just silently misread it.
+  - Spot-checked one `matches_v2` row for a real completed tournament (`TOURN_ca09a688`) —
+    fully denormalized as designed (`side1_names`/`side2_names`/`court_name` populated, no
+    join needed), data looked correct. Not yet verified field-by-field across all 4 completed
+    tournaments — that's 2.0.3.6.4 below, not done yet.
+  - Broke the remaining work into 6 sub-steps (2.0.3.6.1–.6, see checklist above) plus 2.0.4
+    itself, same discipline as every other multi-step phase in this engagement. Next: 2.0.3.6.1
+    (add the missing shims to `Match`) — smallest, lowest-risk, well-defined starting point.
+
+- **2026-12-12, Phase 2.0.3.6.2–.5 done in one continuous push: the archive-on-close pipeline
+  now exists and is verified against real data.**
+  - **2.0.3.6.1 corrected**: it was already done, not missing — my own scoping read of
+    `models.py` had been truncated right before the shim block (a `Read` with a `limit` that
+    cut off mid-class). A full read + property-by-property diff against `LiveMatch` confirmed
+    all 14 shims already exist on `Match`. Flagging this because it's a mistake *I* made during
+    scoping, not a pre-existing gap — corrected in the checklist before building anything on
+    the wrong premise.
+  - **2.0.3.6.2**: new `app/services/match_archive.py::archive_tournament_matches` — copies
+    every `LiveMatch` row for a tournament (individual matches and team-tie games alike, both
+    live in this one table) into `Match`, denormalizing `side1_names`/`side2_names`/
+    `court_name`, then deletes the `LiveMatch` rows. Preserves each row's own id rather than
+    minting a fresh one, specifically so `MatchPoint.match_id` (deliberately FK-less for
+    exactly this reason) still resolves after the move. Wired into `end_tournament`
+    (`routes_tournaments.py`) as the **last** step touching match data — after
+    `finalize_athlete_career_stats`/`finalize_team_athlete_career_stats` and
+    `rebuild_tournament_read_models`, both of which still need to read `LiveMatch` for this
+    tournament before it's archived out from under them. Ordering here is load-bearing, not
+    stylistic.
+  - **2.0.3.6.3**: `current_individual_matches` (`match_lookup.py`) extended to a 3-way
+    fallback: `LiveMatch` (active) → `Match` (archived) → `LegacyMatch` (final resort, never
+    migrated at all). Did the equivalent for the team side too, which turned out to need more
+    than just the lookup function: `team_competition.py`'s `current_tie_games` got the same
+    3-way fallback, and `_winner_team_id`/`game_player_ids`'s `isinstance(game, models.
+    LiveMatch)` checks both needed `models.Match` added (duck-typing would've silently returned
+    wrong values otherwise, not errored) — found by grepping every `isinstance(.*LiveMatch`
+    site in `app/`, not by guessing which ones mattered. Left `mark_game_started`/
+    `finalize_game_score`/`calculate_team_standings`'s own isinstance checks alone — those are
+    write paths only ever called on an active (pre-archive) game, so a `Match` instance never
+    reaches them. Also fixed `read_models.py::_team_participations`, which queried `LiveMatch`
+    directly rather than going through `current_tie_games` — harmless at the moment a
+    tournament first closes (archiving runs *after* it), but would have silently returned zero
+    team participations on any *later* rebuild of an already-archived tournament's read models
+    (e.g. a future correction or re-run backfill). Fixed by routing it through
+    `current_tie_games` instead, filtering to `COMPLETED` via `.value` (not enum identity —
+    `LegacyTeamTieGame.status` is a different enum class than `LiveMatch`/`Match`'s, same
+    reason `podium.py` already compares `.stage.value`).
+  - **2.0.3.6.4**: wrote a field-level comparison (not just row counts, which Phase 3.2 already
+    checked) between `matches`/`matches_v2` for all 4 completed tournaments, correlating rows
+    by `(side1_entry1_id, side2_entry1_id, round_num, stage)` since the two tables' own row ids
+    don't correspond (the one-time 2026-12-07 backfill minted fresh ids for the archive, it
+    didn't reuse the `LegacyMatch` id). 3 of 4 tournaments: 0 mismatches. The 4th ("Testing
+    Tournament", `TOURN_58d0f87b`) showed 18 — fully explained, not a surprise: 15 are the
+    already-known, already-accepted corrupted-`winner_id` Swiss Round 4 matches from Phase 3.2;
+    the other 3 were a false positive in *this* comparison script's own pairing key (three
+    `KNOCKOUT`-stage matches where both sides are unresolved TBD placeholders, so
+    `side1_entry1_id`/`side2_entry1_id` are `NULL` on both tables — manually cross-checked all
+    three and their `winner_side` values are correct, my naive key just couldn't correlate a
+    `(NULL, NULL, ...)` key reliably). No real archive-data defects found.
+  - **2.0.3.6.5**: full suite green (248 passed — 243 + 5 new tests: `test_match_archive.py`
+    ×3, one more case in `test_match_lookup.py`, `test_match_archive_on_close.py`, plus two new
+    assertions added to the existing `test_team_tournament_end.py`). Then live-verified against
+    the real database (dev server already running, picked up the changes via `--reload`):
+    - `GET /public/tournaments` for all 4 completed tournaments — standings, match counts,
+      and (where applicable) champion/runner-up all correct.
+    - Chased down what looked like a real regression (`champion_name`/`runner_up_name` both
+      `None` for `TOURN_ca09a688`) before accepting it — turned out to be me testing the wrong
+      endpoint (`GET /public/tournaments/{id}`, the single-detail route, never had this field
+      to begin with) plus briefly catching the list endpoint's own 5s TTL cache mid-window.
+      Retested the actual list endpoint past the cache window: correct (`Prathamesh`/`Rhythm`).
+    - **One real, understood, and accepted behavior change found**: `TOURN_58d0f87b`'s
+      champion/runner-up now shows as `None`/`None` instead of the literal string
+      `"TBD_Seed2"` it would have shown before (confirmed by checking that placeholder `Entry`
+      row directly: `name='TBD_Seed2', is_placeholder=True`). Root cause: this tournament's
+      `KNOCKOUT` final was *already* broken pre-existing data (the same never-resolved TBD
+      placeholders behind the Swiss R4 corruption) — the old `LegacyMatch` path resolved
+      `winner_id` to the placeholder's own id and displayed its placeholder name as if it were
+      a real champion; the new `Match`-archive path has `NULL` entry ids for that unresolved
+      match and correctly can't resolve a name, so it now shows nothing instead. Judged this an
+      improvement, not a regression worth stopping for — a placeholder string standing in for
+      a real winner's name was already wrong, and `None` is the honest signal this codebase
+      already uses elsewhere for "we don't know" (the public page already renders nothing
+      rather than a placeholder for a missing champion, same convention). This tournament's
+      underlying data-quality issues were already flagged and accepted as test-data noise in
+      Phase 3.2 — not reopening that decision here, just recording the knock-on display effect.
+  - Committed: `backend/app/services/match_archive.py` (new),
+    `backend/app/services/match_lookup.py`, `backend/app/services/team_competition.py`,
+    `backend/app/services/read_models.py`, `backend/app/api/routes_tournaments.py`,
+    `backend/tests/services/test_match_archive.py` (new),
+    `backend/tests/services/test_match_lookup.py`,
+    `backend/tests/api/test_match_archive_on_close.py` (new),
+    `backend/tests/api/test_team_tournament_end.py`, `PLAN.md`.
+  - **Not done yet, and deliberately stopping here to check in before continuing**: 2.0.3.6.6
+    (delete the `LegacyMatch`/`LegacyTeamTieGame` classes) and Phase 2.0.4 (the actual `DROP
+    TABLE`/rename migration against the real database) are both real, harder-to-reverse steps
+    than anything above — everything so far has been purely additive. Want a checkpoint with
+    the owner before deleting classes and writing a migration that drops tables, rather than
+    rolling straight through.

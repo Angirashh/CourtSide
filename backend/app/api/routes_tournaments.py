@@ -30,6 +30,7 @@ from app.services.fixture_engine.generators.flexible_round_robin import Flexible
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
 from app.services.read_models import rebuild_tournament_read_models
+from app.services.match_archive import archive_tournament_matches
 from app.services.match_lookup import current_individual_matches
 from app.services.team_competition import complete_team_tie, current_tie_games, finalize_team_athlete_career_stats, game_response_dict
 from app.services.team_progression import finalize_team_tie
@@ -1101,8 +1102,12 @@ def end_tournament(
         finalize_team_athlete_career_stats(tournament_id, db)
     # Phase 3.1: builds the new Layer B read-model rows (player_tournament_results/
     # player_match_history/tournament_summary/player_profile) for this tournament. Runs for
-    # both tournament types; nothing reads these tables yet (Phase 3.3's job).
+    # both tournament types; read by routes_athletes.py since Phase 3.3.
     rebuild_tournament_read_models(tournament_id, db)
+    # Phase 2.0.3.6.2: moves this tournament's LiveMatch rows into the Match archive table —
+    # must run after everything above that still reads LiveMatch for this tournament (career
+    # stats, read models), since it deletes those rows once copied.
+    archive_tournament_matches(tournament_id, db)
     notify_tournament_changed(db, tournament_id)
     db.commit()
     db.refresh(tournament)

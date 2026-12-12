@@ -78,3 +78,11 @@ def test_end_team_tournament_updates_career_stats_and_read_models(client, db_ses
 
     summary = db_session.query(models.TournamentSummary).filter(models.TournamentSummary.tournament_id == tournament.id).first()
     assert summary is not None
+
+    # Phase 2.0.3.6.2: end_tournament now archives this tournament's LiveMatch rows (including
+    # team-tie games) into Match and deletes the LiveMatch rows.
+    assert db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).count() == 0
+    archived_game = db_session.query(models.Match).filter(models.Match.tie_id == tie.id).first()
+    assert archived_game is not None
+    assert archived_game.winner_side == 1
+    assert archived_game.side1_names == "Asha"

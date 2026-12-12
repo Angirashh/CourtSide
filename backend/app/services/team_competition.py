@@ -9,29 +9,37 @@ from app.db import models
 from app.services import athlete_cache
 from app.services.match_progression import scores_to_games
 
-# A team tie's games can be either LegacyTeamTieGame rows (a tie created before the Phase
-# 2.0.3 cutover -- in practice only ever seen in this project's own tests, since the real DB
-# has zero team_ties) or LiveMatch rows (every tie created by generate_tournament_schedule
-# since 2.0.3.2). The helpers below read/write either shape so team_tie_totals/
+# A team tie's games can be LegacyTeamTieGame rows (a tie created before the Phase 2.0.3
+# cutover -- in practice only ever seen in this project's own tests, since the real DB has
+# zero team_ties), LiveMatch rows (every tie created by generate_tournament_schedule since
+# 2.0.3.2, while its tournament is still active), or Match rows (archived at tournament close,
+# Phase 2.0.3.6.2). The helpers below read/write any of the three shapes so team_tie_totals/
 # complete_team_tie/calculate_team_standings don't need to care which one they were handed.
-TeamGame = Union["models.LegacyTeamTieGame", "models.LiveMatch"]
+TeamGame = Union["models.LegacyTeamTieGame", "models.LiveMatch", "models.Match"]
 
 
 def current_tie_games(tie: models.TeamTie, db: Session) -> List[TeamGame]:
-    """Same Phase 2.0.3 transition policy used throughout this rework: prefer the legacy
-    `tie.games` relationship if it has rows, else query LiveMatch by tie_id."""
-    if tie.games:
-        return tie.games
-    return db.query(models.LiveMatch).filter(
-        models.LiveMatch.tie_id == tie.id
-    ).order_by(models.LiveMatch.order_in_tie).all()
+    """Same `LiveMatch` (active) -> `Match` (archived) -> legacy fallback policy as
+    `match_lookup.current_individual_matches`, scoped to one tie's games by `tie_id` instead
+    of a whole tournament's individual matches."""
+    live = db.query(models.LiveMatch).filter(models.LiveMatch.tie_id == tie.id).order_by(
+        models.LiveMatch.order_in_tie
+    ).all()
+    if live:
+        return live
+    archived = db.query(models.Match).filter(models.Match.tie_id == tie.id).order_by(
+        models.Match.order_in_tie
+    ).all()
+    if archived:
+        return archived
+    return tie.games
 
 
 def _winner_team_id(game: TeamGame, tie: models.TeamTie) -> Optional[str]:
-    """A LiveMatch game has no team-id column of its own (side*_entry*_id are players, not
-    teams) -- "which team won this game" only means something via the tie it belongs to, so
-    it's derived from winner_side + the tie's own team1_id/team2_id instead."""
-    if isinstance(game, models.LiveMatch):
+    """A LiveMatch/Match game has no team-id column of its own (side*_entry*_id are players,
+    not teams) -- "which team won this game" only means something via the tie it belongs to,
+    so it's derived from winner_side + the tie's own team1_id/team2_id instead."""
+    if isinstance(game, (models.LiveMatch, models.Match)):
         if game.winner_side == 1:
             return tie.team1_id
         if game.winner_side == 2:
@@ -41,7 +49,7 @@ def _winner_team_id(game: TeamGame, tie: models.TeamTie) -> Optional[str]:
 
 
 def game_player_ids(game: TeamGame, side: int) -> Optional[List[str]]:
-    if isinstance(game, models.LiveMatch):
+    if isinstance(game, (models.LiveMatch, models.Match)):
         e1 = game.side1_entry1_id if side == 1 else game.side2_entry1_id
         e2 = game.side1_entry2_id if side == 1 else game.side2_entry2_id
         if e1 is None:
