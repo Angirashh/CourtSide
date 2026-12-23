@@ -25,6 +25,8 @@ COPY . .
 # Set PYTHONPATH so Python always recognizes the "app" module
 ENV PYTHONPATH=/app
 
-# Default command (will be overridden for the Celery worker in docker-compose).
-# Hosts like Render inject $PORT; fall back to 8000 for local Docker.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+# Default command (will be overridden for the Celery worker in docker-compose). Runs pending
+# Alembic migrations before the server starts accepting traffic -- schema changes are no
+# longer applied by the app itself at startup. Hosts like Render inject $PORT; fall back to
+# 8000 for local Docker.
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

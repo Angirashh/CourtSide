@@ -14,7 +14,7 @@ def _unique_phone() -> str:
 
 
 def _organiser_token(db_session, name="Org"):
-    organiser = models.User(
+    organiser = models.Account(
         name=name, email=f"{name}-{id(db_session)}-{next(_phone_seq)}@example.com",
         role=models.UserRole.ORGANISER, pin_hash="x", is_approved=True,
     )
@@ -113,7 +113,7 @@ def test_import_adds_players_linked_to_existing_athletes(client, db_session):
     p1 = _add_player(client, headers, source.id, "Alice")
     p2 = _add_player(client, headers, source.id, "Bob")
 
-    athlete_count_before = db_session.query(models.Athlete).count()
+    athlete_count_before = db_session.query(models.Player).count()
 
     resp = client.post(
         f"{API}/tournaments/{target.id}/players/import",
@@ -127,7 +127,7 @@ def test_import_adds_players_linked_to_existing_athletes(client, db_session):
     assert {p["athlete_id"] for p in body["added"]} == {p1["athlete_id"], p2["athlete_id"]}
 
     # No new Athlete rows were created -- the import links to the existing ones.
-    assert db_session.query(models.Athlete).count() == athlete_count_before
+    assert db_session.query(models.Player).count() == athlete_count_before
 
 
 def test_import_skips_athlete_already_on_target_roster(client, db_session):

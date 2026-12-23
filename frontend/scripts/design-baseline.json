@@ -1,0 +1,22 @@
+{
+  "src/components/public/medal-podium.tsx|raw-palette|from-amber-300": 1,
+  "src/components/public/medal-podium.tsx|raw-palette|from-slate-300": 1,
+  "src/components/public/medal-podium.tsx|raw-palette|shadow-amber-500": 1,
+  "src/components/public/medal-podium.tsx|raw-palette|shadow-slate-500": 1,
+  "src/components/public/medal-podium.tsx|raw-palette|to-amber-600": 1,
+  "src/components/public/medal-podium.tsx|raw-palette|to-slate-500": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|bg-amber-400": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|bg-orange-600": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|bg-slate-300": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|border-amber-400": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|border-orange-600": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|border-slate-300": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|text-amber-400": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|text-orange-500": 1,
+  "src/components/public/public-tournament-card.tsx|raw-palette|text-slate-300": 1,
+  "src/components/ui/avatar.tsx|raw-palette|bg-amber-500": 1,
+  "src/components/ui/avatar.tsx|raw-palette|bg-emerald-500": 1,
+  "src/components/ui/avatar.tsx|raw-palette|bg-rose-500": 1,
+  "src/components/ui/avatar.tsx|raw-palette|bg-sky-500": 1,
+  "src/components/ui/avatar.tsx|raw-palette|bg-violet-500": 1
+}

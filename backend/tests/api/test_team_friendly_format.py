@@ -37,7 +37,7 @@ def _signup(client, phone="9123456780", first_name="Test", last_name="Player", e
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -218,10 +218,10 @@ def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=2)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4
 
-    players = db_session.query(models.Player).filter(models.Player.tournament_id == tournament.id).all()
+    players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
     team_by_id = {p.id: p.team for p in players}
     opponents = defaultdict(set)
     for m in matches:
@@ -275,14 +275,14 @@ def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
     resp = _generate(client, tournament.id, headers, matches_per_player=3)
     assert resp.status_code == 200, resp.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 12  # 4 players/side * 3 matches each = 12 cross-team edges
 
-    players = db_session.query(models.Player).filter(models.Player.tournament_id == tournament.id).all()
+    players = db_session.query(models.Entry).filter(models.Entry.tournament_id == tournament.id).all()
     team_by_id = {p.id: p.team for p in players}
 
     for m in matches:
-        assert m.stage == models.MatchStage.CROSSOVER
+        assert m.stage == models.LiveMatchStage.CROSSOVER
         assert team_by_id[m.player1_id] != team_by_id[m.player2_id]
 
     opponents = defaultdict(set)
@@ -306,7 +306,7 @@ def test_regenerating_schedule_can_produce_a_different_draw(client, db_session):
     for _ in range(6):
         resp = _generate(client, tournament.id, headers, matches_per_player=3)
         assert resp.status_code == 200, resp.text
-        matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+        matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
         assert len(matches) == 15
         seen_pairings.add(frozenset((m.player1_id, m.player2_id) for m in matches))
 
@@ -348,27 +348,27 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4  # complete bipartite K(2,2): each of 2v2 plays both opponents
 
     for m in matches:
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
-        m.winner_id = m.player1_id  # Team A always wins, for a deterministic assertion below
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
+        m.winner_side = 1  # Team A (side 1) always wins, for a deterministic assertion below
     db_session.commit()
 
     end = client.post(f"{API}/tournaments/{tournament.id}/end", headers=headers)
     assert end.status_code == 200, end.text
 
-    a1_user = db_session.query(models.User).filter(models.User.email == "a1@example.com").first()
-    a1_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == a1_user.athlete_id).first()
+    a1_user = db_session.query(models.Account).filter(models.Account.email == "a1@example.com").first()
+    a1_athlete = db_session.query(models.Player).filter(models.Player.id == a1_user.athlete_id).first()
     assert a1_athlete.tournaments_played == 1
     assert a1_athlete.matches_played == 2
     assert a1_athlete.matches_won == 2
     assert a1_athlete.matches_lost == 0
 
-    b1_user = db_session.query(models.User).filter(models.User.email == "b1@example.com").first()
-    b1_athlete = db_session.query(models.Athlete).filter(models.Athlete.id == b1_user.athlete_id).first()
+    b1_user = db_session.query(models.Account).filter(models.Account.email == "b1@example.com").first()
+    b1_athlete = db_session.query(models.Player).filter(models.Player.id == b1_user.athlete_id).first()
     assert b1_athlete.matches_played == 2
     assert b1_athlete.matches_won == 0
     assert b1_athlete.matches_lost == 2
@@ -391,7 +391,7 @@ def _tournament(db_session, **kwargs):
 
 
 def _athlete(db_session, name, **kwargs):
-    athlete = models.Athlete(name=name, **kwargs)
+    athlete = models.Player(name=name, **kwargs)
     db_session.add(athlete)
     db_session.commit()
     db_session.refresh(athlete)
@@ -399,7 +399,7 @@ def _athlete(db_session, name, **kwargs):
 
 
 def _player(db_session, tournament_id, athlete, **kwargs):
-    player = models.Player(tournament_id=tournament_id, athlete_id=athlete.id, name=athlete.name, **kwargs)
+    player = models.Entry(tournament_id=tournament_id, athlete_id=athlete.id, name=athlete.name, **kwargs)
     db_session.add(player)
     db_session.commit()
     db_session.refresh(player)
@@ -461,8 +461,8 @@ def test_lineup_rejects_player_exceeding_mixed_doubles_cap(db_session):
     db_session.add(tie)
     db_session.commit()
 
-    game1 = models.TeamTieGame(tie_id=tie.id, order_num=1, match_type="MIXED_DOUBLES")
-    game2 = models.TeamTieGame(tie_id=tie.id, order_num=2, match_type="MIXED_DOUBLES")
+    game1 = models.LegacyTeamTieGame(tie_id=tie.id, order_num=1, match_type="MIXED_DOUBLES")
+    game2 = models.LegacyTeamTieGame(tie_id=tie.id, order_num=2, match_type="MIXED_DOUBLES")
     db_session.add_all([game1, game2])
     db_session.commit()
     db_session.refresh(tie)

@@ -78,6 +78,12 @@ export function usePublicHubStats() {
 // mutate it again, so a connection there is pure overhead that just sits open (often for a long
 // time, since people keep checking results after the event ends) competing for the backend's
 // limited connection capacity for no benefit.
+//
+// Phase 2.4 (investigated, kept as-is): this is NOT legacy/redundant now that
+// `useLiveTournamentSnapshot` (use-live-tournament-snapshot.ts) exists. They carry genuinely
+// different data -- this one refreshes the REST-visible structural truth (final scores,
+// bracket progression, standings), the other carries one match's ephemeral live game-state.
+// Neither can stand in for the other; both stay.
 export function useLiveTournamentEvents(id: string | undefined, enabled: boolean = true) {
   const queryClient = useQueryClient()
 

@@ -7,6 +7,8 @@ from app.api.dependencies import CurrentUser, ensure_tournament_access, get_db, 
 from app.api.routes_tournaments import _derive_schedule_summary
 from app.db import models
 from app.services.live_updates import notify_tournament_changed
+from app.services.match_lookup import current_individual_matches
+from app.services.team_competition import current_tie_games
 from app.schemas.tournament import (
     CourtBookingWindow,
     CourtCreate,
@@ -93,21 +95,21 @@ def remove_court(
 ):
     """Removes a court, unless it still has a scheduled or in-progress match assigned — that
     match would otherwise be silently orphaned (its court_id set to NULL)."""
-    _get_tournament(tournament_id, current_user, db)
+    tournament = _get_tournament(tournament_id, current_user, db)
     court = db.query(models.Court).filter(
         models.Court.id == court_id, models.Court.tournament_id == tournament_id
     ).first()
     if not court:
         raise HTTPException(status_code=404, detail="Court not found in this tournament.")
 
-    pending = db.query(models.Match).filter(
-        models.Match.court_id == court_id, models.Match.is_completed == False
-    ).first()
-    pending_team_game = db.query(models.TeamTieGame).join(models.TeamTie).filter(
-        models.TeamTie.tournament_id == tournament_id,
-        models.TeamTieGame.court_id == court_id,
-        models.TeamTieGame.is_completed == False,
-    ).first()
+    # Phase 2.0.3 transition: a tournament's real matches/games live in whichever table the
+    # transition policy resolves (current_individual_matches/current_tie_games), not always
+    # the legacy ones -- is_completed is a property shim on every row type, so it reads the
+    # same regardless of which table actually holds the row.
+    matches = current_individual_matches(tournament_id, db)
+    pending = next((m for m in matches if m.court_id == court_id and not m.is_completed), None)
+    team_games = [g for tie in tournament.team_ties for g in current_tie_games(tie, db)]
+    pending_team_game = next((g for g in team_games if g.court_id == court_id and not g.is_completed), None)
     if pending or pending_team_game:
         raise HTTPException(
             status_code=400,
@@ -152,36 +154,41 @@ def reschedule_court(
         raise HTTPException(status_code=404, detail="Court not found in this tournament.")
 
     is_team = tournament.tournament_type == models.TournamentType.TEAM
-    row_model = models.TeamTieGame if is_team else models.Match
-    movable_query = db.query(row_model)
+    # Phase 2.0.3 transition: resolve the tournament's real rows (LegacyMatch/LegacyTeamTieGame
+    # or LiveMatch, whichever table currently holds them) once, then filter/mutate in Python --
+    # status is compared via .value since a LiveMatch's status is a different Enum class than
+    # MatchStatus and the two never compare equal via == even with a matching string value.
     if is_team:
-        movable_query = movable_query.join(models.TeamTie)
-        movable_query = movable_query.filter(models.TeamTie.tournament_id == tournament_id)
-    movable = movable_query.filter(
-        row_model.court_id == court_id,
-        row_model.status == models.MatchStatus.SCHEDULED,
-        row_model.scheduled_start_time.isnot(None),
-    ).all()
+        all_rows = [g for tie in tournament.team_ties for g in current_tie_games(tie, db)]
+    else:
+        all_rows = current_individual_matches(tournament_id, db)
+
+    def status_value(row):
+        return row.status.value if hasattr(row.status, "value") else row.status
+
+    movable = [
+        r for r in all_rows
+        if r.court_id == court_id and status_value(r) == "SCHEDULED" and r.scheduled_start_time is not None
+    ]
     if not movable:
         raise HTTPException(status_code=400, detail="This court has no upcoming scheduled matches to shift.")
 
     current_start = min(m.scheduled_start_time for m in movable)
+    # payload.new_start_time is naive-but-UTC (app convention, see CourtRescheduleRequest).
+    # LegacyMatch's scheduled_start_time is naive too, but LiveMatch's underlying column is
+    # timestamptz and comes back tz-aware from Postgres -- normalize before diffing so this
+    # works for either row type.
+    if current_start.tzinfo is not None:
+        current_start = current_start.replace(tzinfo=None)
     delta = payload.new_start_time - current_start
     movable_ids = {m.id for m in movable}
 
     # Every other not-yet-completed match in the tournament, keyed by the player(s) in it — these
     # keep their current times, so shifted matches are checked against them as they stand today.
-    other_query = db.query(row_model)
-    if is_team:
-        other_query = other_query.join(models.TeamTie)
-        other_query = other_query.filter(models.TeamTie.tournament_id == tournament_id)
-    else:
-        other_query = other_query.filter(models.Match.tournament_id == tournament_id)
-    others = other_query.filter(
-        row_model.id.notin_(movable_ids),
-        row_model.status != models.MatchStatus.COMPLETED,
-        row_model.scheduled_start_time.isnot(None),
-    ).all()
+    others = [
+        r for r in all_rows
+        if r.id not in movable_ids and status_value(r) != "COMPLETED" and r.scheduled_start_time is not None
+    ]
 
     def participants(row):
         if is_team:
@@ -229,18 +236,18 @@ def reschedule_court(
         )
 
     for m in movable:
-        m.scheduled_start_time = m.scheduled_start_time + delta
-        m.scheduled_end_time = m.scheduled_end_time + delta
+        # scheduled_start_time/scheduled_end_time are read-only property shims on LiveMatch --
+        # the real columns underneath are named scheduled_start/scheduled_end there.
+        if isinstance(m, models.LiveMatch):
+            m.scheduled_start = m.scheduled_start + delta
+            m.scheduled_end = m.scheduled_end + delta
+        else:
+            m.scheduled_start_time = m.scheduled_start_time + delta
+            m.scheduled_end_time = m.scheduled_end_time + delta
     db.flush()
 
-    all_matches = (
-        db.query(models.TeamTieGame).join(models.TeamTie)
-        .filter(models.TeamTie.tournament_id == tournament_id).all()
-        if is_team else
-        db.query(models.Match).filter(models.Match.tournament_id == tournament_id).all()
-    )
     all_courts = db.query(models.Court).filter(models.Court.tournament_id == tournament_id).all()
-    tournament.schedule_summary = _derive_schedule_summary(all_matches, all_courts)
+    tournament.schedule_summary = _derive_schedule_summary(all_rows, all_courts)
     notify_tournament_changed(db, tournament_id)
     db.commit()
 

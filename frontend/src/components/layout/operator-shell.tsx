@@ -18,7 +18,7 @@ export function OperatorShell() {
       <SkipToContent />
       <div className="sticky top-0 z-nav flex flex-col">
         <header
-          className="flex items-center justify-between border-b border-white/10 bg-atmosphere px-4 py-3.5 shadow-sm"
+          className="nav-glass flex items-center justify-between border-b border-white/15 px-4 py-3.5"
           style={{ paddingTop: 'max(0.875rem, env(safe-area-inset-top))' }}
         >
           <div>
@@ -26,7 +26,7 @@ export function OperatorShell() {
               <BrandMark size={32} />
               <BrandWordmark size={23} className="-ml-2.5" />
             </div>
-            <p className="mt-0.5 text-[11px] text-cream-200/50">{user?.name}</p>
+            <p className="mt-0.5 text-[11px] text-cream-200/60">{user?.name}</p>
           </div>
           <div className="flex items-center gap-2">
             <HighContrastToggle />

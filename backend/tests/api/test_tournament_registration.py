@@ -39,7 +39,7 @@ def _create_tournament(db_session, **kwargs):
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email="org@example.com", role=models.UserRole.ORGANISER, pin_hash="x", is_approved=True
     )
     db_session.add(organiser)

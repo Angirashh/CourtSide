@@ -17,6 +17,25 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # The design relies on real Postgres behaviour (jsonb, DISTINCT ON, partial indexes, FK
+    # enforcement SQLite silently skips) -- see docs/architecture.md §2. This mirrors the local
+    # dev setup: a disposable Postgres the test suite creates/drops its schema in per run.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: courtside_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/courtside_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,4 +61,5 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: npm run lint:design
       - run: npm run build

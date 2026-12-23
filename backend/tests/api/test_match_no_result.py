@@ -7,7 +7,7 @@ API = "/api/v1"
 
 
 def _organiser(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -32,10 +32,10 @@ def _tournament(db_session, status=models.TournamentStatus.IN_PROGRESS, organise
 
 
 def _athlete_player(db_session, tournament_id, name):
-    athlete = models.Athlete(name=name)
+    athlete = models.Player(name=name)
     db_session.add(athlete)
     db_session.flush()
-    player = models.Player(
+    player = models.Entry(
         id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, athlete_id=athlete.id, name=name,
     )
     db_session.add(player)
@@ -44,9 +44,10 @@ def _athlete_player(db_session, tournament_id, name):
 
 
 def _match(db_session, tournament_id, stage, player1, player2):
-    match = models.Match(
-        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, stage=stage, round_num=1,
-        player1_id=player1.id, player2_id=player2.id,
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id,
+        stage=models.LiveMatchStage(stage.value), round_num=1,
+        side1_entry1_id=player1.id, side2_entry1_id=player2.id,
     )
     db_session.add(match)
     db_session.commit()
@@ -89,8 +90,9 @@ def test_mark_no_result_rejected_once_already_completed(client, db_session):
     _, p1 = _athlete_player(db_session, tournament.id, "P1")
     _, p2 = _athlete_player(db_session, tournament.id, "P2")
     match = _match(db_session, tournament.id, models.MatchStage.ROUND_ROBIN, p1, p2)
-    match.is_completed = True
-    match.winner_id = p1.id
+    match.status = models.LiveMatchStatus.COMPLETED
+    match.result_type = models.MatchResultType.NORMAL
+    match.winner_side = 1
     db_session.commit()
 
     resp = client.post(f"{API}/matches/{match.id}/no-result", headers=headers)

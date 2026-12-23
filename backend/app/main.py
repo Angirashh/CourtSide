@@ -1,10 +1,13 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager, suppress
 import sentry_sdk
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Blank DSN (the default) leaves Sentry fully disabled -- every call becomes a no-op, so this
 # is safe to run unconditionally in local dev and tests too.
@@ -17,60 +20,50 @@ if settings.SENTRY_DSN:
         traces_sample_rate=0.1,
     )
 from app.core.exceptions import TournamentAppException, tournament_exception_handler
-from app.db.models import Base
-from app.db.migrations import (
-    ensure_user_approval_columns,
-    ensure_tournament_venue_link_column,
-    ensure_player_auth_columns,
-    ensure_player_name_columns,
-    ensure_team_friendly_columns,
-    ensure_team_friendly_enum_values,
-    ensure_round_robin_enum_values,
-    ensure_player_role_enum_value,
-    ensure_normalized_phone_numbers,
-    ensure_court_available_from_column,
-    ensure_tournament_registration_columns,
-    ensure_tournament_registration_status_column,
-    ensure_competition_setup_columns,
-    ensure_user_contact_unique_per_role,
-    ensure_athlete_profile_columns,
-    ensure_player_captain_column,
-    ensure_match_no_result_column,
-)
-from app.db.session import engine
+from app.db.session import SessionLocal
 from app.services.live_listener import run_listener
 from app.api import routes_auth, routes_player_auth, routes_tournaments, routes_players, routes_matches, routes_athletes, routes_public, routes_courts, routes_teams, routes_team_ties
+from app.live import registry as live_registry
+from app.live import routes as routes_live
+from app.live.recovery import rebuild_state_on_startup
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Create tables if they do not exist (useful for SQLite / local testing)
-    Base.metadata.create_all(bind=engine)
-    # Patch columns added after tables already existed in a live deployment (see docstring).
-    ensure_user_approval_columns(engine)
-    ensure_tournament_venue_link_column(engine)
-    ensure_player_auth_columns(engine)
-    ensure_player_name_columns(engine)
-    ensure_team_friendly_columns(engine)
-    ensure_team_friendly_enum_values(engine)
-    ensure_round_robin_enum_values(engine)
-    ensure_player_role_enum_value(engine)
-    ensure_normalized_phone_numbers(engine)
-    ensure_court_available_from_column(engine)
-    ensure_tournament_registration_columns(engine)
-    ensure_tournament_registration_status_column(engine)
-    ensure_competition_setup_columns(engine)
-    ensure_user_contact_unique_per_role(engine)
-    ensure_athlete_profile_columns(engine)
-    ensure_player_captain_column(engine)
-    ensure_match_no_result_column(engine)
-
+    # Schema is managed entirely by Alembic now (`alembic upgrade head`) -- startup no longer
+    # creates or patches tables itself. Run migrations as a deploy/local-setup step before
+    # starting the app (see backend/alembic/).
     listener_task = asyncio.create_task(run_listener())
+
+    # Phase 2.1's live-scoring engine: rebuild in-memory state for whatever's already
+    # IN_PROGRESS (architecture.md S:6.4) before anything else starts reading
+    # live_registry.store. A one-time synchronous DB read, not a recurring task, so it gets
+    # its own short-lived session rather than a request-scoped one.
+    db = SessionLocal()
+    try:
+        recovered = rebuild_state_on_startup(live_registry.store, db)
+    finally:
+        db.close()
+    logger.info("Live-scoring recovery: rebuilt state for %d match(es).", recovered)
+
+    flush_loop_task = asyncio.create_task(routes_live.run_delta_flush_loop())
+    point_buffer_task = asyncio.create_task(live_registry.point_buffer.run_periodic_flush())
+
     yield
-    # Shutdown: stop the live-update listener cleanly rather than leaving it dangling.
-    listener_task.cancel()
-    with suppress(asyncio.CancelledError):
-        await listener_task
+
+    # Shutdown: stop every background task cleanly rather than leaving it dangling, same
+    # cancel-and-await pattern for all three.
+    for task in (listener_task, flush_loop_task, point_buffer_task):
+        task.cancel()
+    for task in (listener_task, flush_loop_task, point_buffer_task):
+        with suppress(asyncio.CancelledError):
+            await task
+    # One last flush so nothing buffered since the periodic task's last tick is lost
+    # (architecture.md S:6.4: "Graceful shutdown: flush point buffer").
+    try:
+        live_registry.point_buffer.flush()
+    except Exception:
+        logger.exception("Final point-buffer flush on shutdown failed.")
 
 
 app = FastAPI(
@@ -105,6 +98,7 @@ app.include_router(routes_courts.router, prefix=settings.API_V1_STR)
 app.include_router(routes_matches.router, prefix=settings.API_V1_STR)
 app.include_router(routes_athletes.router, prefix=settings.API_V1_STR)
 app.include_router(routes_public.router, prefix=settings.API_V1_STR)
+app.include_router(routes_live.router, prefix=settings.API_V1_STR)
 
 
 # 4. Root & Health Check Endpoints

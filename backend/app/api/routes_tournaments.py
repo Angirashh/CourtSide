@@ -1,8 +1,8 @@
 import math
 import uuid
 import random
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
@@ -16,7 +16,9 @@ from app.schemas.tournament import (
     ScheduleGenerationRequest,
     ScheduleGenerationResponse,
     CourtBookingWindow,
+    TeamTieGameResponse,
 )
+from app.schemas.match import MatchResponse
 from app.services.fixture_engine.datatypes import (
     Player as EnginePlayer,
     Match as EngineMatch,
@@ -27,7 +29,10 @@ from app.services.fixture_engine.generators.team_friendly import TeamFriendlyGen
 from app.services.fixture_engine.generators.flexible_round_robin import FlexibleRoundRobinGenerator
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
-from app.services.team_competition import complete_team_tie
+from app.services.read_models import rebuild_tournament_read_models
+from app.services.match_archive import archive_tournament_matches
+from app.services.match_lookup import current_individual_matches
+from app.services.team_competition import complete_team_tie, current_tie_games, finalize_team_athlete_career_stats, game_response_dict
 from app.services.team_progression import finalize_team_tie
 from app.services.scheduling_engine.cp_sat_solver import CourtScheduler
 
@@ -50,7 +55,7 @@ def _round_datetime_down_to_grid(dt: datetime, grid_minutes: int = TIME_GRID_MIN
     return dt if remainder == 0 else dt - timedelta(minutes=remainder)
 
 
-def _derive_schedule_summary(matches: List[models.Match], courts: List[models.Court]) -> Optional[dict]:
+def _derive_schedule_summary(matches: List[Union[models.LegacyMatch, models.LiveMatch]], courts: List[models.Court]) -> Optional[dict]:
     """
     Reconstructs a cost/savings summary from persisted match times, for tournaments
     scheduled before schedule_summary existed (or if it's ever missing/stale).
@@ -64,7 +69,7 @@ def _derive_schedule_summary(matches: List[models.Match], courts: List[models.Co
     if not scheduled:
         return None
 
-    by_court: Dict[str, List[models.Match]] = {}
+    by_court: Dict[str, List[models.LegacyMatch]] = {}
     for m in scheduled:
         by_court.setdefault(m.court_id, []).append(m)
 
@@ -148,6 +153,10 @@ def create_tournament(
         status=models.TournamentStatus.DRAFT,
         organiser_id=current_user.id,
     )
+    if payload.scoring:
+        # Left unset otherwise so the column's own default applies -- an explicit `None`
+        # here would insert NULL and violate the NOT NULL constraint.
+        tournament.scoring = payload.scoring.model_dump(mode="json")
     db.add(tournament)
     db.flush()
 
@@ -172,8 +181,9 @@ def list_tournaments(
     db: Session = Depends(get_db),
 ):
     """Lists tournaments the current organiser owns, co-organises, or (legacy) are unowned."""
-    co_organised_ids = db.query(models.TournamentCoOrganiser.tournament_id).filter(
-        models.TournamentCoOrganiser.organiser_id == current_user.id
+    co_organised_ids = db.query(models.TournamentStaff.tournament_id).filter(
+        models.TournamentStaff.account_id == current_user.id,
+        models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
     )
     return db.query(models.Tournament).filter(
         (models.Tournament.organiser_id == current_user.id)
@@ -198,26 +208,44 @@ def get_tournament(
     # Derive one from the persisted match times so the cost/savings figures still show up.
     # Also self-heals a summary stored before court_bookings was keyed by court ID (it used to
     # be keyed by name, which went stale the moment a court was renamed).
+    # Always goes through current_individual_matches -- never short-circuit on the raw
+    # `tournament.matches` (LegacyMatch) relationship, which would bypass its LiveMatch-first
+    # preference entirely whenever LegacyMatch happens to be non-empty (see that function's
+    # own docstring for the 2026-12-11 bug this caused: a started/scored match never showing
+    # as such here).
+    current_matches = current_individual_matches(tournament.id, db)
+
+    # Phase 2.0.3 transition: each tie's real games may be in the legacy `tie.games`
+    # relationship or in `LiveMatch` (via tie_id) -- current_tie_games resolves whichever one
+    # actually holds them, same policy as everywhere else in this rework.
+    tie_games_by_id = {tie.id: current_tie_games(tie, db) for tie in tournament.team_ties}
+
     stored_bookings = (tournament.schedule_summary or {}).get("court_bookings") or {}
     court_ids = {c.id for c in tournament.courts}
     is_stale = stored_bookings and not (set(stored_bookings) & court_ids)
     if tournament.schedule_summary is None or is_stale:
-        scheduled_rows = tournament.matches or [game for tie in tournament.team_ties for game in tie.games]
+        scheduled_rows = current_matches or [g for games in tie_games_by_id.values() for g in games]
         derived = _derive_schedule_summary(scheduled_rows, tournament.courts)
         if derived:
             tournament.schedule_summary = derived
 
     if current_user.role == models.UserRole.OPERATOR:
         response = TournamentDetailResponse.model_validate(tournament).model_dump()
-        for tie in response["team_ties"]:
-            stored_tie = next((row for row in tournament.team_ties if row.id == tie["id"]), None)
-            tie_started = any(game.actual_start_time for game in stored_tie.games) if stored_tie else False
+        response["matches"] = [MatchResponse.model_validate(m).model_dump() for m in current_matches]
+        for tie_row, tie in zip(tournament.team_ties, response["team_ties"]):
+            games = tie_games_by_id[tie_row.id]
+            tie["games"] = [game_response_dict(game, tie_row) for game in games]
+            tie_started = any(game.actual_start_time for game in games)
             if not tie_started:
                 for game in tie["games"]:
                     game["team1_player_ids"] = None
                     game["team2_player_ids"] = None
         return response
-    return tournament
+    response = TournamentDetailResponse.model_validate(tournament)
+    response.matches = [MatchResponse.model_validate(m) for m in current_matches]
+    for tie_row, tie in zip(tournament.team_ties, response.team_ties):
+        tie.games = [TeamTieGameResponse(**game_response_dict(game, tie_row)) for game in tie_games_by_id[tie_row.id]]
+    return response
 
 
 @router.patch("/{tournament_id}", response_model=TournamentResponse)
@@ -271,39 +299,15 @@ def _build_group_template_matches(
     for pool_matches in group_fixtures.values():
         template_matches.extend(pool_matches)
 
-    # 2. Dynamic Knockout Stages (Top 2 from each pool advance)
+    # 2. Dynamic Knockout Stage (Top 2 from each pool advance) — same bracket builder the
+    # standalone KNOCKOUT format uses, so round-1 seeding and later-round bracket-tree
+    # adjacency both work the same way for a post-group bracket as for a pure knockout one.
     num_advancing = num_groups * 2
     current_field = [
         EnginePlayer(id=f"TBD_Seed_{i}", name=f"TBD Seed {i}", seed=i)
         for i in range(1, num_advancing + 1)
     ]
-
-    round_num = 1
-    while len(current_field) > 1:
-        ko_matches = engine.generate_knockout_stage(current_field)
-        next_round_players = []
-        match_idx = 1
-
-        for m in ko_matches:
-            m.round_num = round_num
-
-            if m.is_bye:
-                advancing_id = m.player1_id
-                next_round_players.append(
-                    EnginePlayer(id=advancing_id, name=advancing_id, seed=len(next_round_players) + 1)
-                )
-            else:
-                m.id = f"KO_R{round_num}_M{match_idx}"
-                template_matches.append(m)
-
-                winner_placeholder = f"TBD_R{round_num}_M{match_idx}_Win"
-                next_round_players.append(
-                    EnginePlayer(id=winner_placeholder, name=winner_placeholder, seed=len(next_round_players) + 1)
-                )
-                match_idx += 1
-
-        current_field = next_round_players
-        round_num += 1
+    template_matches.extend(_build_knockout_template_matches(current_field, engine))
 
     return template_matches
 
@@ -363,12 +367,24 @@ def _build_swiss_template_matches(
 def _build_knockout_template_matches(
     entrants: List[EnginePlayer], engine: FixtureEngine,
 ) -> List[EngineMatch]:
-    """Builds every knockout round using the shared bracket generator."""
+    """Builds every knockout round using the shared bracket generator for the seeded round 1,
+    then pairs each later round's winners by bracket-tree adjacency (the winner of match i
+    meets the winner of match i+1) instead of re-seeding from scratch. Re-running the seed-order
+    formula on the winners' list position scrambles later rounds relative to the round-1 seeding
+    — e.g. an 8-player bracket's semifinal would pair seed 1 vs seed 3 instead of seed 1 vs
+    seed 4, since position in the winners list isn't the same thing as bracket-tree adjacency."""
     template: List[EngineMatch] = []
     current = entrants
     round_num = 1
     while len(current) > 1:
-        generated = engine.generate_knockout_stage(current)
+        if round_num == 1:
+            generated = engine.generate_knockout_stage(current)
+        else:
+            generated = [
+                EngineMatch(id="", round_num=round_num, stage=EngineMatchStage.KNOCKOUT,
+                           player1_id=current[i].id, player2_id=current[i + 1].id)
+                for i in range(0, len(current), 2)
+            ]
         next_round = []
         for match_index, match in enumerate(generated, start=1):
             match.round_num = round_num
@@ -447,13 +463,16 @@ def _generate_team_schedule(
     if not fixtures:
         raise HTTPException(status_code=400, detail="No team fixtures could be generated.")
 
-    db.query(models.TeamTieGame).filter(
-        models.TeamTieGame.tie_id.in_(
+    # Clears both legacy and LiveMatch rows -- see the has_recorded_live_match comment further
+    # down for why both have to be checked/cleared during the Phase 2.0.3 transition.
+    db.query(models.LegacyTeamTieGame).filter(
+        models.LegacyTeamTieGame.tie_id.in_(
             db.query(models.TeamTie.id).filter(models.TeamTie.tournament_id == tournament.id)
         )
     ).delete(synchronize_session=False)
     db.query(models.TeamTie).filter(models.TeamTie.tournament_id == tournament.id).delete(synchronize_session=False)
-    db.query(models.Match).filter(models.Match.tournament_id == tournament.id).delete(synchronize_session=False)
+    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).delete(synchronize_session=False)
+    db.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).delete(synchronize_session=False)
     db.flush()
 
     start_time = _round_datetime_down_to_grid(payload.start_time)
@@ -524,13 +543,26 @@ def _generate_team_schedule(
         for order_num, match_type in enumerate(order, start=1):
             game_id = f"{tie_id}_G{order_num}"
             scheduled = schedule_lookup.get(game_id)
-            game = models.TeamTieGame(
-                id=game_id, tie=tie, order_num=order_num, match_type=match_type,
+            # Folded in via tie_id, not a separate table (Phase 2.0.3). side*_entry*_id stay
+            # NULL here -- which players play this game isn't decided at generation time, only
+            # once the captain locks the lineup (routes_team_ties.py, a later, separate step).
+            # No side*_source either: team-tie-game players are never TBD placeholders (always
+            # chosen from an already-resolved roster), unlike individual-match slots.
+            game = models.LiveMatch(
+                id=game_id,
+                tournament_id=tournament.id,
+                tie_id=tie_id,
+                order_in_tie=order_num,
+                match_type=models.MatchType(match_type),
+                stage=models.LiveMatchStage.FRIENDLY,
+                round_num=fixture.round_num,
+                group_id=fixture.group_id,
+                status=models.LiveMatchStatus.SCHEDULED if scheduled else models.LiveMatchStatus.PENDING,
             )
             if scheduled:
                 game.court_id = court_index_map[scheduled["court_id"]]
-                game.scheduled_start_time = start_time + timedelta(minutes=scheduled["start_minute"])
-                game.scheduled_end_time = start_time + timedelta(minutes=scheduled["end_minute"])
+                game.scheduled_start = (start_time + timedelta(minutes=scheduled["start_minute"])).replace(tzinfo=timezone.utc)
+                game.scheduled_end = (start_time + timedelta(minutes=scheduled["end_minute"])).replace(tzinfo=timezone.utc)
             db.add(game)
 
     for tie in tie_by_fixture.values():
@@ -582,7 +614,7 @@ def _generate_team_schedule(
 
 
 def _build_team_friendly_template_matches(
-    real_db_players: List[models.Player],
+    real_db_players: List[models.Entry],
     matches_per_player: Optional[int],
 ) -> List[EngineMatch]:
     """
@@ -642,7 +674,7 @@ def _build_team_friendly_template_matches(
 
 
 def _build_round_robin_template_matches(
-    real_db_players: List[models.Player],
+    real_db_players: List[models.Entry],
     matches_per_player: Optional[int],
 ) -> List[EngineMatch]:
     """
@@ -695,7 +727,9 @@ def generate_tournament_schedule(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    if tournament.event_formats:
+    # `event_formats` is also populated for a single chosen event (e.g. {"singles": ...}) --
+    # only genuinely combined singles+doubles events are unimplemented here.
+    if tournament.event_formats and len(tournament.event_formats) > 1:
         raise HTTPException(
             status_code=400,
             detail="Combined singles and doubles event fixture generation is not available yet.",
@@ -714,28 +748,39 @@ def generate_tournament_schedule(
     # somehow already been recorded — regenerating would silently erase it. Byes and
     # withdrawal walkovers are auto-resolved bookkeeping, not played results, so they're
     # fine to wipe — in fact a withdrawal walkover is exactly what regeneration is for.
-    has_recorded_result = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.is_completed == True,
-        models.Match.is_bye == False,
-        models.Match.is_walkover == False,
+    #
+    # Checked against both the legacy tables and LiveMatch (Phase 2.0.3 transition: a
+    # tournament scheduled before this cutover has its real data in the legacy tables; one
+    # scheduled after it has real data in LiveMatch instead — never a mix for the same
+    # tournament, but this route can't assume which state any given tournament is in until
+    # 2.0.3.6 drops the legacy tables entirely).
+    has_recorded_result = db.query(models.LegacyMatch).filter(
+        models.LegacyMatch.tournament_id == tournament_id,
+        models.LegacyMatch.is_completed == True,
+        models.LegacyMatch.is_bye == False,
+        models.LegacyMatch.is_walkover == False,
     ).first()
-    has_recorded_team_game = db.query(models.TeamTieGame).join(models.TeamTie).filter(
+    has_recorded_team_game = db.query(models.LegacyTeamTieGame).join(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,
-        models.TeamTieGame.is_completed == True,
-        models.TeamTieGame.is_skipped == False,
+        models.LegacyTeamTieGame.is_completed == True,
+        models.LegacyTeamTieGame.is_skipped == False,
     ).first()
-    if has_recorded_result or has_recorded_team_game:
+    has_recorded_live_match = db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == tournament_id,
+        models.LiveMatch.status == models.LiveMatchStatus.COMPLETED,
+        models.LiveMatch.result_type == models.MatchResultType.NORMAL,
+    ).first()
+    if has_recorded_result or has_recorded_team_game or has_recorded_live_match:
         raise HTTPException(
             status_code=400,
             detail="Cannot regenerate — at least one match already has a recorded result, which would be lost."
         )
 
-    real_players = db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False,
-        models.Player.is_withdrawn == False
-    ).order_by(models.Player.seed.asc().nullslast()).all()
+    real_players = db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False,
+        models.Entry.is_withdrawn == False
+    ).order_by(models.Entry.seed.asc().nullslast()).all()
 
     if len(real_players) < 2:
         raise HTTPException(status_code=400, detail="At least 2 players are required to schedule a tournament.")
@@ -757,9 +802,12 @@ def generate_tournament_schedule(
 
     # 1. Generate format-specific template fixtures
     if tournament.format == models.TournamentFormat.GROUP_KNOCKOUT:
+        num_groups = payload.num_groups or 2
+        if num_groups < 1 or num_groups * 2 > len(engine_players):
+            raise HTTPException(status_code=400, detail="Each group needs at least 2 players.")
         template_matches = _build_group_template_matches(
             engine_players=engine_players,
-            num_groups=payload.num_groups or 2,
+            num_groups=num_groups,
             engine=engine
         )
     elif tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:
@@ -824,73 +872,79 @@ def generate_tournament_schedule(
             detail=f"CP-SAT solver could not find a feasible schedule: {solver_result['status']}"
         )
 
-    # 3. Clean up prior generated placeholder data if re-running
-    db.query(models.Match).filter(models.Match.tournament_id == tournament_id).delete()
-    db.query(models.Player).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == True
+    # 3. Clean up prior generated data if re-running. Covers both the legacy tables (this
+    # tournament's real data, if scheduled before the Phase 2.0.3 cutover) and LiveMatch (real
+    # data if scheduled after the cutover, or leftover rows from Phase 2.0.2's one-time
+    # backfill of a tournament that existed before this code shipped) -- see the
+    # has_recorded_live_match comment above for why both are checked.
+    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).delete()
+    db.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament_id).delete()
+    db.query(models.Entry).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == True
     ).delete()
     db.flush()
 
     # 4. Map Court 1..N index to Court database UUIDs
     court_index_map = {f"Court_{idx+1}": court.id for idx, court in enumerate(courts)}
 
-    # Helper to namespace placeholder IDs to this tournament
-    def scope_id(pid: Optional[str]) -> Optional[str]:
-        if pid and pid.startswith("TBD") and not pid.startswith(f"{tournament.id}_"):
-            return f"{tournament.id}_{pid}"
-        return pid
-
-    # 5. Extract and persist all TBD placeholder players
-    created_placeholder_ids = set()
-    for m in template_matches:
-        for raw_pid in (m.player1_id, m.player2_id):
-            if raw_pid and str(raw_pid).startswith("TBD"):
-                scoped_pid = scope_id(raw_pid)
-                if scoped_pid not in created_placeholder_ids:
-                    created_placeholder_ids.add(scoped_pid)
-                    # Check if already exists in DB to prevent re-insertion
-                    existing = db.query(models.Player).filter(models.Player.id == scoped_pid).first()
-                    if not existing:
-                        db_placeholder = models.Player(
-                            id=scoped_pid,
-                            tournament_id=tournament.id,
-                            name=raw_pid,  # Keep the original descriptive name
-                            is_placeholder=True,
-                            ranking_points_earned=0.0
-                        )
-                        db.add(db_placeholder)
-    db.flush()
-
-    # 6. Persist scheduled matches
+    # 5. Persist scheduled matches directly to LiveMatch. No placeholder Entry rows anymore
+    # (Phase 2.0.3's whole point) -- an unresolved TBD slot's descriptive string (e.g.
+    # "TBD_R1_M1_Win") goes straight into side*_source instead of being faked into a fake
+    # Entry row just to satisfy an FK. Unscoped (no tournament-id prefix): side*_source isn't
+    # a primary key with a global-uniqueness constraint like the old placeholder Entry.id was,
+    # and match_progression.py's resolution queries are already tournament_id-scoped, so there
+    # was never a real collision risk to guard against here.
     schedule_lookup = {item["match_id"]: item for item in solver_result["schedule"]}
     persisted_matches_count = 0
 
     for m in template_matches:
         sched_item = schedule_lookup.get(m.id)
-        
-        # Scope the match ID
+
         match_id = f"{tournament_id}_{m.id}" if not m.id.startswith(tournament_id) else m.id
-        
-        db_match = models.Match(
+        side1_resolved = m.player1_id if not str(m.player1_id).startswith("TBD") else None
+        side2_resolved = m.player2_id if m.player2_id and not str(m.player2_id).startswith("TBD") else None
+
+        if m.is_completed:
+            live_status = models.LiveMatchStatus.COMPLETED
+        elif sched_item:
+            live_status = models.LiveMatchStatus.SCHEDULED
+        else:
+            live_status = models.LiveMatchStatus.PENDING
+
+        db_match = models.LiveMatch(
             id=match_id,
             tournament_id=tournament_id,
-            stage=models.MatchStage(m.stage.value),
+            match_type=models.MatchType.SINGLES,
+            stage=models.LiveMatchStage(m.stage.value),
             round_num=m.round_num,
             group_id=m.group_id,
-            player1_id=scope_id(m.player1_id),
-            player2_id=scope_id(m.player2_id),
-            is_completed=m.is_completed,
-            is_bye=m.is_bye,
-            status=models.MatchStatus.COMPLETED if m.is_completed else models.MatchStatus.SCHEDULED,
-            winner_id=scope_id(m.winner_id) if m.is_bye else None,
+            side1_entry1_id=side1_resolved,
+            side2_entry1_id=side2_resolved,
+            side1_source=m.player1_id if side1_resolved is None else None,
+            side2_source=m.player2_id if (m.player2_id and side2_resolved is None) else None,
+            status=live_status,
+            # Gated on is_completed too, not just is_bye: a future-round TBD bye slot (e.g.
+            # Swiss round 2's "TBD_R2_BYE", built before the actual bye recipient is known)
+            # also has player2_id=None (hence is_bye=True) but isn't resolved yet -- only an
+            # already-decided bye (round 1's, auto-resolved at generation time) gets a result
+            # here. The still-unresolved one gets result_type=None/winner_side=None like any
+            # other pending match, and is finalized later by _check_and_transition_swiss.
+            result_type=models.MatchResultType.BYE if (m.is_bye and m.is_completed) else None,
+            # A bye's "winner" is always side 1 -- is_bye means there was never a side 2 at
+            # all (datatypes.Match.is_bye is defined as player2_id is None), not an unresolved
+            # opponent, so side 1 advances automatically by definition.
+            winner_side=1 if (m.is_bye and m.is_completed) else None,
         )
 
         if sched_item:
             court_idx_str = sched_item["court_id"]
             db_match.court_id = court_index_map.get(court_idx_str)
-            db_match.scheduled_start_time = start_time + timedelta(minutes=sched_item["start_minute"])
-            db_match.scheduled_end_time = start_time + timedelta(minutes=sched_item["end_minute"])
+            # scheduled_start/scheduled_end are timestamptz; start_time is naive-but-UTC
+            # (same convention as the rest of this codebase) -- attach tzinfo explicitly
+            # rather than rely on the DB session's timezone setting for a naive insert.
+            db_match.scheduled_start = (start_time + timedelta(minutes=sched_item["start_minute"])).replace(tzinfo=timezone.utc)
+            db_match.scheduled_end = (start_time + timedelta(minutes=sched_item["end_minute"])).replace(tzinfo=timezone.utc)
             persisted_matches_count += 1
 
         db.add(db_match)
@@ -956,19 +1010,22 @@ def delete_tournament(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    operator_ids = {a.operator_id for a in tournament.operator_assignments}
+    operator_ids = {
+        s.account_id for s in tournament.staff if s.role == models.TournamentStaffRole.OPERATOR
+    }
 
     db.delete(tournament)
     db.flush()
 
     # Operator accounts exist only to score one tournament's matches; drop the ones left with no invites.
     for operator_id in operator_ids:
-        still_assigned = db.query(models.OperatorAssignment).filter(
-            models.OperatorAssignment.operator_id == operator_id
+        still_assigned = db.query(models.TournamentStaff).filter(
+            models.TournamentStaff.account_id == operator_id,
+            models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
         ).first()
         if not still_assigned:
-            db.query(models.User).filter(
-                models.User.id == operator_id, models.User.role == models.UserRole.OPERATOR
+            db.query(models.Account).filter(
+                models.Account.id == operator_id, models.Account.role == models.UserRole.OPERATOR
             ).delete(synchronize_session=False)
 
     db.commit()
@@ -1020,10 +1077,13 @@ def end_tournament(
 
     # Byes and walkovers are already marked is_completed at creation/resolution time, so this
     # only blocks on matches — including the final — that genuinely haven't been played yet.
-    incomplete_match = db.query(models.Match).filter(
-        models.Match.tournament_id == tournament_id,
-        models.Match.is_completed == False,
-    ).first()
+    # Phase 2.0.3 transition: checked against whichever table holds this tournament's real
+    # individual-match data (LegacyMatch pre-cutover, LiveMatch post-cutover) -- a direct
+    # LegacyMatch-only query here would always pass for a LiveMatch-backed tournament,
+    # silently letting it end with real matches still unplayed.
+    incomplete_match = next(
+        (m for m in current_individual_matches(tournament_id, db) if not m.is_completed), None
+    )
     incomplete_team_tie = db.query(models.TeamTie).filter(
         models.TeamTie.tournament_id == tournament_id,
         models.TeamTie.is_completed == False,
@@ -1037,6 +1097,19 @@ def end_tournament(
     tournament.status = models.TournamentStatus.COMPLETED
     if tournament.tournament_type == models.TournamentType.INDIVIDUAL:
         finalize_athlete_career_stats(tournament_id, db)
+    else:
+        # Phase 3.1: real gap found while scoping Phase 3 -- team tournaments never updated
+        # career stats at all before this (confirmed: nothing in team_competition.py/
+        # routes_team_ties.py ever touched models.Player).
+        finalize_team_athlete_career_stats(tournament_id, db)
+    # Phase 3.1: builds the new Layer B read-model rows (player_tournament_results/
+    # player_match_history/tournament_summary/player_profile) for this tournament. Runs for
+    # both tournament types; read by routes_athletes.py since Phase 3.3.
+    rebuild_tournament_read_models(tournament_id, db)
+    # Phase 2.0.3.6.2: moves this tournament's LiveMatch rows into the Match archive table —
+    # must run after everything above that still reads LiveMatch for this tournament (career
+    # stats, read models), since it deletes those rows once copied.
+    archive_tournament_matches(tournament_id, db)
     notify_tournament_changed(db, tournament_id)
     db.commit()
     db.refresh(tournament)
@@ -1066,10 +1139,10 @@ def finalize_tournament_seeding(
         raise HTTPException(status_code=400, detail="Cannot alter seeding after the tournament has started or finished.")
 
     # Fetch all real players (no placeholders, no withdrawals) with their athlete data attached
-    players = db.query(models.Player).options(joinedload(models.Player.athlete)).filter(
-        models.Player.tournament_id == tournament_id,
-        models.Player.is_placeholder == False,
-        models.Player.is_withdrawn == False
+    players = db.query(models.Entry).options(joinedload(models.Entry.athlete)).filter(
+        models.Entry.tournament_id == tournament_id,
+        models.Entry.is_placeholder == False,
+        models.Entry.is_withdrawn == False
     ).all()
 
     if not players:

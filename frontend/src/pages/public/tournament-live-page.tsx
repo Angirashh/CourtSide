@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, GitBranch, MapPin, Network, Repeat, Swords, Trophy, UserX, Users } from 'lucide-react'
 import axios from 'axios'
 import { useLiveTournamentEvents, usePublicStandings, usePublicTournament } from '@/hooks/use-public'
+import { useLiveTournamentSnapshot } from '@/hooks/use-live-tournament-snapshot'
 import { useCourtChangeAlerts } from '@/hooks/use-court-change-alerts'
 import { useMyRegistrations } from '@/hooks/use-player-auth'
 import { useOnlineStatus } from '@/hooks/use-online-status'
@@ -17,7 +18,7 @@ import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Countdown, COUNTDOWN_WINDOW_MS } from '@/components/ui/countdown'
 import { InfoPill } from '@/components/ui/info-pill'
-import { TournamentStatusBadge } from '@/components/ui/status-badge'
+import { RegistrationStatusBadge, TournamentStatusBadge } from '@/components/ui/status-badge'
 import { FixtureVisualizer } from '@/components/fixtures/fixture-visualizer'
 import { MyMatchesList } from '@/components/public/my-matches-list'
 import { GroupStandingsTable } from '@/components/fixtures/group-standings-table'
@@ -27,11 +28,13 @@ import { TeamStandingsView } from '@/components/fixtures/team-standings-view'
 import { CaptainLineupPanel } from '@/components/tournament/captain-lineup-panel'
 import { PublicStandingsTable } from '@/components/public/public-standings-table'
 import { MedalPodium } from '@/components/public/medal-podium'
+import { LiveMatchCard } from '@/components/public/live-match-card'
 // Hidden for now — didn't look good. import { MatchProgressBar } from '@/components/public/match-progress-bar'
 import { extractErrorMessage } from '@/lib/api/client'
 import { computeStandings, computeTeamStandings } from '@/lib/standings'
 import type { StandingRow, TeamStandingRow } from '@/lib/standings'
 import { formatMeta } from '@/lib/tournament-format'
+import { categoryMeta } from '@/lib/tournament-category'
 import { cn, countdownTarget, finalPodium, formatPlainDate, playerLabel } from '@/lib/utils'
 import type { Player, PublicTournamentDetail, TournamentFormat } from '@/types/api'
 
@@ -62,17 +65,19 @@ function disciplineLabel(tournament: PublicTournamentDetail, isTeamTournament: b
 function TournamentLiveSkeleton() {
   return (
     <div className="space-y-3">
-      <section className="-mx-4 -mt-7 bg-ink-deep px-4 pb-6 pt-7 sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:pb-8 lg:pt-8">
-        <Skeleton className="h-4 w-28" />
-        <div className="mt-4 flex gap-2">
-          <Skeleton className="h-6 w-20 rounded-full" />
-          <Skeleton className="h-6 w-24 rounded-full" />
-        </div>
-        <Skeleton className="mt-3 h-9 w-2/3 max-w-[500px]" />
-        <div className="mt-7 grid max-w-[720px] grid-cols-2 gap-x-3 gap-y-5 rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:flex sm:flex-wrap sm:gap-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-10 w-full sm:w-32" />
-          ))}
+      <section className="bg-tournament-hero -mx-4 -mt-7 px-4 pb-6 pt-4 sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:pb-8 lg:pt-6">
+        <div className="mx-auto max-w-[680px]">
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-6 w-28 rounded-full" />
+          </div>
+          <Skeleton className="mt-2.5 h-9 w-2/3 max-w-[380px]" />
+          <Skeleton className="mt-2 h-4 w-56" />
+          <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:flex sm:flex-wrap sm:gap-3">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Skeleton key={i} className="h-10 w-full sm:w-32" />
+            ))}
+          </div>
         </div>
       </section>
       <div className="mx-auto max-w-[680px] space-y-5">
@@ -99,6 +104,12 @@ export function TournamentLivePage() {
   // further, so there's nothing left to push. Defaults to connected while status is still
   // unknown (tournament not loaded yet) so live/upcoming tournaments connect immediately.
   useLiveTournamentEvents(id, tournament?.status !== 'COMPLETED')
+  // Same "skip once COMPLETED" condition as the SSE hook above -- a finished tournament can't
+  // have anything live left to show. Safe to call unconditionally for every tournament type
+  // (including TEAM, where `tournament.matches` is always empty): the cross-reference below
+  // against `tournament.matches` naturally yields nothing for a team tournament, the same
+  // mechanism that keeps every live-scoring sub-step scoped to individual matches only.
+  const { data: liveSnapshot } = useLiveTournamentSnapshot(id, tournament?.status !== 'COMPLETED')
   const user = useAuthStore((state) => state.user)
   const isPlayer = user?.role === 'PLAYER'
   useCourtChangeAlerts(tournament?.courts ?? [], tournament?.matches ?? [])
@@ -146,6 +157,20 @@ export function TournamentLivePage() {
 
   const playersById = new Map(tournament.players.map((p) => [p.id, p]))
 
+  // Cross-referencing against `tournament.matches` by id is what naturally excludes team-tie
+  // games (they live in `tournament.team_ties`, not `tournament.matches`, so their live
+  // snapshot entries never match anything here) without needing a new marker on the snapshot
+  // payload itself -- see Phase 2.3's own plan note on why this falls out for free. Keyed by
+  // id (not just filtered to a list) so both the Overview "Live now" section and
+  // MyMatchesList's per-row lookup (Phase 2.3.2) share the exact same derivation.
+  const individualMatchIds = new Set(tournament.matches.map((m) => m.id))
+  const liveMatchesById = new Map(
+    (liveSnapshot?.matches ?? [])
+      .filter((m) => m.status === 'IN_PROGRESS' && individualMatchIds.has(m.id))
+      .map((m) => [m.id, m])
+  )
+  const liveMatches = [...liveMatchesById.values()]
+
   const groupEntries = Object.entries(standings ?? {})
   // Team Friendly has no backend standings endpoint support (it's not a ranked bracket/
   // group format) — computed client-side from the same matches/players already on the
@@ -156,6 +181,7 @@ export function TournamentLivePage() {
   const realPlayers = tournament.players.filter((p) => !p.is_placeholder)
   const discipline = disciplineLabel(tournament, isTeamTournament)
   const format = formatMeta[tournament.format]
+  const category = tournament.category ? categoryMeta[tournament.category] : null
   const crossoverMatches = tournament.matches.filter((m) => m.stage === 'CROSSOVER')
   const teamFriendlyTeamRows = isTeamFriendly ? computeTeamStandings(realPlayers, crossoverMatches) : []
   const teamFriendlyIndividualRows = isTeamFriendly ? computeStandings(realPlayers, crossoverMatches) : []
@@ -214,28 +240,42 @@ export function TournamentLivePage() {
 
   return (
     <div className="space-y-3">
-      <section className="relative -mx-4 -mt-7 animate-fade-up overflow-hidden bg-ink-deep bg-[radial-gradient(circle_at_18%_15%,rgba(255,101,56,0.22),transparent_38%)] px-4 pb-6 pt-7 text-court-cream sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:pb-8 lg:pt-8">
+      <section className="bg-tournament-hero relative -mx-4 -mt-7 animate-fade-up overflow-hidden px-4 pb-6 pt-4 text-court-cream sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:pb-8 lg:pt-6">
+        <div className="relative mx-auto max-w-[680px]">
+          <div className="flex items-center justify-between gap-2">
+            <Link
+              to="/tournaments"
+              className="-my-1.5 inline-flex min-h-11 items-center gap-1.5 font-sans text-xs font-semibold text-court-cream/70 transition-colors hover:text-court-cream"
+            >
+              <ArrowLeft className="size-3.5" />
+              All tournaments
+            </Link>
 
-        <div className="relative">
-          <Link
-            to="/tournaments"
-            className="mb-4 inline-flex items-center gap-1.5 font-sans text-[13px] font-semibold text-court-cream/60 underline transition-colors hover:text-court-cream"
-          >
-            <ArrowLeft className="size-3.5" />
-            All tournaments
-          </Link>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <TournamentStatusBadge status={tournament.status} />
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2 py-1 text-[11px] font-bold leading-none text-court-cream backdrop-blur-sm">
-              <format.icon className="size-3" aria-hidden="true" />
-              {format.label}
-            </span>
+            {notStarted && tournament.registration_status === 'OPEN' ? (
+              <RegistrationStatusBadge status="OPEN" className="rounded-full" />
+            ) : (
+              <TournamentStatusBadge status={tournament.status} />
+            )}
           </div>
 
-          <h1 className="mt-2 max-w-[720px] font-display text-[36px] leading-[1.05] tracking-tight text-court-cream">{tournament.name}</h1>
+          <h1 className="mt-1.5 font-display text-3xl leading-[1.05] tracking-tight text-court-cream sm:text-4xl">
+            {tournament.name}
+          </h1>
 
-          <div className="mt-7 grid max-w-[720px] grid-cols-2 gap-x-3 gap-y-5 rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-court-cream/65">
+            {category && (
+              <span className="inline-flex items-center gap-1 font-semibold text-ember-400">
+                <category.icon className="size-3.5" aria-hidden="true" />
+                {category.label}
+              </span>
+            )}
+            {category && <span aria-hidden="true">·</span>}
+            <span>{format.label}</span>
+            <span aria-hidden="true">·</span>
+            <span>{discipline}</span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-5 rounded-2xl border border-white/10 bg-white/[0.06] p-5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
             <InfoPill icon={MapPin} label="Venue" value={tournament.venue ?? 'Venue TBD'} className="min-w-0 sm:min-w-[140px] sm:flex-1" />
             <div className="hidden h-8 w-px shrink-0 bg-white/10 sm:block" />
             <InfoPill
@@ -250,7 +290,13 @@ export function TournamentLivePage() {
             <InfoPill
               icon={Users}
               label={isTeamTournament ? 'Teams' : 'Players'}
-              value={isTeamTournament ? `${tournament.teams.length}` : `${realPlayers.length}`}
+              value={
+                isTeamTournament
+                  ? `${tournament.teams.length}`
+                  : tournament.max_players
+                    ? `${realPlayers.length} / ${tournament.max_players}`
+                    : `${realPlayers.length}`
+              }
               className="min-w-0 sm:min-w-[100px] sm:flex-1"
             />
           </div>
@@ -259,7 +305,7 @@ export function TournamentLivePage() {
         </div>
         {/* Fades the hero's grey floor out into the page's black background instead of
             cutting off on a hard edge. */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-10 bg-gradient-to-b from-transparent to-ink" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-base h-6 bg-gradient-to-b from-transparent to-ink" />
       </section>
 
       <div className="mx-auto max-w-[680px] space-y-5">
@@ -299,6 +345,17 @@ export function TournamentLivePage() {
                 </>
               ) : (
                 <div className="space-y-6">
+                  {liveMatches.length > 0 && (
+                    <div className="space-y-3">
+                      <Eyebrow>Right now</Eyebrow>
+                      <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">Live now</h2>
+                      <div className="space-y-3">
+                        {liveMatches.map((m) => (
+                          <LiveMatchCard key={m.id} match={m} bestOf={liveSnapshot?.best_of} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {winnerCard}
                   <FormatOverviewBlock format={tournament.format} isTeam={isTeamTournament} numGroups={numGroups} avgGroupSize={avgGroupSize} swissRounds={swissRounds} />
 
@@ -307,20 +364,20 @@ export function TournamentLivePage() {
                       {isTeamTournament ? (
                         <div>
                           <Eyebrow>Teams</Eyebrow>
-                          <h2 className="mb-3 font-display text-2xl leading-none text-court-cream">Team fixtures</h2>
+                          <h2 className="mb-3 font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">Team fixtures</h2>
                           <TeamFixtureVisualizer ties={tournament.team_ties} teams={tournament.teams} players={tournament.players} courts={tournament.courts} />
                         </div>
                       ) : isTeamFriendly ? (
                         <div>
                           <Eyebrow>Teams</Eyebrow>
-                          <h2 className="mb-3 font-display text-2xl leading-none text-court-cream">Team rosters</h2>
+                          <h2 className="mb-3 font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">Team rosters</h2>
                           <TeamRosterCard players={realPlayers} />
                         </div>
                       ) : isRoundRobin ? (
                         <div className="space-y-3">
                           <div>
                             <Eyebrow>Every point counts</Eyebrow>
-                            <h2 className="font-display text-2xl leading-none text-court-cream">Standings at a glance</h2>
+                            <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">Standings at a glance</h2>
                           </div>
                           {roundRobinRows.length > 0 ? (
                             <GroupStandingsTable title="Standings" rows={roundRobinRows.slice(0, 5)} qualifySlots={0} />
@@ -340,7 +397,7 @@ export function TournamentLivePage() {
                         <div className="space-y-3">
                           <div>
                             <Eyebrow>Group stage</Eyebrow>
-                            <h2 className="font-display text-2xl leading-none text-court-cream">Standings at a glance</h2>
+                            <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">Standings at a glance</h2>
                           </div>
                           {standingsLoading && groupEntries.length === 0 ? (
                             <StandingsTableSkeleton />
@@ -376,7 +433,7 @@ export function TournamentLivePage() {
             <TabsContent value="standings" className="space-y-5">
               <div>
                 <Eyebrow>Every point counts</Eyebrow>
-                <h2 className="font-display text-2xl leading-none text-court-cream">
+                <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">
                   {isTeamTournament ? 'Team standings' : isTeamFriendly ? 'Team & individual standings' : isRoundRobin ? 'Standings' : 'Group standings'}
                 </h2>
               </div>
@@ -418,9 +475,16 @@ export function TournamentLivePage() {
               <TabsContent value="mine" className="space-y-5">
                 <div>
                   <Eyebrow>Your schedule</Eyebrow>
-                  <h2 className="font-display text-2xl leading-none text-court-cream">My matches</h2>
+                  <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">My matches</h2>
                 </div>
-                <MyMatchesList matches={tournament.matches} playersById={playersById} courts={tournament.courts} myPlayerId={myPlayerId} />
+                <MyMatchesList
+                  matches={tournament.matches}
+                  playersById={playersById}
+                  courts={tournament.courts}
+                  myPlayerId={myPlayerId}
+                  liveMatchesById={liveMatchesById}
+                  bestOf={liveSnapshot?.best_of}
+                />
               </TabsContent>
             )}
           </Tabs>
@@ -533,7 +597,7 @@ function StepBlock({
   )
 }
 
-/** Countdown + register CTA, rendered inline inside the dark tournament hero (no card of its own). */
+/** Countdown + register CTA, rendered directly on the hero floor with no outer card wrapper. */
 function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDetail }) {
   // Lazy initializer runs once on mount rather than on every render — good enough for a
   // "is this within a month" gate that only needs to settle once per page load.
@@ -557,31 +621,33 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
   const online = useOnlineStatus()
 
   return (
-    <div className="mt-5 border-t border-court-cream/10 pt-5">
+    <div className="mt-4 space-y-3">
       {showCountdown && target ? (
-        <Countdown target={target} />
+        <Countdown target={target} variant="light" />
       ) : (
         <p className="font-sans text-sm text-court-cream/60">
           {tournament.tournament_date ? `Kicks off ${formatPlainDate(tournament.tournament_date)}.` : 'Date to be announced.'}
         </p>
       )}
 
-      <div className="mt-4">
+      <div>
         {alreadyRegistered ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-court-cream/10 px-3 py-2 font-sans text-xs font-bold uppercase tracking-wide text-court-cream">
+          <div className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-success/25 bg-success/10 px-4 font-sans text-xs font-bold uppercase tracking-wide text-court-cream sm:w-auto">
             <CheckCircle2 className="size-4 text-success" /> You&apos;re registered
-          </span>
+          </div>
         ) : tournament.registration_status === 'NOT_OPEN' ? (
-          <span className="inline-flex items-center rounded-full bg-court-cream/10 px-3 py-2 font-sans text-xs font-bold uppercase tracking-wide text-court-cream/70">
+          <div className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 font-sans text-xs font-bold uppercase tracking-wide text-court-cream/70 sm:w-auto">
             Registrations will open soon
-          </span>
+          </div>
         ) : tournament.registration_status === 'CLOSED' ? (
-          <span className="inline-flex items-center rounded-full bg-court-cream/10 px-3 py-2 font-sans text-xs font-bold uppercase tracking-wide text-court-cream/70">
+          <div className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 font-sans text-xs font-bold uppercase tracking-wide text-court-cream/70 sm:w-auto">
             {isFull ? 'Registrations are closed — tournament full' : 'Registrations are closed'}
-          </span>
+          </div>
         ) : isPlayer ? (
           <>
             <Button
+              size="lg"
+              className="w-full sm:w-auto"
               loading={selfRegister.isPending}
               disabled={!online}
               onClick={() =>
@@ -591,13 +657,17 @@ function HeroRegistrationBlock({ tournament }: { tournament: PublicTournamentDet
                 })
               }
             >
-              {online ? 'Register for this tournament' : "Offline — can't register"}
+              {online ? 'Register now' : "Offline — can't register"}
+              {online && <ArrowRight className="size-4" />}
             </Button>
             {!online && <p className="mt-2 text-xs font-semibold text-warning">Reconnect to register.</p>}
           </>
         ) : (
-          <Button asChild>
-            <Link to="/players">Sign in as a player to register</Link>
+          <Button asChild size="lg" className="w-full sm:w-auto">
+            <Link to="/players">
+              Sign in to register
+              <ArrowRight className="size-4" />
+            </Link>
           </Button>
         )}
       </div>
@@ -623,7 +693,7 @@ function FormatOverviewBlock({
     <div className="space-y-6">
       <div>
         <Eyebrow>The format</Eyebrow>
-        <h2 className="font-display text-[27px] leading-none text-court-cream">The road to the final</h2>
+        <h2 className="font-display text-2xl leading-none tracking-tight text-court-cream sm:text-3xl">The road to the final</h2>
       </div>
 
       <FormatStrip format={format} isTeam={isTeam} numGroups={numGroups} avgGroupSize={avgGroupSize} swissRounds={swissRounds} />

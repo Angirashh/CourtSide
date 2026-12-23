@@ -40,7 +40,7 @@ def get_current_user(
     except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token.")
 
-    user = db.query(models.User).filter(models.User.id == payload.get("sub")).first()
+    user = db.query(models.Account).filter(models.Account.id == payload.get("sub")).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User no longer exists.")
 
@@ -81,7 +81,7 @@ def ensure_tournament_access(tournament: models.Tournament, current_user: Curren
     """
     Authorization gate for a specific tournament's resources.
     - Organisers may act on any tournament they own, any they've been added to as a
-      co-organiser (full parity with the owner — see TournamentCoOrganiser), or any legacy
+      co-organiser (full parity with the owner — see TournamentStaff), or any legacy
       tournament with no owner.
     - Operators may act only on a tournament they hold a live (non-revoked) invite for,
       and only when their token was scoped to that same tournament at login.
@@ -89,9 +89,10 @@ def ensure_tournament_access(tournament: models.Tournament, current_user: Curren
     if current_user.role == models.UserRole.ORGANISER:
         if not tournament.organiser_id or tournament.organiser_id == current_user.id:
             return
-        is_co_organiser = db.query(models.TournamentCoOrganiser).filter(
-            models.TournamentCoOrganiser.tournament_id == tournament.id,
-            models.TournamentCoOrganiser.organiser_id == current_user.id,
+        is_co_organiser = db.query(models.TournamentStaff).filter(
+            models.TournamentStaff.tournament_id == tournament.id,
+            models.TournamentStaff.account_id == current_user.id,
+            models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
         ).first()
         if not is_co_organiser:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have access to this tournament.")
@@ -104,10 +105,11 @@ def ensure_tournament_access(tournament: models.Tournament, current_user: Curren
             detail="Your operator session is not scoped to this tournament.",
         )
 
-    assignment = db.query(models.OperatorAssignment).filter(
-        models.OperatorAssignment.operator_id == current_user.id,
-        models.OperatorAssignment.tournament_id == tournament.id,
-        models.OperatorAssignment.is_revoked == False,
+    assignment = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.account_id == current_user.id,
+        models.TournamentStaff.tournament_id == tournament.id,
+        models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
+        models.TournamentStaff.is_revoked == False,
     ).first()
     if not assignment:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your access to this tournament was revoked.")

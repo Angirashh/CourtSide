@@ -16,7 +16,7 @@ def _unique_phone() -> str:
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )

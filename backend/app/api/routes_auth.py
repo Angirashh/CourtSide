@@ -25,15 +25,15 @@ from app.schemas.auth import (
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-def _find_user_by_identifier(identifier: str, role: models.UserRole, db: Session) -> models.User:
+def _find_user_by_identifier(identifier: str, role: models.UserRole, db: Session) -> models.Account:
     """
     Scoped to a single role: email/phone are now unique per role rather than globally (an
     organiser can also hold a separate PLAYER account on the same email), so an unscoped
     lookup could non-deterministically return the wrong one of two same-email rows instead of
     the ORGANISER/OPERATOR row the caller actually wants.
     """
-    return db.query(models.User).filter(
-        or_(models.User.email == identifier, models.User.phone == identifier), models.User.role == role
+    return db.query(models.Account).filter(
+        or_(models.Account.email == identifier, models.Account.phone == identifier), models.Account.role == role
     ).first()
 
 
@@ -49,17 +49,17 @@ def organiser_signup(payload: OrganiserSignup, db: Session = Depends(get_db)):
     """
     existing = None
     if payload.email:
-        existing = db.query(models.User).filter(
-            models.User.email == payload.email, models.User.role == models.UserRole.ORGANISER
+        existing = db.query(models.Account).filter(
+            models.Account.email == payload.email, models.Account.role == models.UserRole.ORGANISER
         ).first()
     if not existing and payload.phone:
-        existing = db.query(models.User).filter(
-            models.User.phone == payload.phone, models.User.role == models.UserRole.ORGANISER
+        existing = db.query(models.Account).filter(
+            models.Account.phone == payload.phone, models.Account.role == models.UserRole.ORGANISER
         ).first()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An organiser account with this email/phone already exists.")
 
-    user = models.User(
+    user = models.Account(
         name=payload.name,
         email=payload.email,
         phone=payload.phone,
@@ -95,9 +95,9 @@ def list_pending_organisers(
 ):
     """Superadmin-only. Every organiser signup awaiting approval, oldest first."""
     return (
-        db.query(models.User)
-        .filter(models.User.role == models.UserRole.ORGANISER, models.User.is_approved == False)
-        .order_by(models.User.created_at.asc())
+        db.query(models.Account)
+        .filter(models.Account.role == models.UserRole.ORGANISER, models.Account.is_approved == False)
+        .order_by(models.Account.created_at.asc())
         .all()
     )
 
@@ -109,7 +109,7 @@ def approve_organiser(
     db: Session = Depends(get_db),
 ):
     """Superadmin-only. Grants a pending organiser signup the ability to log in."""
-    user = db.query(models.User).filter(models.User.id == user_id, models.User.role == models.UserRole.ORGANISER).first()
+    user = db.query(models.Account).filter(models.Account.id == user_id, models.Account.role == models.UserRole.ORGANISER).first()
     if not user:
         raise HTTPException(status_code=404, detail="No such organiser request.")
     user.is_approved = True
@@ -127,8 +127,8 @@ def reject_organiser(
     Superadmin-only. Declines a pending organiser signup and removes the request. Safe to
     delete outright: a pending account owns no tournaments and was never able to log in.
     """
-    user = db.query(models.User).filter(
-        models.User.id == user_id, models.User.role == models.UserRole.ORGANISER, models.User.is_approved == False
+    user = db.query(models.Account).filter(
+        models.Account.id == user_id, models.Account.role == models.UserRole.ORGANISER, models.Account.is_approved == False
     ).first()
     if not user:
         raise HTTPException(status_code=404, detail="No such organiser request.")
@@ -163,16 +163,16 @@ def invite_operator(
 
     operator = None
     if payload.email:
-        operator = db.query(models.User).filter(
-            models.User.email == payload.email, models.User.role == models.UserRole.OPERATOR
+        operator = db.query(models.Account).filter(
+            models.Account.email == payload.email, models.Account.role == models.UserRole.OPERATOR
         ).first()
     if not operator and payload.phone:
-        operator = db.query(models.User).filter(
-            models.User.phone == payload.phone, models.User.role == models.UserRole.OPERATOR
+        operator = db.query(models.Account).filter(
+            models.Account.phone == payload.phone, models.Account.role == models.UserRole.OPERATOR
         ).first()
 
     if not operator:
-        operator = models.User(
+        operator = models.Account(
             name=payload.name,
             email=payload.email,
             phone=payload.phone,
@@ -182,21 +182,29 @@ def invite_operator(
         db.flush()
 
     invite_code = generate_invite_code()
-    assignment = db.query(models.OperatorAssignment).filter(
-        models.OperatorAssignment.operator_id == operator.id,
-        models.OperatorAssignment.tournament_id == tournament_id,
+    staff_row = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.account_id == operator.id,
+        models.TournamentStaff.tournament_id == tournament_id,
     ).first()
 
-    if assignment:
-        assignment.pin_hash = hash_pin(invite_code)
-        assignment.is_revoked = False
+    if staff_row and staff_row.role != models.TournamentStaffRole.OPERATOR:
+        # Shouldn't happen in practice (operator accounts are role-locked at creation above),
+        # but the composite (tournament_id, account_id) primary key only allows one role per
+        # account per tournament, so a conflicting row needs a clear error rather than a
+        # PK-violation crash on the insert below.
+        raise HTTPException(status_code=400, detail=f"{operator.name} already has co-organiser access to this tournament.")
+
+    if staff_row:
+        staff_row.pin_hash = hash_pin(invite_code)
+        staff_row.is_revoked = False
     else:
-        assignment = models.OperatorAssignment(
-            operator_id=operator.id,
+        staff_row = models.TournamentStaff(
+            account_id=operator.id,
             tournament_id=tournament_id,
+            role=models.TournamentStaffRole.OPERATOR,
             pin_hash=hash_pin(invite_code),
         )
-        db.add(assignment)
+        db.add(staff_row)
 
     db.commit()
 
@@ -225,10 +233,13 @@ def list_tournament_operators(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not own this tournament.")
 
     assignments = (
-        db.query(models.OperatorAssignment)
-        .options(joinedload(models.OperatorAssignment.operator))
-        .filter(models.OperatorAssignment.tournament_id == tournament_id)
-        .order_by(models.OperatorAssignment.created_at.desc())
+        db.query(models.TournamentStaff)
+        .options(joinedload(models.TournamentStaff.account))
+        .filter(
+            models.TournamentStaff.tournament_id == tournament_id,
+            models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
+        )
+        .order_by(models.TournamentStaff.created_at.desc())
         .all()
     )
     if not assignments:
@@ -236,13 +247,25 @@ def list_tournament_operators(
 
     # Whichever match(es) are currently in progress on this tournament, keyed by the
     # operator who started them — that's how we tell "on Court 2" apart from "idle".
+    # Phase 2.0.3 transition: a tournament's real individual matches live in LegacyMatch
+    # (pre-cutover) or LiveMatch (post-cutover), never a mix -- checking only LegacyMatch
+    # here would silently show every operator as idle on a LiveMatch-backed tournament.
     active_matches = (
-        db.query(models.Match)
-        .options(joinedload(models.Match.court))
+        db.query(models.LegacyMatch)
+        .options(joinedload(models.LegacyMatch.court))
         .filter(
-            models.Match.tournament_id == tournament_id,
-            models.Match.status == models.MatchStatus.IN_PROGRESS,
-            models.Match.operator_id.isnot(None),
+            models.LegacyMatch.tournament_id == tournament_id,
+            models.LegacyMatch.status == models.MatchStatus.IN_PROGRESS,
+            models.LegacyMatch.operator_id.isnot(None),
+        )
+        .all()
+    ) + (
+        db.query(models.LiveMatch)
+        .options(joinedload(models.LiveMatch.court))
+        .filter(
+            models.LiveMatch.tournament_id == tournament_id,
+            models.LiveMatch.status == models.LiveMatchStatus.IN_PROGRESS,
+            models.LiveMatch.operator_id.isnot(None),
         )
         .all()
     )
@@ -250,13 +273,13 @@ def list_tournament_operators(
 
     results = []
     for assignment in assignments:
-        live_match = busy_by_operator.get(assignment.operator_id)
+        live_match = busy_by_operator.get(assignment.account_id)
         results.append(
             OperatorStatusResponse(
-                operator_id=assignment.operator_id,
-                name=assignment.operator.name,
-                email=assignment.operator.email,
-                phone=assignment.operator.phone,
+                operator_id=assignment.account_id,
+                name=assignment.account.name,
+                email=assignment.account.email,
+                phone=assignment.account.phone,
                 invited_at=assignment.created_at,
                 is_revoked=assignment.is_revoked,
                 is_busy=live_match is not None,
@@ -287,9 +310,10 @@ def revoke_operator(
     if tournament.organiser_id and tournament.organiser_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not own this tournament.")
 
-    assignment = db.query(models.OperatorAssignment).filter(
-        models.OperatorAssignment.operator_id == operator_id,
-        models.OperatorAssignment.tournament_id == tournament_id,
+    assignment = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.account_id == operator_id,
+        models.TournamentStaff.tournament_id == tournament_id,
+        models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
     ).first()
     if not assignment:
         raise HTTPException(status_code=404, detail="No such operator assignment for this tournament.")
@@ -319,19 +343,22 @@ def list_co_organisers(
     ensure_tournament_access(tournament, current_user, db)
 
     rows = (
-        db.query(models.TournamentCoOrganiser)
-        .options(joinedload(models.TournamentCoOrganiser.organiser))
-        .filter(models.TournamentCoOrganiser.tournament_id == tournament_id)
-        .order_by(models.TournamentCoOrganiser.added_at.asc())
+        db.query(models.TournamentStaff)
+        .options(joinedload(models.TournamentStaff.account))
+        .filter(
+            models.TournamentStaff.tournament_id == tournament_id,
+            models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
+        )
+        .order_by(models.TournamentStaff.created_at.asc())
         .all()
     )
     return [
         CoOrganiserResponse(
-            organiser_id=row.organiser_id,
-            name=row.organiser.name,
-            email=row.organiser.email,
-            phone=row.organiser.phone,
-            added_at=row.added_at,
+            organiser_id=row.account_id,
+            name=row.account.name,
+            email=row.account.email,
+            phone=row.account.phone,
+            added_at=row.created_at,
         )
         for row in rows
     ]
@@ -366,19 +393,21 @@ def add_co_organiser(
     if target.id == tournament.organiser_id or target.id == current_user.id:
         raise HTTPException(status_code=400, detail=f"{target.name} already has access to this tournament.")
 
-    existing = db.query(models.TournamentCoOrganiser).filter(
-        models.TournamentCoOrganiser.tournament_id == tournament_id,
-        models.TournamentCoOrganiser.organiser_id == target.id,
+    existing = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.tournament_id == tournament_id,
+        models.TournamentStaff.account_id == target.id,
     ).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"{target.name} already has access to this tournament.")
 
-    row = models.TournamentCoOrganiser(tournament_id=tournament_id, organiser_id=target.id)
+    row = models.TournamentStaff(
+        tournament_id=tournament_id, account_id=target.id, role=models.TournamentStaffRole.CO_ORGANISER
+    )
     db.add(row)
     db.commit()
 
     return CoOrganiserResponse(
-        organiser_id=target.id, name=target.name, email=target.email, phone=target.phone, added_at=row.added_at
+        organiser_id=target.id, name=target.name, email=target.email, phone=target.phone, added_at=row.created_at
     )
 
 
@@ -398,9 +427,10 @@ def remove_co_organiser(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    row = db.query(models.TournamentCoOrganiser).filter(
-        models.TournamentCoOrganiser.tournament_id == tournament_id,
-        models.TournamentCoOrganiser.organiser_id == organiser_id,
+    row = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.tournament_id == tournament_id,
+        models.TournamentStaff.account_id == organiser_id,
+        models.TournamentStaff.role == models.TournamentStaffRole.CO_ORGANISER,
     ).first()
     if not row:
         raise HTTPException(status_code=404, detail="No such co-organiser for this tournament.")
@@ -415,10 +445,11 @@ def operator_login(payload: OperatorLogin, db: Session = Depends(get_db)):
     if not operator:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials.")
 
-    assignment = db.query(models.OperatorAssignment).filter(
-        models.OperatorAssignment.operator_id == operator.id,
-        models.OperatorAssignment.tournament_id == payload.tournament_id,
-        models.OperatorAssignment.is_revoked == False,
+    assignment = db.query(models.TournamentStaff).filter(
+        models.TournamentStaff.account_id == operator.id,
+        models.TournamentStaff.tournament_id == payload.tournament_id,
+        models.TournamentStaff.role == models.TournamentStaffRole.OPERATOR,
+        models.TournamentStaff.is_revoked == False,
     ).first()
     # PIN check disabled for now — email/phone + tournament ID is enough to log in while we're
     # small. Re-enable this line once invite PINs are emailed directly to operators (see
@@ -445,7 +476,7 @@ def operator_login(payload: OperatorLogin, db: Session = Depends(get_db)):
 # =====================================================================
 @router.get("/me", response_model=UserResponse)
 def read_current_user(current_user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.id == current_user.id).first()
+    user = db.query(models.Account).filter(models.Account.id == current_user.id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return user

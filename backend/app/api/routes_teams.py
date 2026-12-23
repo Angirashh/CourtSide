@@ -72,12 +72,12 @@ def update_team(
     if "captain_player_id" in updates:
         captain_id = updates["captain_player_id"]
         if captain_id is not None:
-            captain = db.query(models.Player).filter(
-                models.Player.id == captain_id,
-                models.Player.tournament_id == tournament_id,
-                models.Player.team_id == team_id,
-                models.Player.is_placeholder == False,
-                models.Player.is_withdrawn == False,
+            captain = db.query(models.Entry).filter(
+                models.Entry.id == captain_id,
+                models.Entry.tournament_id == tournament_id,
+                models.Entry.team_id == team_id,
+                models.Entry.is_placeholder == False,
+                models.Entry.is_withdrawn == False,
             ).first()
             if not captain:
                 raise HTTPException(status_code=400, detail="Captain must be an eligible player on this team.")

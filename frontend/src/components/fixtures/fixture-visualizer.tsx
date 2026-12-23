@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { GitBranch, Network } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { EmptyState } from '@/components/ui/empty-state'
 import { BracketTree } from './bracket-tree'
 import { SwissLadder } from './swiss-ladder'
 import { FixtureMatchRow } from './fixture-match-row'
+import { RoundStepper } from './round-stepper'
 import { useUrlParam } from '@/hooks/use-url-param'
 import { groupMatchesByGroupId } from '@/lib/standings'
 import { cn, compareByScheduledTime, formatTime } from '@/lib/utils'
@@ -235,40 +237,66 @@ function GroupStageView({
 }) {
   const groups = useMemo(() => groupMatchesByGroupId(matches), [matches])
   const groupIds = useMemo(() => Array.from(groups.keys()).sort(), [groups])
-  const [rawActiveGroup, setActiveGroup] = useUrlParam('group', groupIds[0] ?? '')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawActiveGroup = searchParams.get('group') ?? groupIds[0] ?? ''
   const activeGroup = groupIds.includes(rawActiveGroup) ? rawActiveGroup : groupIds[0]
-  const [rawActiveRound, setActiveRound] = useUrlParam('round', String(currentRoundOf(groups.get(groupIds[0]) ?? [])))
+  const rawActiveRound = searchParams.get('round') ?? String(currentRoundOf(groups.get(groupIds[0]) ?? []))
 
   if (groupIds.length === 0) {
     return <EmptyState icon={Network} title="No group matches yet" />
   }
 
+  // Both params change together here, so they're written in one `setSearchParams` call --
+  // two separate calls (e.g. via useUrlParam's own setter twice in a row) each read `prev`
+  // from this render's now-stale snapshot, so the second call's `prev` doesn't yet contain
+  // the first call's change and silently overwrites it, leaving the group switch looking like
+  // it did nothing.
   function selectGroup(gid: string) {
-    setActiveGroup(gid)
-    setActiveRound(String(currentRoundOf(groups.get(gid) ?? [])))
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev)
+        params.set('group', gid)
+        params.set('round', String(currentRoundOf(groups.get(gid) ?? [])))
+        return params
+      },
+      { replace: true }
+    )
+  }
+
+  function setActiveRound(round: string) {
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev)
+        params.set('round', round)
+        return params
+      },
+      { replace: true }
+    )
   }
 
   const groupMatches = groups.get(activeGroup) ?? groups.get(groupIds[0])!
   const rounds = Array.from(new Set(groupMatches.map((m) => m.round_num))).sort((a, b) => a - b)
+  const roundComplete = rounds.map((r) => groupMatches.filter((m) => m.round_num === r).every((m) => m.is_completed))
   const activeRound = rounds.includes(Number(rawActiveRound)) ? Number(rawActiveRound) : rounds[rounds.length - 1]
+  const activeRoundIndex = Math.max(0, rounds.indexOf(activeRound))
   const roundMatches = groupMatches.filter((m) => m.round_num === activeRound).sort(compareByScheduledTime)
   const sortedGroupMatches = [...groupMatches].sort((a, b) => a.round_num - b.round_num || compareByScheduledTime(a, b))
   const matchNumberById = new Map(sortedGroupMatches.map((m, i) => [m.id, i + 1]))
 
   return (
     <Tabs value={activeGroup} onValueChange={selectGroup}>
-      <div className="mb-4 flex items-end justify-between gap-4">
-        <div>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
+        <div className="shrink-0">
           <p className="mb-1 font-sans text-[11px] font-bold uppercase tracking-[.16em] text-ember-500">Round robin</p>
-          <h3 className="font-display text-2xl leading-none text-court-cream">{activeGroup.replace(/_/g, ' ')}</h3>
+          <h4 className="font-display text-xl leading-none text-court-cream">{activeGroup.replace(/_/g, ' ')}</h4>
         </div>
         {groupIds.length > 1 && (
-          <TabsList className="gap-1.5 bg-transparent p-0">
+          <TabsList className="h-auto w-full min-w-0 flex-wrap justify-start gap-1.5 overflow-visible rounded-none bg-transparent p-0 sm:w-auto sm:justify-end">
             {groupIds.map((gid) => (
               <TabsTrigger
                 key={gid}
                 value={gid}
-                className="size-9 bg-white/10 p-0 font-display text-base text-court-cream/60 shadow-none data-[state=active]:bg-navy-950 data-[state=active]:text-court-cream data-[state=active]:shadow-none"
+                className="size-9 shrink-0 border-2 border-transparent bg-white/10 p-0 font-display text-base text-court-cream/60 shadow-none data-[state=active]:border-ember-500 data-[state=active]:bg-navy-950 data-[state=active]:text-court-cream data-[state=active]:shadow-none"
               >
                 {gid.split('_').pop()}
               </TabsTrigger>
@@ -278,21 +306,14 @@ function GroupStageView({
       </div>
 
       <TabsContent value={activeGroup} className="mt-0 space-y-3.5">
-        <div className="flex gap-2">
-          {rounds.map((round) => (
-            <button
-              key={round}
-              type="button"
-              onClick={() => setActiveRound(String(round))}
-              className={cn(
-                'flex-1 rounded-lg px-3 py-2.5 font-display text-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
-                round === activeRound ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60 hover:text-court-cream/85'
-              )}
-            >
-              Round {round}
-            </button>
-          ))}
-        </div>
+        <RoundStepper
+          id="group-rounds-stepper"
+          ariaLabel="Group rounds"
+          rounds={rounds}
+          roundComplete={roundComplete}
+          activeIndex={activeRoundIndex}
+          onSelect={(i) => setActiveRound(String(rounds[i]))}
+        />
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {[...roundMatches]
             .sort((a, b) => Number(a.is_completed) - Number(b.is_completed))

@@ -1,5 +1,6 @@
 import { Children, forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { usePrefersReducedMotion } from '@/hooks/use-reduced-motion'
 import { cn } from '@/lib/utils'
 
 export interface CarouselHandle {
@@ -28,10 +29,25 @@ export const Carousel = forwardRef<
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState(0)
   const didInit = useRef(false)
+  const scrollingToRef = useRef<number | null>(null)
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reducedMotion = usePrefersReducedMotion()
 
   const syncActive = useCallback(() => {
     const el = scrollerRef.current
     if (!el) return
+    if (scrollingToRef.current !== null) {
+      const atTarget =
+        Math.abs(el.scrollLeft - scrollingToRef.current) <= 4 ||
+        (scrollingToRef.current >= el.scrollWidth - el.clientWidth - 4 &&
+          el.scrollLeft + el.clientWidth >= el.scrollWidth - 2)
+      if (!atTarget) return
+      scrollingToRef.current = null
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current)
+        scrollTimerRef.current = null
+      }
+    }
     const kids = Array.from(el.children) as HTMLElement[]
     if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 2) {
       setActive(kids.length - 1)
@@ -60,16 +76,34 @@ export const Carousel = forwardRef<
     }
     syncActive()
     window.addEventListener('resize', syncActive)
-    return () => window.removeEventListener('resize', syncActive)
+    return () => {
+      window.removeEventListener('resize', syncActive)
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current)
+    }
   }, [syncActive, slides.length, defaultIndex])
 
-  function goTo(index: number) {
-    const el = scrollerRef.current
-    const target = el?.children[index] as HTMLElement | undefined
-    if (el && target) el.scrollTo({ left: target.offsetLeft, behavior: 'smooth' })
-  }
+  const goTo = useCallback(
+    (index: number) => {
+      const el = scrollerRef.current
+      const target = el?.children[index] as HTMLElement | undefined
+      if (el && target) {
+        if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current)
+        scrollingToRef.current = reducedMotion ? null : target.offsetLeft
+        setActive(index)
+        onActiveChange?.(index)
+        el.scrollTo({ left: target.offsetLeft, behavior: reducedMotion ? 'auto' : 'smooth' })
+        if (!reducedMotion) {
+          scrollTimerRef.current = setTimeout(() => {
+            scrollingToRef.current = null
+            scrollTimerRef.current = null
+          }, 650)
+        }
+      }
+    },
+    [onActiveChange, reducedMotion]
+  )
 
-  useImperativeHandle(ref, () => ({ goTo }), [])
+  useImperativeHandle(ref, () => ({ goTo }), [goTo])
 
   const controls = (
     <div className="hidden items-center gap-2 sm:flex">

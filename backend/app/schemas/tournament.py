@@ -54,12 +54,31 @@ class CourtRescheduleRequest(BaseModel):
 # =====================================================================
 # TOURNAMENT SCHEMAS
 # =====================================================================
+class ScoringConfig(BaseModel):
+    """Per-tournament game rules for Phase 2.1's live-scoring engine. Independently
+    organiser-overridable per field -- never derived from `category`; the defaults below are
+    just what pre-fills when an organiser doesn't touch it."""
+    points_to_win: int = Field(21, ge=1, le=99)
+    win_by: int = Field(2, ge=1, le=10)
+    cap: int = Field(30, ge=1, le=99)
+    best_of: int = Field(3, ge=1, le=9)
+
+    @model_validator(mode="after")
+    def validate_rules(self):
+        if self.cap < self.points_to_win:
+            raise ValueError("cap cannot be lower than points_to_win.")
+        if self.best_of % 2 == 0:
+            raise ValueError("best_of must be an odd number, so a match always has a decisive winner.")
+        return self
+
+
 class TournamentBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=150, examples=["All England Open 2026"])
     tournament_type: TournamentType = TournamentType.INDIVIDUAL
     format: TournamentFormat
     event_formats: Optional[Dict[str, TournamentFormat]] = None
     team_config: Optional["TeamTieConfig"] = None
+    scoring: Optional[ScoringConfig] = None
     category: Optional[TournamentCategory] = None
     match_duration_minutes: int = Field(default=15, ge=10, le=120)
     rest_time_minutes: int = Field(default=10, ge=0, le=120)
@@ -172,11 +191,13 @@ class TournamentUpdate(BaseModel):
     venue: Optional[str] = Field(None, min_length=2, max_length=200)
     venue_link: Optional[str] = Field(None, max_length=500)
     tournament_date: Optional[date] = None
+    scoring: Optional[ScoringConfig] = None
 
 
 class TournamentResponse(TournamentBase):
     id: str
     status: TournamentStatus
+    scoring: ScoringConfig
     created_at: datetime
     updated_at: datetime
 

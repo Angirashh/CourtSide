@@ -48,10 +48,10 @@ def _build_tournament(db_session, email, status=models.TournamentStatus.IN_PROGR
     db_session.add_all([court_a, court_b])
     db_session.flush()
 
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == email).first()
-    me = models.Player(tournament_id=tournament.id, name="Me", athlete_id=athlete.id)
-    opp1 = models.Player(tournament_id=tournament.id, name="Opponent One")
-    opp2 = models.Player(tournament_id=tournament.id, name="Opponent Two")
+    athlete = db_session.query(models.Player).filter(models.Player.email == email).first()
+    me = models.Entry(tournament_id=tournament.id, name="Me", athlete_id=athlete.id)
+    opp1 = models.Entry(tournament_id=tournament.id, name="Opponent One")
+    opp2 = models.Entry(tournament_id=tournament.id, name="Opponent Two")
     db_session.add_all([me, opp1, opp2])
     db_session.flush()
 
@@ -62,7 +62,7 @@ def test_scheduled_match_is_returned_with_court_opponent_and_round_label(client,
     token = _signup(client, "9100000001", "next1@example.com")
     tournament, (court_a, _), (me, opp1, _) = _build_tournament(db_session, "next1@example.com")
 
-    match = models.Match(
+    match = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=me.id, player2_id=opp1.id, court_id=court_a.id,
         scheduled_start_time=_dt("2026-01-01T09:00:00"), status=models.MatchStatus.SCHEDULED,
@@ -88,13 +88,13 @@ def test_in_progress_match_outranks_a_later_scheduled_one(client, db_session, mo
     token = _signup(client, "9100000002", "next2@example.com")
     tournament, (court_a, court_b), (me, opp1, opp2) = _build_tournament(db_session, "next2@example.com")
 
-    live = models.Match(
+    live = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=me.id, player2_id=opp1.id, court_id=court_a.id,
         scheduled_start_time=_dt("2026-01-01T09:00:00"), status=models.MatchStatus.IN_PROGRESS,
     )
     # Earlier scheduled_start_time but not the live one -- live must still win.
-    upcoming = models.Match(
+    upcoming = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=2,
         player1_id=me.id, player2_id=opp2.id, court_id=court_b.id,
         scheduled_start_time=_dt("2026-01-01T08:00:00"), status=models.MatchStatus.SCHEDULED,
@@ -115,11 +115,11 @@ def test_in_progress_match_outranks_a_later_scheduled_one(client, db_session, mo
 def test_placeholder_opponent_is_flagged_for_client_prettification(client, db_session, mock_phone_verify):
     token = _signup(client, "9100000003", "next3@example.com")
     tournament, (court_a, _), (me, _, _) = _build_tournament(db_session, "next3@example.com")
-    tbd = models.Player(tournament_id=tournament.id, name="TBD_R2_M1_Win", is_placeholder=True)
+    tbd = models.Entry(tournament_id=tournament.id, name="TBD_R2_M1_Win", is_placeholder=True)
     db_session.add(tbd)
     db_session.flush()
 
-    match = models.Match(
+    match = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=2,
         player1_id=me.id, player2_id=tbd.id, court_id=court_a.id,
         status=models.MatchStatus.SCHEDULED,
@@ -156,7 +156,7 @@ def test_returns_null_once_every_match_is_completed(client, db_session, mock_pho
     token = _signup(client, "9100000005", "next5@example.com")
     tournament, (court_a, _), (me, opp1, _) = _build_tournament(db_session, "next5@example.com")
 
-    match = models.Match(
+    match = models.LegacyMatch(
         tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=me.id, player2_id=opp1.id, court_id=court_a.id,
         status=models.MatchStatus.COMPLETED, is_completed=True, winner_id=opp1.id,

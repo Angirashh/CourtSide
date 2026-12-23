@@ -20,7 +20,7 @@ def test_invalidate_on_missing_key_is_a_noop():
 
 
 def _organiser(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -46,14 +46,14 @@ def test_ending_tournament_busts_cached_profile_immediately(client, db_session):
     db_session.add(tournament)
     db_session.flush()
 
-    athlete = models.Athlete(name="Cached Athlete")
+    athlete = models.Player(name="Cached Athlete")
     db_session.add(athlete)
     db_session.flush()
-    p1 = models.Player(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, athlete_id=athlete.id, name="Me")
-    p2 = models.Player(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, name="Opp")
+    p1 = models.Entry(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, athlete_id=athlete.id, name="Me")
+    p2 = models.Entry(id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, name="Opp")
     db_session.add_all([p1, p2])
     db_session.flush()
-    match = models.Match(
+    match = models.LegacyMatch(
         id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN,
         round_num=1, player1_id=p1.id, player2_id=p2.id, winner_id=p1.id, is_completed=True,
     )

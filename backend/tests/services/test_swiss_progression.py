@@ -14,34 +14,40 @@ TID = "T1"
 def _persist_swiss_tournament(db, num_players: int, num_rounds: int):
     db.add(models.Tournament(id=TID, name="Swiss test", format=models.TournamentFormat.SWISS_KNOCKOUT))
     for i in range(1, num_players + 1):
-        db.add(models.Player(id=f"P{i}", tournament_id=TID, name=f"Player {i}", seed=i))
+        db.add(models.Entry(id=f"P{i}", tournament_id=TID, name=f"Player {i}", seed=i))
     db.flush()
 
     engine_players = [EnginePlayer(id=f"P{i}", name=f"Player {i}", seed=i) for i in range(1, num_players + 1)]
     template = _build_swiss_template_matches(engine_players, FixtureEngine(), num_swiss_rounds=num_rounds)
 
-    def scoped(pid):
-        return f"{TID}_{pid}" if pid and pid.startswith("TBD") else pid
+    # No placeholder Entry rows anymore (Phase 2.0.3.2) -- an unresolved TBD slot's descriptive
+    # string goes straight into side*_source instead, unscoped (side*_source isn't a primary
+    # key, so there's no cross-tournament collision to guard against the way the old
+    # placeholder Entry.id scoping did).
+    def resolve(pid):
+        if pid and pid.startswith("TBD"):
+            return None, pid
+        return pid, None
 
     for m in template:
-        for pid in (m.player1_id, m.player2_id):
-            if pid and pid.startswith("TBD") and not db.get(models.Player, scoped(pid)):
-                db.add(models.Player(id=scoped(pid), tournament_id=TID, name=pid, is_placeholder=True))
-    db.flush()
-    for m in template:
-        db.add(models.Match(
-            id=f"{TID}_{m.id}", tournament_id=TID, stage=models.MatchStage(m.stage.value),
-            round_num=m.round_num, player1_id=scoped(m.player1_id), player2_id=scoped(m.player2_id),
-            is_bye=m.is_bye, is_completed=m.is_completed,
-            status=models.MatchStatus.COMPLETED if m.is_completed else models.MatchStatus.SCHEDULED,
-            winner_id=m.winner_id if m.is_bye else None,
+        side1_entry1_id, side1_source = resolve(m.player1_id)
+        side2_entry1_id, side2_source = resolve(m.player2_id)
+        is_decided_bye = m.is_bye and m.is_completed
+        db.add(models.LiveMatch(
+            id=f"{TID}_{m.id}", tournament_id=TID, stage=models.LiveMatchStage(m.stage.value),
+            round_num=m.round_num,
+            side1_entry1_id=side1_entry1_id, side2_entry1_id=side2_entry1_id,
+            side1_source=side1_source, side2_source=side2_source,
+            status=models.LiveMatchStatus.COMPLETED if m.is_completed else models.LiveMatchStatus.SCHEDULED,
+            result_type=models.MatchResultType.BYE if is_decided_bye else None,
+            winner_side=1 if is_decided_bye else None,
         ))
     db.commit()
 
 
 def _round(db, n):
-    return db.query(models.Match).filter(
-        models.Match.tournament_id == TID, models.Match.stage == models.MatchStage.SWISS, models.Match.round_num == n
+    return db.query(models.LiveMatch).filter(
+        models.LiveMatch.tournament_id == TID, models.LiveMatch.stage == models.LiveMatchStage.SWISS, models.LiveMatch.round_num == n
     ).all()
 
 

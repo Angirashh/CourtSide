@@ -55,11 +55,11 @@ function BottomNav() {
     <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col lg:hidden">
       <OfflineBanner />
       <nav
-        className="border-t border-white/10 bg-ink/96 backdrop-blur-sm"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        className="nav-glass border-t border-white/15 py-2"
+        style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         aria-label="Main navigation"
       >
-        <div className="mx-auto grid max-w-3xl grid-cols-4">
+        <div className="mx-auto flex max-w-3xl items-center justify-around px-1">
           {publicNav.map((item) => {
             const showSignedOut = item.isProfile && !isPlayer
             return (
@@ -69,30 +69,28 @@ function BottomNav() {
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    'flex h-[68px] flex-col items-center justify-center gap-1 font-sans text-[11px] font-bold uppercase tracking-wider transition-colors active:scale-[0.98]',
-                    isActive ? 'text-ember-500' : showSignedOut ? 'text-court-cream' : 'text-court-cream/60'
+                    'relative flex w-22 flex-col items-center gap-1 rounded-full py-1.5 text-[11px] font-semibold transition-colors active:scale-[0.98]',
+                    isActive ? 'text-court-cream' : showSignedOut ? 'text-court-cream' : 'text-court-cream/60'
                   )
                 }
               >
                 {({ isActive }) => (
                   <>
-                    {/* Pill behind the icon on the active tab, sliding between tabs via a shared
-                        layoutId instead of popping in/out -- same active-state language as the
-                        sidebar nav above and the organiser shell. */}
-                    <span className="relative flex size-8 items-center justify-center rounded-full">
-                      {isActive && (
-                        <motion.span
-                          layoutId="public-bottom-nav-pill"
-                          className="absolute inset-0 rounded-full bg-ember-500/15"
-                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        />
-                      )}
-                      <item.icon className="relative z-base size-5" />
+                    {/* Shared pill wrapping both icon and label, matching AppShell's organiser bottom nav. */}
+                    {isActive && (
+                      <motion.span
+                        layoutId="public-bottom-nav-pill"
+                        className="nav-pill-glass absolute inset-0 rounded-full"
+                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      />
+                    )}
+                    <span className="relative z-base flex items-center justify-center">
+                      <item.icon className={cn('size-5', isActive && 'text-ember-500')} />
                       {showSignedOut && (
-                        <span className="absolute -right-0.5 -top-0.5 z-base size-2.5 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
+                        <span className="absolute -right-1 -top-0.5 size-2 rounded-full bg-ember-500 ring-2 ring-ink" aria-hidden="true" />
                       )}
                     </span>
-                    {showSignedOut ? 'Sign in' : item.label}
+                    <span className="relative z-base whitespace-nowrap">{showSignedOut ? 'Sign in' : item.label}</span>
                   </>
                 )}
               </NavLink>
@@ -170,7 +168,7 @@ function Sidebar() {
       </div>
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
-        <p className="mb-3 px-3 font-mono text-[11px] uppercase tracking-[.18em] text-cream-200/40">Navigate</p>
+        <p className="mb-3 px-3 font-mono text-[11px] uppercase tracking-[.18em] text-cream-200/60">Navigate</p>
         {publicNav.map((item) => {
           const showSignedOut = item.isProfile && !isPlayer
           return (
@@ -182,7 +180,7 @@ function Sidebar() {
                 cn(
                   'relative flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition-colors',
                   isActive
-                    ? 'text-ink'
+                    ? 'text-court-cream'
                     : showSignedOut
                       ? 'text-cream-50 hover:bg-navy-800'
                       : 'text-cream-200/80 hover:bg-navy-800 hover:text-cream-50'
@@ -194,17 +192,17 @@ function Sidebar() {
                   {isActive && (
                     <motion.span
                       layoutId="public-sidebar-pill"
-                      className="absolute inset-0 rounded-full bg-ember-500 shadow-sm"
+                      className="nav-pill-glass absolute inset-0 rounded-full"
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     />
                   )}
                   <span className="relative z-base flex">
-                    <item.icon className="size-6" />
+                    <item.icon className={cn('size-6', isActive && 'text-ember-500')} />
                     {showSignedOut && (
                       <span
                         className={cn(
-                          'absolute -right-0.5 -top-0.5 size-2.5 rounded-full ring-2',
-                          isActive ? 'bg-ink ring-ember-500' : 'bg-ember-500 ring-navy-900'
+                          'absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-ember-500 ring-2',
+                          isActive ? 'ring-ink-card' : 'ring-navy-900'
                         )}
                         aria-hidden="true"
                       />
@@ -226,7 +224,7 @@ function Topbar() {
   const liveCount = (tournaments ?? []).filter((t) => t.status === 'IN_PROGRESS').length
 
   return (
-    <header className="sticky top-0 z-nav flex h-16 items-center justify-between border-b border-white/10 bg-ink/96 px-4 backdrop-blur-sm sm:px-6 lg:h-[72px] lg:px-10">
+    <header className="nav-glass sticky top-0 z-nav flex h-16 items-center justify-between border-b border-white/15 px-4 sm:px-6 lg:h-[72px] lg:px-10">
       <NavLink to="/" className="flex items-end lg:hidden" aria-label="Courtside home">
         <BrandMark />
         <BrandWordmark size={26} className="-ml-2.5" />

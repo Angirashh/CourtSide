@@ -17,6 +17,9 @@ const TournamentDetailPage = lazy(() =>
 const OperatorMatchesPage = lazy(() =>
   import('@/pages/operator/operator-matches-page').then((m) => ({ default: m.OperatorMatchesPage }))
 )
+const LiveScoringPage = lazy(() =>
+  import('@/pages/operator/live-scoring-page').then((m) => ({ default: m.LiveScoringPage }))
+)
 const LandingPage = lazy(() => import('@/pages/public/landing-page').then((m) => ({ default: m.LandingPage })))
 const AboutPage = lazy(() => import('@/pages/public/about-page').then((m) => ({ default: m.AboutPage })))
 const TournamentsBrowsePage = lazy(() =>
@@ -66,7 +69,10 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <OperatorShell />,
-        children: [{ path: '/operator', element: suspended(<OperatorMatchesPage />) }],
+        children: [
+          { path: '/operator', element: suspended(<OperatorMatchesPage />) },
+          { path: '/operator/live/:matchId', element: suspended(<LiveScoringPage />) },
+        ],
       },
     ],
   },
@@ -75,7 +81,10 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <OperatorShell />,
-        children: [{ path: '/organiser/:id/operate', element: suspended(<OperatorMatchesPage />) }],
+        children: [
+          { path: '/organiser/:id/operate', element: suspended(<OperatorMatchesPage />) },
+          { path: '/organiser/:id/operate/live/:matchId', element: suspended(<LiveScoringPage />) },
+        ],
       },
     ],
   },

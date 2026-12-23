@@ -2,12 +2,13 @@ import pytest
 
 from app.core.security import create_access_token
 from app.db import models
+from app.services.read_models import rebuild_tournament_read_models
 
 API = "/api/v1"
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -97,7 +98,7 @@ def test_get_athlete_by_id_surfaces_profile_fields_without_auth(client, db_sessi
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == "profile3@example.com").first()
+    athlete = db_session.query(models.Player).filter(models.Player.email == "profile3@example.com").first()
 
     # No Authorization header at all -- this is the "opponent/organiser looking someone up" path.
     resp = client.get(f"{API}/athletes/{athlete.id}")
@@ -115,7 +116,7 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
     # Looked up directly via the DB, not GET /athletes/me, so this test's own direct DB writes
     # below aren't shadowed by a cache entry an earlier GET would have populated (the API has no
     # way to know about a DB change made outside it, same as in real usage).
-    user = db_session.query(models.User).filter(models.User.email == "profile6@example.com").first()
+    user = db_session.query(models.Account).filter(models.Account.email == "profile6@example.com").first()
     athlete_id = user.athlete_id
 
     tournament = models.Tournament(
@@ -124,21 +125,28 @@ def test_me_history_includes_per_tournament_win_rate(client, db_session, mock_ph
     db_session.add(tournament)
     db_session.flush()
 
-    me_player = models.Player(id="P_hist_me", tournament_id=tournament.id, name="Me", athlete_id=athlete_id)
-    opp = models.Player(id="P_hist_opp", tournament_id=tournament.id, name="Opp")
+    me_player = models.Entry(id="P_hist_me", tournament_id=tournament.id, name="Me", athlete_id=athlete_id)
+    opp = models.Entry(id="P_hist_opp", tournament_id=tournament.id, name="Opp")
     db_session.add_all([me_player, opp])
     db_session.flush()
 
-    won_match = models.Match(
+    won_match = models.LegacyMatch(
         id="M_hist_won", tournament_id=tournament.id, stage=models.MatchStage.KNOCKOUT, round_num=1,
         player1_id=me_player.id, player2_id=opp.id, winner_id=me_player.id, is_completed=True,
     )
     # A no-result match shouldn't count as played, same as the standings rule it mirrors.
-    no_result_match = models.Match(
+    no_result_match = models.LegacyMatch(
         id="M_hist_nr", tournament_id=tournament.id, stage=models.MatchStage.ROUND_ROBIN, round_num=1,
         player1_id=me_player.id, player2_id=opp.id, is_completed=True, is_no_result=True,
     )
     db_session.add_all([won_match, no_result_match])
+    db_session.commit()
+
+    # This test builds the tournament/matches directly rather than going through the real
+    # POST /tournaments/{id}/end route -- Phase 3.3: the profile endpoint now reads Layer B
+    # read models, which only get built by rebuild_tournament_read_models (normally called
+    # from end_tournament), so a direct-DB fixture like this one has to call it explicitly.
+    rebuild_tournament_read_models(tournament.id, db_session)
     db_session.commit()
 
     resp = client.get(f"{API}/athletes/me", headers=headers)
@@ -168,7 +176,7 @@ def test_update_athlete_requires_organiser_auth(client, db_session, mock_phone_v
     record. This must now require organiser auth, same as the account-takeover-adjacent
     `PATCH /athletes/me` requires player auth."""
     _signup(client, "9200000005", "victim@example.com")
-    victim = db_session.query(models.Athlete).filter(models.Athlete.email == "victim@example.com").first()
+    victim = db_session.query(models.Player).filter(models.Player.email == "victim@example.com").first()
 
     resp = client.patch(f"{API}/athletes/{victim.id}", json={"email": "attacker@example.com"})
     assert resp.status_code == 401, resp.text
@@ -179,7 +187,7 @@ def test_update_athlete_requires_organiser_auth(client, db_session, mock_phone_v
 
 def test_update_athlete_allowed_for_organiser(client, db_session, mock_phone_verify):
     _signup(client, "9200000006", "update-target@example.com")
-    athlete = db_session.query(models.Athlete).filter(models.Athlete.email == "update-target@example.com").first()
+    athlete = db_session.query(models.Player).filter(models.Player.email == "update-target@example.com").first()
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
 
     resp = client.patch(f"{API}/athletes/{athlete.id}", json={"club_or_city": "Pune"}, headers=headers)

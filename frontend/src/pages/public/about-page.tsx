@@ -36,12 +36,12 @@ export function AboutPage() {
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink/80 via-transparent to-transparent" />
 
           <div className="relative max-w-lg pointer-events-none">
-            <h1 className="font-display text-[44px] leading-[0.95] tracking-tight text-white sm:text-[56px]">
+            <h1 className="font-display text-4xl leading-[0.95] tracking-tight text-court-cream sm:text-5xl">
               Your court.
               <br />
               <span className="text-ember-500">Your game.</span>
             </h1>
-            <p className="mt-4 font-mono text-xs uppercase tracking-[.14em] text-white/50">
+            <p className="mt-4 font-mono text-xs uppercase tracking-[.14em] text-white/60">
               Play more. Track everything.
             </p>
             <Button asChild size="lg" className="pointer-events-auto mt-6 w-fit">
@@ -108,7 +108,7 @@ export function AboutPage() {
         <div className="flex items-end gap-5">
           <div>
             <p className="mb-1 font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">Your game. Your people.</p>
-            <h2 className="font-display text-3xl leading-tight tracking-tight text-court-cream md:text-4xl">
+            <h2 className="font-display text-2xl leading-tight tracking-tight text-court-cream sm:text-3xl">
               There&apos;s a court for you.
             </h2>
           </div>
@@ -151,7 +151,7 @@ export function AboutPage() {
       <section id="how-it-works" className="grid scroll-mt-20 gap-8 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:items-start">
         <div>
           <p className="mb-1 font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">How it works</p>
-          <h2 className="font-display text-3xl leading-tight tracking-tight text-court-cream md:text-4xl">
+          <h2 className="font-display text-2xl leading-tight tracking-tight text-court-cream sm:text-3xl">
             From first serve to final whistle
           </h2>
           <p className="mt-4 max-w-sm font-sans text-sm leading-relaxed text-court-cream/60">

@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { Trophy } from 'lucide-react'
-// import { Medal } from 'lucide-react' -- only used by the disabled TournamentHistoryChart below
 import { Card } from '@/components/ui/card'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
 import { usePrefersReducedMotion } from '@/hooks/use-reduced-motion'
 import { formatMeta } from '@/lib/tournament-format'
 import { cn } from '@/lib/utils'
-import type { AthleteTournamentHistoryEntry, TournamentFormat } from '@/types/api'
+import type { AthleteInsights, AthleteTournamentHistoryEntry, TournamentFormat } from '@/types/api'
+import {
+  BiggestWinCard,
+  GameStatsGrid,
+  RecentFormCard,
+  RivalsCard,
+  SectionHeading,
+  TournamentHistoryList,
+  TrophyCabinet,
+  type ProfilePerspective,
+} from '@/components/player/player-insights'
 
 // Mirrors the donut + legend + stat-tile grid below, for the moment before the athlete profile
 // query resolves.
@@ -74,30 +83,59 @@ export interface CareerStats {
   matches_won: number
   matches_lost: number
   win_rate_percentage: number
+  insights?: AthleteInsights
 }
 
-export function CareerStatsSection({ stats, history }: { stats: CareerStats; history: AthleteTournamentHistoryEntry[] }) {
-  return (
-    <div className="space-y-6">
-      <Card className="flex animate-fade-up flex-col items-center gap-6 p-5 sm:flex-row sm:justify-between">
-        <div className="flex items-center gap-5">
-          <WinRateDonut winRate={stats.win_rate_percentage} />
-          <div className="flex flex-col gap-2">
-            <LegendRow colorClassName="bg-ember-500" label="Won" value={stats.matches_won} />
-            <LegendRow colorClassName="bg-white/10" label="Lost" value={stats.matches_lost} />
-          </div>
-        </div>
-        <div className="grid w-full grid-cols-2 gap-3 sm:w-auto">
-          <StatTile value={stats.tournaments_played} label="Tournaments played" />
-          <StatTile value={stats.matches_played} label="Matches played" />
-        </div>
-      </Card>
+function bestFinishLabel(p: number | null | undefined): string {
+  if (!p) return '—'
+  if (p === 1) return 'Champion'
+  if (p === 2) return 'Runner-up'
+  if (p === 3) return '3rd'
+  return `${p}th`
+}
 
+export function CareerStatsSection({
+  stats,
+  history,
+  perspective = 'self',
+}: {
+  stats: CareerStats
+  history: AthleteTournamentHistoryEntry[]
+  perspective?: ProfilePerspective
+}) {
+  const insights = stats.insights
+  return (
+    <div className="space-y-8">
+      {insights && <RecentFormCard insights={insights} />}
+
+      <section>
+        <SectionHeading title="Record" />
+        <Card className="flex animate-fade-up flex-col items-center gap-6 p-5 sm:flex-row sm:justify-between">
+          <div className="flex items-center gap-5">
+            <WinRateDonut winRate={stats.win_rate_percentage} />
+            <div className="flex flex-col gap-2">
+              <LegendRow colorClassName="bg-ember-500" label="Won" value={stats.matches_won} />
+              <LegendRow colorClassName="bg-white/10" label="Lost" value={stats.matches_lost} />
+            </div>
+          </div>
+          <div className="grid w-full grid-cols-2 gap-3 sm:w-auto">
+            <StatTile value={stats.tournaments_played} label="Tournaments" />
+            <StatTile value={bestFinishLabel(insights?.best_finish)} label="Best finish" />
+          </div>
+        </Card>
+        {insights?.biggest_win && (
+          <div className="mt-3">
+            <BiggestWinCard win={insights.biggest_win} />
+          </div>
+        )}
+      </section>
+
+      {insights && <TrophyCabinet insights={insights} perspective={perspective} />}
+      {insights && <GameStatsGrid insights={insights} perspective={perspective} />}
+      {insights && <RivalsCard rivals={insights.rivals} opponentsFaced={insights.opponents_faced} perspective={perspective} />}
       {history.length > 0 && <WinRateTrendChart history={history} />}
+      <TournamentHistoryList history={history} />
       {history.length > 0 && <FormatBreakdownChart history={history} />}
-      {/* Disabled until a real points/rating system exists -- points_earned is currently
-          always 0 for every player, so this list has nothing real to show yet. */}
-      {/* {history.length > 0 && <TournamentHistoryChart history={history} />} */}
     </div>
   )
 }
@@ -179,7 +217,7 @@ function WinRateTrendChart({ history }: { history: AthleteTournamentHistoryEntry
 
   return (
     <section>
-      <h2 className="mb-3 font-display text-lg text-court-cream">Win rate over time</h2>
+      <SectionHeading title="Win rate over time" />
       <Card className="relative animate-fade-up p-4 sm:p-5" style={{ animationDelay: '180ms' }}>
         <div ref={containerRef} className="relative">
           <svg
@@ -335,72 +373,6 @@ function LegendRow({ colorClassName, label, value }: { colorClassName: string; l
   )
 }
 
-// Disabled until a real points/rating system exists -- points_earned is currently always 0
-// for every player, so this list has nothing real to show yet. Re-enable (and restore the
-// TournamentHistoryChart/HistoryRow render call above, plus the Medal import) once it does.
-// function formatHistoryDate(iso: string): string {
-//   const date = new Date(iso)
-//   if (Number.isNaN(date.getTime())) return '—'
-//   return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
-// }
-//
-// function TournamentHistoryChart({ history }: { history: AthleteTournamentHistoryEntry[] }) {
-//   const maxPoints = Math.max(...history.map((h) => h.points_earned), 1)
-//
-//   return (
-//     <section>
-//       <h2 className="mb-3 font-display text-lg text-court-cream">Tournament history</h2>
-//       <Card className="animate-fade-up divide-y divide-white/10 p-0" style={{ animationDelay: '120ms' }}>
-//         {history.map((h, i) => (
-//           <HistoryRow key={h.tournament_id} entry={h} maxPoints={maxPoints} delayMs={i * 60} />
-//         ))}
-//       </Card>
-//     </section>
-//   )
-// }
-//
-// function HistoryRow({
-//   entry,
-//   maxPoints,
-//   delayMs,
-// }: {
-//   entry: AthleteTournamentHistoryEntry
-//   maxPoints: number
-//   delayMs: number
-// }) {
-//   const pct = Math.round((entry.points_earned / maxPoints) * 100)
-//   const animatedPct = useAnimatedValue(pct, delayMs)
-//
-//   return (
-//     <div className="flex items-center gap-3 p-4">
-//       <div className="w-24 shrink-0 sm:w-40">
-//         <p className="line-clamp-2 text-sm font-medium leading-tight text-court-cream">{entry.tournament_name}</p>
-//         <p className="mt-0.5 text-xs text-court-cream/60">{formatHistoryDate(entry.tournament_date)}</p>
-//       </div>
-//       <div
-//         className="h-2 flex-1 overflow-hidden rounded-full bg-white/10"
-//         role="progressbar"
-//         aria-valuenow={pct}
-//         aria-valuemin={0}
-//         aria-valuemax={100}
-//         aria-label={`${entry.tournament_name}: ${entry.points_earned} points`}
-//       >
-//         <div
-//           className="h-full w-full origin-left rounded-full bg-ember-500 transition-transform duration-500 ease-out motion-reduce:transition-none"
-//           style={{ transform: `scaleX(${animatedPct / 100})` }}
-//         />
-//       </div>
-//       <div className="flex w-16 shrink-0 items-center justify-end gap-1.5 text-xs font-semibold text-court-cream/70">
-//         {entry.final_placement === 1 && <Trophy className="size-3.5 text-ember-500" aria-hidden="true" />}
-//         {entry.final_placement !== null && entry.final_placement > 1 && entry.final_placement <= 3 && (
-//           <Medal className="size-3.5 text-court-cream/60" aria-hidden="true" />
-//         )}
-//         {entry.points_earned} pts
-//       </div>
-//     </div>
-//   )
-// }
-
 /** One bar, segments proportional to how often each format was played -- replaces the old
     one-row-per-format list so every format is compared at a glance instead of read top to bottom. */
 function FormatBreakdownChart({ history }: { history: AthleteTournamentHistoryEntry[] }) {
@@ -414,7 +386,7 @@ function FormatBreakdownChart({ history }: { history: AthleteTournamentHistoryEn
 
   return (
     <section>
-      <h2 className="mb-3 font-display text-lg text-court-cream">Formats played</h2>
+      <SectionHeading title="Formats played" />
       <Card className="animate-fade-up p-4 sm:p-5" style={{ animationDelay: '60ms' }}>
         <div className="flex h-4 w-full gap-[2px] overflow-hidden rounded-full" role="group" aria-label="Formats played, by share of tournaments">
           {formats.map((format) => {

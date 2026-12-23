@@ -12,7 +12,7 @@ def _unique_phone() -> str:
 
 
 def _organiser_token(db_session):
-    organiser = models.User(
+    organiser = models.Account(
         name="Org", email=f"org-{id(db_session)}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -60,16 +60,16 @@ def test_public_summary_shows_round_robin_champion_once_decided(client, db_sessi
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 6  # C(4, 2)
 
     # Lower-index player always wins -- P0 sweeps every opponent (3 wins), P1 beats P2/P3 (2
     # wins), P2 beats P3 (1 win), P3 wins nothing. Deterministic, no tiebreak needed.
     for m in matches:
         winner = m.player1_id if id_rank[m.player1_id] < id_rank[m.player2_id] else m.player2_id
-        m.winner_id = winner
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
+        m.winner_side = 1 if winner == m.side1_entry1_id else 2
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
     db_session.commit()
 
     resp = client.get(f"{API}/public/tournaments")
@@ -94,12 +94,12 @@ def test_public_summary_round_robin_champion_none_until_all_matches_decided(clie
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
-    matches = db_session.query(models.Match).filter(models.Match.tournament_id == tournament.id).all()
+    matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     # Complete all but one match.
     for m in matches[:-1]:
-        m.winner_id = m.player1_id
-        m.is_completed = True
-        m.status = models.MatchStatus.COMPLETED
+        m.winner_side = 1
+        m.status = models.LiveMatchStatus.COMPLETED
+        m.result_type = models.MatchResultType.NORMAL
     db_session.commit()
 
     resp = client.get(f"{API}/public/tournaments")

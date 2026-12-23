@@ -5,7 +5,7 @@ API = "/api/v1"
 
 
 def _organiser(db_session, name="Org"):
-    organiser = models.User(
+    organiser = models.Account(
         name=name, email=f"{name.lower()}-{id(db_session)}-{name}@example.com", role=models.UserRole.ORGANISER,
         pin_hash="x", is_approved=True,
     )
@@ -31,7 +31,7 @@ def _tournament(db_session, organiser_id=None, name="Test Open"):
 
 
 def _athlete(db_session, name, phone=None, email=None):
-    athlete = models.Athlete(name=name, phone=phone, email=email)
+    athlete = models.Player(name=name, phone=phone, email=email)
     db_session.add(athlete)
     db_session.commit()
     db_session.refresh(athlete)
@@ -40,7 +40,7 @@ def _athlete(db_session, name, phone=None, email=None):
 
 def _add_player(db_session, tournament_id, athlete):
     import uuid
-    player = models.Player(
+    player = models.Entry(
         id=f"P_{uuid.uuid4().hex[:8]}", tournament_id=tournament_id, athlete_id=athlete.id, name=athlete.name,
     )
     db_session.add(player)
@@ -108,7 +108,7 @@ def test_register_with_athlete_id_links_existing_athlete(client, db_session):
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["athlete_id"] == athlete.id
-    assert db_session.query(models.Athlete).filter(models.Athlete.name == "Jane Doe").count() == 1
+    assert db_session.query(models.Player).filter(models.Player.name == "Jane Doe").count() == 1
 
     dup = client.post(
         f"{API}/tournaments/{target.id}/players",
@@ -147,4 +147,4 @@ def test_register_new_player_with_matching_phone_links_existing_athlete(client, 
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["athlete_id"] == athlete.id
-    assert db_session.query(models.Athlete).filter(models.Athlete.phone == "+919123456780").count() == 1
+    assert db_session.query(models.Player).filter(models.Player.phone == "+919123456780").count() == 1
