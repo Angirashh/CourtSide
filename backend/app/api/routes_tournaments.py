@@ -727,7 +727,9 @@ def generate_tournament_schedule(
         raise HTTPException(status_code=404, detail="Tournament not found")
     ensure_tournament_access(tournament, current_user, db)
 
-    if tournament.event_formats:
+    # `event_formats` is also populated for a single chosen event (e.g. {"singles": ...}) --
+    # only genuinely combined singles+doubles events are unimplemented here.
+    if tournament.event_formats and len(tournament.event_formats) > 1:
         raise HTTPException(
             status_code=400,
             detail="Combined singles and doubles event fixture generation is not available yet.",

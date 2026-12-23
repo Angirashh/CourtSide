@@ -28,8 +28,8 @@ class MatchScoreSubmission(BaseModel):
     scores: List[GameScore] = Field(
         ...,
         min_length=1,
-        max_length=3,
-        description="Set scores for best of 3 games",
+        max_length=9,
+        description="Set scores (up to tournament's configured best_of)",
         examples=[[{"p1": 21, "p2": 19}, {"p1": 21, "p2": 15}]]
     )
 

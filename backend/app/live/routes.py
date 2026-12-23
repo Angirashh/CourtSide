@@ -249,7 +249,16 @@ def complete_live_match_game(
     db.refresh(match)
 
     new_state = build_match_state(match, latest_point=None)
-    new_state.game_no, new_state.s1, new_state.s2, new_state.seq = game_no, payload.s1, payload.s2, payload.seq
+    if decided:
+        # No next game to tap into -- match.status is now COMPLETED, so the operator UI hides
+        # the tapper entirely and these values are never read as a "current game" tally.
+        new_state.game_no, new_state.s1, new_state.s2, new_state.seq = game_no, payload.s1, payload.s2, payload.seq
+    else:
+        # Must advance to the next game, 0-0 -- leaving this pinned at the just-completed
+        # game's final score (e.g. game_no=1, 11-21) makes the tapper's "adopt the server's
+        # state" effect re-show that as the live tally, so the next "End game" tap re-submits
+        # game_no=1 and the game_no-must-be-next-game check above rejects it forever.
+        new_state.game_no, new_state.s1, new_state.s2, new_state.seq = game_no + 1, 0, 0, payload.seq
     registry.store.upsert_match(new_state)
     registry.store.mark_dirty(match.tournament_id, match.id)
     return ScoreUpdateResponse(accepted=True, seq=payload.seq)
@@ -361,6 +370,10 @@ def _build_snapshot(tournament_id: str, db: Session) -> Optional[dict]:
         "version": version,
         "matches": [m.to_delta_dict() for m in matches if m is not None],
         "courts": [{"id": court.id, "name": court.name} for court in tournament.courts],
+        # Static per-tournament setting, not per-match state -- included once here rather
+        # than on every delta, since the public live card needs it to know whether to render
+        # a 1-set or best-of-N scoreboard and it never changes mid-tournament.
+        "best_of": (tournament.scoring or {}).get("best_of", 3),
         # Live, partial-tournament standings (architecture.md S:6.5's "live standings") are
         # deliberately deferred -- computing them correctly for GROUP/SWISS/ROUND_ROBIN
         # formats from in-progress matches is a separate, non-trivial feature on top of the

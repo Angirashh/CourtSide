@@ -90,8 +90,32 @@ def test_complete_game_not_deciding_the_match_yet(client, db_session):
 
     live = client.get(f"{API}/matches/{match.id}", headers=headers).json()
     assert live["status"] == "IN_PROGRESS"
-    assert live["game_no"] == 1 and live["s1"] == 21 and live["s2"] == 15
+    # Advances to the next game at 0-0 (architecture.md S:6.5's documented shape) -- pinning
+    # this at the just-completed game's own final score re-submits game 1 forever, since the
+    # tapper adopts whatever the server reports as the "current" game.
+    assert live["game_no"] == 2 and live["s1"] == 0 and live["s2"] == 0
     assert live["games"] == [{"g": 1, "s1": 21, "s2": 15, "winner": 1}]
+
+
+def test_complete_game_then_continue_to_next_game(client, db_session):
+    """Regression test: completing game 1 (not deciding the match) used to leave the live
+    state pinned at game_no=1 with game 1's own final score, which made the operator's next
+    "End game" submit game_no=1 again -- rejected forever by the game_no-must-be-next check.
+    """
+    tournament = _tournament(db_session, scoring=STANDARD_SCORING)
+    match = _ready_match(db_session, tournament.id)
+    headers = _headers(db_session)
+    _start(client, headers, match.id)
+
+    _complete_game(client, headers, match.id, 1, seq=1, s1=21, s2=15)
+
+    resp = _complete_game(client, headers, match.id, 2, seq=2, s1=21, s2=18)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["accepted"] is True
+
+    db_session.refresh(match)
+    assert match.status == models.LiveMatchStatus.COMPLETED
+    assert len(match.games) == 2
 
 
 def test_complete_game_deciding_the_match(client, db_session):

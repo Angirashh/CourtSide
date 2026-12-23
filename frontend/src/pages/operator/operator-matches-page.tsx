@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, Play, Radio, Swords, UserX, WifiOff } from 'lucide-react'
+import { CalendarClock, CheckCircle2, ChevronRight, Loader2, MapPin, MoreHorizontal, Play, Radio, Swords, UserX, WifiOff } from 'lucide-react'
 import { useAuthStore } from '@/stores/auth-store'
 import { useTournament } from '@/hooks/use-tournaments'
 import { useMarkNoResult, useStartMatch } from '@/hooks/use-matches'
@@ -103,6 +103,7 @@ export function OperatorMatchesPage() {
   const markNoResult = useMarkNoResult(tournamentId ?? '')
   const online = useOnlineStatus()
   const [scoreTarget, setScoreTarget] = useState<{ match: Match; correcting: boolean } | null>(null)
+  const [actionMatch, setActionMatch] = useState<Match | null>(null)
   const [noResultMatch, setNoResultMatch] = useState<Match | null>(null)
   const [rawCourtFilter, setCourtFilter] = useUrlParam('court', 'all')
   // '' = "follow the action": show what's live, else what's next, until the operator picks a tab.
@@ -221,7 +222,7 @@ export function OperatorMatchesPage() {
   return (
     <div className="space-y-4 pb-24">
       <div>
-        <h1 className="font-display text-xl leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
+        <h1 className="font-display text-2xl leading-tight tracking-tight text-court-cream sm:text-3xl">{tournament.name}</h1>
         <p className="mt-0.5 text-sm text-court-cream/60">
           {live.length} on court · {upcoming.length} up next
         </p>
@@ -279,9 +280,8 @@ export function OperatorMatchesPage() {
                     starting={startingId === m.id}
                     canStart={online}
                     onStart={() => handleStart(m)}
-                    onScore={() => setScoreTarget({ match: m, correcting: false })}
                     onLiveScore={() => goToLiveScoring(m.id)}
-                    onNoResult={() => setNoResultMatch(m)}
+                    onOpenActions={() => setActionMatch(m)}
                     onEditScore={() => setScoreTarget({ match: m, correcting: true })}
                     readOnly={tab === 'completed'}
                   />
@@ -295,11 +295,11 @@ export function OperatorMatchesPage() {
       <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
         <OfflineBanner />
         <nav
-          className="border-t border-white/10 bg-ink/95 backdrop-blur"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          className="nav-glass border-t border-white/15 py-2"
+          style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           aria-label="Match lists"
         >
-          <div className="mx-auto grid max-w-3xl grid-cols-3">
+          <div className="mx-auto flex max-w-3xl items-center justify-around px-2">
             <TabButton layoutId="operator-singles-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
             <TabButton layoutId="operator-singles-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
             <TabButton layoutId="operator-singles-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
@@ -309,7 +309,9 @@ export function OperatorMatchesPage() {
 
       {scoreTarget && (
         <ScoreDialog
+          key={scoreTarget.match.id}
           tournamentId={tournament.id}
+          scoring={tournament.scoring}
           match={scoreTarget.match}
           correcting={scoreTarget.correcting}
           playersById={playersById}
@@ -319,6 +321,58 @@ export function OperatorMatchesPage() {
           onSubmitted={() => !scoreTarget.correcting && handleScored(scoreTarget.match)}
           onSubmitError={() => setPendingScoreId(null)}
         />
+      )}
+
+      {actionMatch && (
+        <Dialog open={!!actionMatch} onOpenChange={(open) => !open && setActionMatch(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>
+                {playerLabel(actionMatch.player1_id, playersById)} vs {playerLabel(actionMatch.player2_id, playersById)}
+              </DialogTitle>
+              <DialogDescription>
+                {(actionMatch.court_id ? courtsById.get(actionMatch.court_id)?.name : null) ?? 'No court'}
+                {actionMatch.status === 'IN_PROGRESS'
+                  ? ' · On court'
+                  : actionMatch.scheduled_start_time && ` · ${formatTime(actionMatch.scheduled_start_time)}`}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col gap-2">
+              <Button
+                variant="outline"
+                size="lg"
+                className="w-full"
+                onClick={() => {
+                  const target = actionMatch
+                  setActionMatch(null)
+                  setScoreTarget({ match: target, correcting: false })
+                }}
+              >
+                Already played? Enter result
+              </Button>
+              {(actionMatch.stage === 'ROUND_ROBIN' || actionMatch.stage === 'CROSSOVER') && (
+                <Button
+                  variant="danger"
+                  size="lg"
+                  className="w-full"
+                  disabled={!online}
+                  onClick={() => {
+                    const target = actionMatch
+                    setActionMatch(null)
+                    setNoResultMatch(target)
+                  }}
+                >
+                  Mark as no result
+                </Button>
+              )}
+            </div>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setActionMatch(null)}>
+                Cancel
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       <Dialog open={!!noResultMatch} onOpenChange={(open) => !open && setNoResultMatch(null)}>
@@ -434,7 +488,7 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
   return (
     <div className="space-y-4 pb-24">
       <div>
-        <h1 className="font-display text-xl font-medium leading-tight text-court-cream sm:text-2xl">{tournament.name}</h1>
+        <h1 className="font-display text-2xl leading-tight tracking-tight text-court-cream sm:text-3xl">{tournament.name}</h1>
         <p className="mt-0.5 text-sm text-court-cream/60">{live.length} on court · {upcoming.length} ready to start</p>
       </div>
       {tournament.courts.length > 1 && (
@@ -474,11 +528,11 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
       <div className="fixed inset-x-0 bottom-0 z-nav flex flex-col">
         <OfflineBanner />
         <nav
-          className="border-t border-white/10 bg-ink/95 backdrop-blur"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          className="nav-glass border-t border-white/15 py-2"
+          style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
           aria-label="Match lists"
         >
-          <div className="mx-auto grid max-w-3xl grid-cols-3">
+          <div className="mx-auto flex max-w-3xl items-center justify-around px-2">
             <TabButton layoutId="operator-team-tab-pill" active={tab === 'live'} onClick={() => goTo('live')} icon={Radio} label="On court" count={live.length} pulse={live.length > 0} />
             <TabButton layoutId="operator-team-tab-pill" active={tab === 'upcoming'} onClick={() => goTo('upcoming')} icon={CalendarClock} label="Up next" count={upcoming.length} />
             <TabButton layoutId="operator-team-tab-pill" active={tab === 'completed'} onClick={() => goTo('completed')} icon={CheckCircle2} label="Done" count={completed.length} />
@@ -487,7 +541,9 @@ function OperatorTeamMatches({ tournament }: { tournament: NonNullable<ReturnTyp
       </div>
       {scoring && selectedTie && (
         <ScoreDialog
+          key={scoring.game.id}
           tournamentId={tournament.id}
+          scoring={tournament.scoring}
           teamGame={scoring.game}
           teamNames={selectedNames}
           teamIds={[selectedTie.team1_id ?? '', selectedTie.team2_id ?? '']}
@@ -557,23 +613,23 @@ function TabButton({
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'relative flex h-16 flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors active:bg-white/10',
+        'relative flex w-22 flex-col items-center gap-1 rounded-full py-1.5 text-[11px] font-semibold transition-colors active:scale-[0.98]',
         active ? 'text-court-cream' : 'text-court-cream/60'
       )}
     >
       {active && (
         <motion.span
           layoutId={layoutId}
-          className="absolute inset-x-6 top-0 h-0.5 rounded-b-full bg-ember-500"
+          className="nav-pill-glass absolute inset-0 rounded-full"
           transition={{ type: 'spring', stiffness: 420, damping: 34 }}
         />
       )}
-      <span className="relative">
+      <span className="relative z-base">
         <Icon className={cn('size-5', active && 'text-ember-500')} />
         {count > 0 && (
           <span
             className={cn(
-              'absolute -right-3.5 -top-2 flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-4',
+              'absolute -right-3 -top-1 flex min-w-4 items-center justify-center rounded-full px-1 text-[11px] font-bold leading-4',
               pulse ? 'bg-ember-500 text-ink' : 'bg-white/10 text-court-cream/60'
             )}
           >
@@ -581,7 +637,7 @@ function TabButton({
           </span>
         )}
       </span>
-      {label}
+      <span className="relative z-base whitespace-nowrap">{label}</span>
     </button>
   )
 }
@@ -611,9 +667,8 @@ function OperatorMatchCard({
   starting,
   canStart = true,
   onStart,
-  onScore,
   onLiveScore,
-  onNoResult,
+  onOpenActions,
   onEditScore,
   readOnly,
 }: {
@@ -626,14 +681,10 @@ function OperatorMatchCard({
       into a dead connection and assume succeeded. */
   canStart?: boolean
   onStart: () => void
-  /** Opens the old one-shot ScoreDialog -- used for "Already played?" (a match never
-      tracked live) and, via `onEditScore`, for correcting an already-completed result.
-      Neither has a live-engine equivalent. */
-  onScore: () => void
   /** A live match's primary "Enter score" action -- goes to the point-by-point tapper
       (Phase 2.2), not the old dialog. */
   onLiveScore: () => void
-  onNoResult: () => void
+  onOpenActions: () => void
   onEditScore: () => void
   readOnly?: boolean
 }) {
@@ -641,12 +692,106 @@ function OperatorMatchCard({
   const p2 = match.player2_id ? playersById.get(match.player2_id) : undefined
   const court = match.court_id ? courtsById.get(match.court_id) : undefined
   const isLive = match.status === 'IN_PROGRESS' && !match.is_completed
+  const isUpcoming = !readOnly && !isLive
   // A real scored result -- not a bye/walkover/no-result -- is the only kind with scores
   // worth correcting.
   const canEditScore = match.is_completed && !match.is_bye && !match.is_walkover && !match.is_no_result
-  // Only Round Robin/Team Friendly have no bracket progression depending on a winner, so
-  // "no result" (both players no-showed) is only offered there -- see routes_matches.py.
-  const canMarkNoResult = match.stage === 'ROUND_ROBIN' || match.stage === 'CROSSOVER'
+
+  // Option A: compact queue row for waiting matches after the featured "Next up" card.
+  if (isUpcoming && !nextUp) {
+    return (
+      <Card className="p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex min-w-0 items-center gap-1.5 text-xs">
+              <MapPin className="size-3.5 shrink-0 text-court-cream/60" aria-hidden="true" />
+              <span className="truncate font-semibold text-court-cream">{court ? court.name : 'No court'}</span>
+              {match.scheduled_start_time && (
+                <span className="shrink-0 text-court-cream/60">· {formatTime(match.scheduled_start_time)}</span>
+              )}
+              {match.operator_role && (
+                <Badge variant="outline" className="py-0.5 text-[11px]">
+                  {match.operator_role === 'ORGANISER' ? 'Organiser' : 'Operator'}
+                </Badge>
+              )}
+            </div>
+            <div className="space-y-1">
+              <QueuePlayerLine
+                playerId={match.player1_id}
+                label={playerLabel(match.player1_id, playersById)}
+                isWithdrawn={!!p1?.is_withdrawn}
+              />
+              <QueuePlayerLine
+                playerId={match.player2_id}
+                label={playerLabel(match.player2_id, playersById)}
+                isWithdrawn={!!p2?.is_withdrawn}
+              />
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button variant="outline" size="sm" loading={starting} disabled={!canStart} onClick={onStart}>
+              <Play className="size-3.5" />
+              {canStart ? 'Start' : 'Offline'}
+            </Button>
+            <Button variant="ghost" size="icon" onClick={onOpenActions} aria-label="More match actions">
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </div>
+        </div>
+      </Card>
+    )
+  }
+
+  // Featured "Next up" upcoming card: 2-row players, single ember primary CTA, overflow sheet.
+  if (isUpcoming && nextUp) {
+    return (
+      <Card className="border-ember-500/40 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 text-xs">
+            <MapPin className="size-3.5 shrink-0 text-ember-500" aria-hidden="true" />
+            <span className="truncate font-semibold text-court-cream">{court ? court.name : 'No court'}</span>
+            {match.scheduled_start_time && (
+              <span className="shrink-0 text-court-cream/60">· {formatTime(match.scheduled_start_time)}</span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Badge variant="ember">Next up</Badge>
+            {match.operator_role && (
+              <Badge variant="outline">
+                {match.operator_role === 'ORGANISER' ? 'Organiser-operated' : 'Invited operator'}
+              </Badge>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-2.5 space-y-2">
+          <QueuePlayerLine
+            playerId={match.player1_id}
+            label={playerLabel(match.player1_id, playersById)}
+            isWithdrawn={!!p1?.is_withdrawn}
+            large
+          />
+          <QueuePlayerLine
+            playerId={match.player2_id}
+            label={playerLabel(match.player2_id, playersById)}
+            isWithdrawn={!!p2?.is_withdrawn}
+            large
+          />
+        </div>
+
+        <div className="mt-3 flex items-center gap-2">
+          <Button variant="primary" size="md" className="flex-1" loading={starting} disabled={!canStart} onClick={onStart}>
+            <Play className="size-4" />
+            {canStart ? 'Start match' : "Offline — can't start"}
+          </Button>
+          <Button variant="outline" size="icon" onClick={onOpenActions} aria-label="More match actions">
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </div>
+      </Card>
+    )
+  }
 
   return (
     <Card className={cn('p-3', isLive && 'border-ember-500/30 bg-ember-500/5')}>
@@ -672,8 +817,6 @@ function OperatorMatchCard({
             </Badge>
           ) : match.is_no_result ? (
             <Badge variant="outline">No result</Badge>
-          ) : nextUp ? (
-            <Badge variant="dark">Next up</Badge>
           ) : null}
           {match.operator_role && (
             <Badge variant="outline">
@@ -720,51 +863,46 @@ function OperatorMatchCard({
         </button>
       )}
 
-      {!readOnly && (
-        <div className="mt-2.5 space-y-1.5">
-          {isLive ? (
-            <>
-              <Button size="md" className="w-full rounded-lg text-white" onClick={onLiveScore}>
-                Enter score
-                <ChevronRight className="size-4" />
-              </Button>
-              {canMarkNoResult && (
-                <button
-                  type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
-                  onClick={onNoResult}
-                >
-                  Neither player showed up? <span className="underline underline-offset-2">No result</span>
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <Button size="md" className="w-full rounded-lg text-white" loading={starting} disabled={!canStart} onClick={onStart}>
-                <Play className="size-4" />
-                {canStart ? 'Start match' : "Offline — can't start"}
-              </Button>
-              <button
-                type="button"
-                className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/80"
-                onClick={onScore}
-              >
-                Already played? <span className="underline underline-offset-2">Enter result</span>
-              </button>
-              {canMarkNoResult && (
-                <button
-                  type="button"
-                  className="w-full text-center text-xs font-medium text-court-cream/60 transition-colors hover:text-court-cream/70"
-                  onClick={onNoResult}
-                >
-                  Neither player showed up? <span className="underline underline-offset-2">No result</span>
-                </button>
-              )}
-            </>
-          )}
+      {!readOnly && isLive && (
+        <div className="mt-2.5 flex items-center gap-2">
+          <Button size="md" className="flex-1" onClick={onLiveScore}>
+            Enter score
+            <ChevronRight className="size-4" />
+          </Button>
+          <Button variant="outline" size="icon" onClick={onOpenActions} aria-label="More match actions">
+            <MoreHorizontal className="size-4" />
+          </Button>
         </div>
       )}
     </Card>
+  )
+}
+
+function QueuePlayerLine({
+  playerId,
+  label,
+  isWithdrawn,
+  large,
+}: {
+  playerId: string | null
+  label: string
+  isWithdrawn: boolean
+  large?: boolean
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <InitialsAvatar
+        name={label}
+        seed={playerId ?? label}
+        size="sm"
+        variant="mono"
+        className={large ? undefined : 'size-6'}
+      />
+      <span className="min-w-0 truncate text-sm font-semibold text-court-cream">
+        {label}
+        {isWithdrawn && <UserX className="ml-1 inline size-3.5 text-danger" />}
+      </span>
+    </div>
   )
 }
 

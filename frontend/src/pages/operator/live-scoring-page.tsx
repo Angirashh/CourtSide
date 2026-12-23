@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { ChevronLeft, Swords, WifiOff } from 'lucide-react'
+import { ArrowLeftRight, ChevronLeft, Minus, Swords, WifiOff } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   useCompleteLiveMatchGame,
@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ScoreDialog } from '@/components/tournament/score-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton, SkeletonCircle } from '@/components/ui/skeleton'
@@ -59,38 +60,153 @@ function LiveStatusBadge({ status }: { status: string }) {
   )
 }
 
-function ScoreTile({ value, active }: { value: number; active: boolean }) {
-  return (
-    <div
-      className={cn(
-        'flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border text-4xl font-display tabular-nums sm:h-24 sm:w-24 sm:text-5xl',
-        active ? 'border-white/20 bg-ink-card text-court-cream' : 'border-white/10 bg-ink-card text-court-cream/70'
-      )}
-    >
-      {value}
-    </div>
-  )
-}
+function SetScoreboardCard({
+  match,
+  s1,
+  s2,
+  side1Seed,
+  side2Seed,
+  activeSet,
+  bestOf,
+  inProgress,
+}: {
+  match: LiveMatchState
+  s1: number
+  s2: number
+  side1Seed: string
+  side2Seed: string
+  activeSet: number
+  bestOf: number
+  inProgress: boolean
+}) {
+  const multiSet = bestOf > 1
+  const toWin = Math.ceil(bestOf / 2)
+  const leading: 1 | 2 | null = !inProgress || s1 === s2 ? null : s1 > s2 ? 1 : 2
 
-function CompletedGamesRow({ games }: { games: LiveMatchState['games'] }) {
-  if (games.length === 0) return null
+  const rows = [
+    { side: 1 as const, name: match.side1, seed: side1Seed, liveScore: s1 },
+    { side: 2 as const, name: match.side2, seed: side2Seed, liveScore: s2 },
+  ]
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {games.map((game) => (
-        <div
-          key={game.g}
-          className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold tabular-nums text-court-cream/70"
-        >
-          <span className={cn(game.winner === 1 && 'text-court-cream')}>{game.s1}</span>
-          <span className="text-court-cream/60">-</span>
-          <span className={cn(game.winner === 2 && 'text-court-cream')}>{game.s2}</span>
+    <Card className="space-y-2 p-3 sm:p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[.16em] text-court-cream/60">
+          <Swords className="size-3 text-ember-500" aria-hidden="true" />
+          {multiSet ? `Set ${activeSet} of ${bestOf}` : '1-set match'}
         </div>
-      ))}
-    </div>
+        <span className="text-xs font-medium text-court-cream/60">{multiSet ? `Best of ${bestOf}` : 'Single set'}</span>
+      </div>
+
+      <div className="space-y-1.5 overflow-x-auto border-t border-white/10 pt-2">
+        {multiSet && (
+          <div className="flex items-center gap-2.5">
+            <div className="min-w-0 flex-1" />
+            <div className="flex shrink-0 items-center gap-1">
+              {Array.from({ length: bestOf }).map((_, i) => {
+                const setNo = i + 1
+                const active = setNo === activeSet
+                return (
+                  <div
+                    key={setNo}
+                    className={cn(
+                      'flex h-4 shrink-0 items-center justify-center text-[11px] font-semibold uppercase leading-none tracking-wide',
+                      active ? 'w-11 text-ember-500' : 'w-8 text-court-cream/60'
+                    )}
+                  >
+                    S{setNo}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {rows.map(({ side, name, seed, liveScore }) => {
+          const wonBy = match.games.filter((g) => g.winner === side).length
+          return (
+            <div key={side} className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <InitialsAvatar name={name} seed={seed} size="sm" variant="mono" />
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-court-cream">{name}</span>
+                {multiSet && (
+                  <div className="flex shrink-0 items-center gap-1" aria-hidden="true">
+                    {Array.from({ length: toWin }).map((_, i) => (
+                      <span key={i} className={cn('size-1.5 rounded-full', i < wonBy ? 'bg-ember-500' : 'bg-white/15')} />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {multiSet ? (
+                  Array.from({ length: bestOf }).map((_, i) => {
+                    const setNo = i + 1
+                    const completed = match.games.find((g) => g.g === setNo)
+                    if (completed) {
+                      const val = side === 1 ? completed.s1 : completed.s2
+                      return (
+                        <div
+                          key={setNo}
+                          className={cn(
+                            'flex h-8 w-8 shrink-0 items-center justify-center text-sm font-semibold tabular-nums',
+                            completed.winner === side ? 'text-court-cream' : 'text-court-cream/60'
+                          )}
+                        >
+                          {val}
+                        </div>
+                      )
+                    }
+                    if (setNo === activeSet) {
+                      return (
+                        <div
+                          key={setNo}
+                          className={cn(
+                            'flex h-8 w-11 shrink-0 items-center justify-center rounded-lg border bg-ink-deep text-sm font-display tabular-nums',
+                            leading === side ? 'border-ember-500 text-court-cream' : 'border-white/15 text-court-cream/70'
+                          )}
+                        >
+                          {liveScore}
+                        </div>
+                      )
+                    }
+                    return (
+                      <div key={setNo} className="flex h-8 w-8 shrink-0 items-center justify-center text-sm text-court-cream/60" aria-hidden="true">
+                        –
+                      </div>
+                    )
+                  })
+                ) : (
+                  <div
+                    className={cn(
+                      'flex h-8 w-11 shrink-0 items-center justify-center rounded-lg border bg-ink-deep text-sm font-display tabular-nums',
+                      leading === side ? 'border-ember-500 text-court-cream' : 'border-white/15 text-court-cream/70'
+                    )}
+                  >
+                    {liveScore}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Card>
   )
 }
 
-function TapZone({ label, value, onTap }: { label: string; value: number; onTap: () => void }) {
+function TapZone({
+  label,
+  value,
+  leading,
+  positionHint,
+  onTap,
+}: {
+  label: string
+  value: number
+  leading: boolean
+  positionHint: 'Left' | 'Right'
+  onTap: () => void
+}) {
   return (
     <button
       type="button"
@@ -98,11 +214,18 @@ function TapZone({ label, value, onTap }: { label: string; value: number; onTap:
       // min-w-0 is load-bearing here: without it, a flex child's default min-width:auto stops
       // the label below from truncating, which grows this whole button past its flex-1 share
       // and overflows the row instead of just ellipsizing the name.
-      className="flex h-32 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl border border-white/10 bg-ink-card shadow-md transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ink sm:h-40"
+      className={cn(
+        'relative flex h-32 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-2xl border bg-ink-card px-2 shadow-md transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-2 focus-visible:ring-offset-ink sm:h-36',
+        leading ? 'border-ember-500/70' : 'border-white/10'
+      )}
       aria-label={`Add a point for ${label}`}
     >
+      <span className="absolute left-3 top-2.5 text-[11px] font-semibold uppercase tracking-wide text-court-cream/60">
+        {positionHint}
+      </span>
+      <span className="absolute right-3 top-2.5 text-[11px] font-semibold text-ember-400">+1</span>
       <span className="text-5xl font-display tabular-nums text-court-cream sm:text-6xl">{value}</span>
-      <span className="w-full truncate px-2 text-center text-xs font-semibold uppercase tracking-wide text-court-cream/60">
+      <span className="w-full truncate px-1 text-center text-xs font-semibold text-court-cream/70">
         {label}
       </span>
     </button>
@@ -147,17 +270,53 @@ export function LiveScoringPage() {
   const tournamentId = routeTournamentId ?? scopedTournamentId ?? undefined
   const { data: match, isLoading, isError, error, refetch } = useLiveMatch(matchId)
   const { data: tournament } = useTournament(tournamentId)
-  const tapper = useLiveMatchTapper(matchId, match)
+  const tapper = useLiveMatchTapper(matchId, match, { cap: tournament?.scoring?.cap })
   useOutboxFlush()
   const online = useOnlineStatus()
   const offline = !online
   const isOrganiser = user?.role === 'ORGANISER'
+
+  // Operator-local court orientation (matches where players stand on court from the
+  // umpire's chair). Persisted per match in sessionStorage so refreshes keep the layout.
+  const swapStorageKey = matchId ? `courtside:tapper-swapped:${matchId}` : null
+  const [swapped, setSwapped] = useState<boolean>(() => {
+    if (!swapStorageKey) return false
+    try {
+      return sessionStorage.getItem(swapStorageKey) === '1'
+    } catch {
+      return false
+    }
+  })
+
+  useEffect(() => {
+    if (!swapStorageKey) return
+    try {
+      setSwapped(sessionStorage.getItem(swapStorageKey) === '1')
+    } catch {
+      setSwapped(false)
+    }
+  }, [swapStorageKey])
+
+  function toggleSwapped() {
+    setSwapped((prev) => {
+      const next = !prev
+      if (swapStorageKey) {
+        try {
+          sessionStorage.setItem(swapStorageKey, next ? '1' : '0')
+        } catch {
+          // Ignore storage errors (private browsing / full quota).
+        }
+      }
+      return next
+    })
+  }
 
   const completeGame = useCompleteLiveMatchGame(tournamentId ?? '')
   const walkover = useWalkoverLiveMatch(tournamentId ?? '')
   const noResult = useNoResultLiveMatch(tournamentId ?? '')
 
   const [endGameOpen, setEndGameOpen] = useState(false)
+  const [enterResultOpen, setEnterResultOpen] = useState(false)
   const [walkoverOpen, setWalkoverOpen] = useState(false)
   const [noResultOpen, setNoResultOpen] = useState(false)
   const [pendingWalkoverSide, setPendingWalkoverSide] = useState<1 | 2 | null>(null)
@@ -179,6 +338,21 @@ export function LiveScoringPage() {
   // Falls back to the plain query data for the one render that can land between `match`
   // becoming available and the tapper's own sync effect running -- never shows a blank tile.
   const tapState = tapper.state ?? { game_no: match.game_no, s1: match.s1, s2: match.s2, seq: match.seq }
+  const bestOf = tournament?.scoring?.best_of ?? 3
+  const multiSet = bestOf > 1
+  const activeSet = Math.min(bestOf, Math.max(tapState.game_no, match.games.length + 1))
+  const tournamentMatch = tournament?.matches.find((m) => m.id === match.id)
+  const playersById = new Map((tournament?.players ?? []).map((p) => [p.id, p]))
+  const side1Seed = tournamentMatch?.player1_id ?? match.side1
+  const side2Seed = tournamentMatch?.player2_id ?? match.side2
+
+  const leftSide = swapped
+    ? { side: 2 as const, name: match.side2, score: tapState.s2 }
+    : { side: 1 as const, name: match.side1, score: tapState.s1 }
+  const rightSide = swapped
+    ? { side: 1 as const, name: match.side1, score: tapState.s1 }
+    : { side: 2 as const, name: match.side2, score: tapState.s2 }
+  const leadingSide: 1 | 2 | null = tapState.s1 === tapState.s2 ? null : tapState.s1 > tapState.s2 ? 1 : 2
 
   const legality = tournament
     ? validateGameScore(tapState.s1, tapState.s2, tournament.scoring)
@@ -250,33 +424,79 @@ export function LiveScoringPage() {
         </div>
       </div>
 
-      <Card className="p-4 sm:p-5">
-        <div className="mb-3 flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-[.16em] text-court-cream/60">
-          <Swords className="size-3" aria-hidden="true" />
-          Game {tapState.game_no}
-        </div>
-        <div className="flex items-start justify-center gap-3 sm:gap-6">
-          <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
-            <InitialsAvatar name={match.side1} seed={`${match.id}-side1`} />
-            <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side1}</span>
-            <ScoreTile value={tapState.s1} active={inProgress} />
-          </div>
-          <span className="mt-9 shrink-0 text-sm font-bold text-court-cream/60">–</span>
-          <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
-            <InitialsAvatar name={match.side2} seed={`${match.id}-side2`} />
-            <span className="w-full truncate text-center text-sm font-semibold text-court-cream">{match.side2}</span>
-            <ScoreTile value={tapState.s2} active={inProgress} />
-          </div>
-        </div>
-      </Card>
-
-      <CompletedGamesRow games={match.games} />
+      <SetScoreboardCard
+        match={match}
+        s1={tapState.s1}
+        s2={tapState.s2}
+        side1Seed={side1Seed}
+        side2Seed={side2Seed}
+        activeSet={activeSet}
+        bestOf={bestOf}
+        inProgress={inProgress}
+      />
 
       {inProgress ? (
         <>
-          <div className="flex gap-3">
-            <TapZone label={match.side1} value={tapState.s1} onTap={() => tapper.tap(1)} />
-            <TapZone label={match.side2} value={tapState.s2} onTap={() => tapper.tap(2)} />
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-court-cream/60">
+                Tap card to add point
+              </span>
+              <button
+                type="button"
+                onClick={toggleSwapped}
+                aria-pressed={swapped}
+                className={cn(
+                  'inline-flex h-11 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.98]',
+                  swapped
+                    ? 'border-ember-500/50 bg-ember-500/15 text-ember-400'
+                    : 'border-white/15 bg-ink-card text-court-cream/70 hover:text-court-cream'
+                )}
+              >
+                <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+                Swap sides
+              </button>
+            </div>
+
+            <div className="flex gap-3">
+              <TapZone
+                label={leftSide.name}
+                value={leftSide.score}
+                leading={leadingSide === leftSide.side}
+                positionHint="Left"
+                onTap={() => tapper.tap(leftSide.side)}
+              />
+              <TapZone
+                label={rightSide.name}
+                value={rightSide.score}
+                leading={leadingSide === rightSide.side}
+                positionHint="Right"
+                onTap={() => tapper.tap(rightSide.side)}
+              />
+            </div>
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={leftSide.score === 0}
+                onClick={() => tapper.adjust(leftSide.side, -1)}
+                aria-label={`Subtract a point from ${leftSide.name}`}
+                className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-ink-card px-2 text-xs font-semibold text-court-cream/70 transition hover:border-white/25 hover:text-court-cream active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+              >
+                <Minus className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">1 pt · {leftSide.name}</span>
+              </button>
+              <button
+                type="button"
+                disabled={rightSide.score === 0}
+                onClick={() => tapper.adjust(rightSide.side, -1)}
+                aria-label={`Subtract a point from ${rightSide.name}`}
+                className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-ink-card px-2 text-xs font-semibold text-court-cream/70 transition hover:border-white/25 hover:text-court-cream active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+              >
+                <Minus className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">1 pt · {rightSide.name}</span>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -285,7 +505,7 @@ export function LiveScoringPage() {
               onOpenChange={setEndGameOpen}
               trigger={
                 <Button variant="primary" size="lg" className="w-full" disabled={!legality.ok || offline}>
-                  End game {tapState.s1}–{tapState.s2}
+                  End {multiSet ? `set ${tapState.game_no}` : 'game'} ({leftSide.score}–{rightSide.score})
                 </Button>
               }
               title="End this game?"
@@ -320,7 +540,17 @@ export function LiveScoringPage() {
             </p>
           )}
 
-          <div className="flex items-center justify-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            {tournament && tournamentMatch && (
+              <button
+                type="button"
+                disabled={offline}
+                className={SECONDARY_ACTION_CLASS}
+                onClick={() => setEnterResultOpen(true)}
+              >
+                Already played? <span className="underline underline-offset-2">Enter result</span>
+              </button>
+            )}
             <Dialog open={walkoverOpen} onOpenChange={setWalkoverOpen}>
               <DialogTrigger asChild>
                 <button type="button" disabled={offline} className={SECONDARY_ACTION_CLASS}>
@@ -383,6 +613,17 @@ export function LiveScoringPage() {
             )}
           </div>
         </div>
+      )}
+      {!isCompleted && tournament && tournamentMatch && (
+        <ScoreDialog
+          key={tournamentMatch.id}
+          tournamentId={tournament.id}
+          scoring={tournament.scoring}
+          match={tournamentMatch}
+          playersById={playersById}
+          open={enterResultOpen}
+          onOpenChange={setEnterResultOpen}
+        />
       )}
     </div>
   )

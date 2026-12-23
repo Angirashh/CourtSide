@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Check, Minus, Plus, Trophy, WifiOff } from 'lucide-react'
+import { Check, Plus, Trophy, WifiOff, X } from 'lucide-react'
+import { InitialsAvatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useOnlineStatus } from '@/hooks/use-online-status'
@@ -8,12 +9,35 @@ import { useCorrectScore, useSubmitScore } from '@/hooks/use-matches'
 import { useSubmitTeamGameScore } from '@/hooks/use-team-ties'
 import { extractErrorMessage } from '@/lib/api/client'
 import { cn, playerLabel } from '@/lib/utils'
-import type { Match, Player, TeamTieGame } from '@/types/api'
+import type { Match, Player, ScoringConfig, TeamTieGame } from '@/types/api'
 
-type SetScore = { p1: number; p2: number }
+type SetDraft = { p1: number | ''; p2: number | '' }
+
+const DEFAULT_SCORING: ScoringConfig = {
+  points_to_win: 21,
+  win_by: 2,
+  cap: 30,
+  best_of: 3,
+}
+
+function buildInitialSets(
+  bestOf: number,
+  existingScores?: { p1: number; p2: number }[] | null
+): SetDraft[] {
+  const initialCount = Math.max(1, Math.ceil(bestOf / 2))
+  if (existingScores && existingScores.length > 0) {
+    const prefilled: SetDraft[] = existingScores.slice(0, bestOf).map((s) => ({ p1: s.p1, p2: s.p2 }))
+    while (prefilled.length < initialCount) {
+      prefilled.push({ p1: '', p2: '' })
+    }
+    return prefilled
+  }
+  return Array.from({ length: initialCount }, () => ({ p1: '', p2: '' }))
+}
 
 export function ScoreDialog({
   tournamentId,
+  scoring,
   match,
   teamGame,
   teamNames,
@@ -27,6 +51,7 @@ export function ScoreDialog({
   correcting = false,
 }: {
   tournamentId: string
+  scoring?: ScoringConfig | null
   match?: Match
   teamGame?: TeamTieGame
   teamNames?: [string, string]
@@ -47,11 +72,19 @@ export function ScoreDialog({
       Swiss pairing. Match-only (not offered for team games). */
   correcting?: boolean
 }) {
+  const rules = scoring ?? DEFAULT_SCORING
+  const bestOf = Math.max(1, rules.best_of || 3)
+  const cap = Math.max(rules.cap || 30, rules.points_to_win || 21)
+
   const lockedWinnerId = correcting ? match?.winner_id ?? null : null
-  const [pickedWinnerId, setPickedWinnerId] = useState<string | null>(lockedWinnerId)
-  const [sets, setSets] = useState<SetScore[]>(
-    correcting && match?.scores?.length ? match.scores : [{ p1: 0, p2: 0 }]
-  )
+  const [sets, setSets] = useState<SetDraft[]>(() => buildInitialSets(bestOf, match?.scores))
+
+  useEffect(() => {
+    if (open) {
+      setSets(buildInitialSets(bestOf, match?.scores))
+    }
+  }, [open, bestOf, match?.id, match?.scores])
+
   const submit = useSubmitScore(tournamentId)
   const correct = useCorrectScore(tournamentId)
   const submitTeam = useSubmitTeamGameScore(tournamentId)
@@ -62,27 +95,38 @@ export function ScoreDialog({
   const p1Label = match ? playerLabel(match.player1_id, playersById) : teamNames?.[0] ?? 'Team 1'
   const p2Label = match ? playerLabel(match.player2_id, playersById) : teamNames?.[1] ?? 'Team 2'
 
-  const p1Sets = sets.filter((s) => s.p1 > s.p2).length
-  const p2Sets = sets.filter((s) => s.p2 > s.p1).length
-  // The scoreboard decides the winner; tapping a name only overrides it (e.g. a retirement).
-  // When correcting, the winner is locked to whatever's already recorded -- see lockedWinnerId.
-  const scoreWinnerId = p1Sets > p2Sets ? p1Id : p2Sets > p1Sets ? p2Id : null
-  const winnerId = lockedWinnerId ?? pickedWinnerId ?? scoreWinnerId
+  const hasIncompleteSet = sets.some((s) => s.p1 === '' || s.p2 === '' || (s.p1 === 0 && s.p2 === 0))
+  const hasTiedSet = sets.some((s) => s.p1 !== '' && s.p2 !== '' && s.p1 === s.p2)
 
-  function updateSet(idx: number, key: keyof SetScore, value: number) {
-    setPickedWinnerId(null)
-    setSets((prev) => prev.map((s, i) => (i === idx ? { ...s, [key]: Math.max(0, Math.min(99, value || 0)) } : s)))
+  const p1Sets = sets.filter((s) => s.p1 !== '' && s.p2 !== '' && s.p1 > s.p2).length
+  const p2Sets = sets.filter((s) => s.p1 !== '' && s.p2 !== '' && s.p2 > s.p1).length
+  const scoreWinnerId = p1Sets > p2Sets ? p1Id : p2Sets > p1Sets ? p2Id : null
+  const winnerMismatch = !!lockedWinnerId && !!scoreWinnerId && scoreWinnerId !== lockedWinnerId
+  const winnerId = lockedWinnerId ?? scoreWinnerId
+  const winnerName = winnerId === p1Id ? p1Label : winnerId === p2Id ? p2Label : null
+
+  const canSubmit = !hasIncompleteSet && !hasTiedSet && !!scoreWinnerId && !winnerMismatch
+
+  let statusHint: string | null = null
+  if (hasIncompleteSet) {
+    statusHint = 'Enter scores for every set, or remove unused sets.'
+  } else if (hasTiedSet) {
+    statusHint = "A set can't end in a tie."
+  } else if (!scoreWinnerId) {
+    statusHint = `Sets are tied ${p1Sets}–${p2Sets} — add another set to decide a winner.`
+  } else if (winnerMismatch && winnerName) {
+    statusHint = `Winner is locked to ${winnerName} — adjust the sets so ${winnerName} wins more sets.`
   }
 
-  function pickWinner(id: string | null) {
-    if (correcting) return
-    setPickedWinnerId(id)
-    // Pre-fill the winner's side of an untouched first set so the score can't start out backwards.
-    setSets((prev) =>
-      prev.length === 1 && prev[0].p1 === 0 && prev[0].p2 === 0
-        ? [id === p1Id ? { p1: 21, p2: 0 } : { p1: 0, p2: 21 }]
-        : prev
-    )
+  function updateSet(idx: number, key: keyof SetDraft, raw: string) {
+    if (raw === '') {
+      setSets((prev) => prev.map((s, i) => (i === idx ? { ...s, [key]: '' } : s)))
+      return
+    }
+    const parsed = Number(raw)
+    if (Number.isNaN(parsed)) return
+    const clamped = Math.max(0, Math.min(cap, Math.floor(parsed)))
+    setSets((prev) => prev.map((s, i) => (i === idx ? { ...s, [key]: clamped } : s)))
   }
 
   function handleSubmit() {
@@ -90,16 +134,16 @@ export function ScoreDialog({
       toast.error("You're offline — reconnect to submit this score.")
       return
     }
-    if (!winnerId) {
-      toast.error('Enter the score or tap the winner first.')
+    if (!canSubmit || !winnerId) {
+      toast.error(statusHint ?? 'Enter valid set scores first.')
       return
     }
-    const winnerSets = winnerId === p1Id ? p1Sets : p2Sets
-    const loserSets = winnerId === p1Id ? p2Sets : p1Sets
-    if (winnerSets <= loserSets) {
-      toast.error('These scores don’t match the selected winner. Check each set is entered under the right player.')
-      return
-    }
+
+    const payloadScores = sets.map((s) => ({
+      p1: s.p1 === '' ? 0 : s.p1,
+      p2: s.p2 === '' ? 0 : s.p2,
+    }))
+
     // Fire-and-forget: dismiss the card the instant the operator confirms, instead of making
     // them wait on the network round-trip. The mutation (and these onSuccess/onError callbacks)
     // keep running after this component unmounts -- they're owned by the query client, not by
@@ -108,23 +152,23 @@ export function ScoreDialog({
     onOpenChange(false)
 
     const callbacks = {
-        onSuccess: () => {
-          toast.success(correcting ? 'Score corrected.' : `${winnerId === p1Id ? p1Label : p2Label} wins.`)
-          onSubmitted?.()
-        },
-        // Longer duration than the default -- by the time this can fail, the operator has
-        // already moved on to the next court, so a normal 4s toast is easy to miss entirely.
-        onError: (err: unknown) => {
-          toast.error(extractErrorMessage(err), { duration: 8000 })
-          onSubmitError?.()
-        },
+      onSuccess: () => {
+        toast.success(correcting ? 'Score corrected.' : `${winnerName ?? 'Winner'} wins (${p1Sets}–${p2Sets}).`)
+        onSubmitted?.()
+      },
+      // Longer duration than the default -- by the time this can fail, the operator has
+      // already moved on to the next court, so a normal 4s toast is easy to miss entirely.
+      onError: (err: unknown) => {
+        toast.error(extractErrorMessage(err), { duration: 8000 })
+        onSubmitError?.()
+      },
     }
     if (teamGame) {
-      submitTeam.mutate({ gameId: teamGame.id, winnerTeamId: winnerId, scores: sets }, callbacks)
+      submitTeam.mutate({ gameId: teamGame.id, winnerTeamId: winnerId, scores: payloadScores }, callbacks)
     } else if (match && correcting) {
-      correct.mutate({ matchId: match.id, winnerId, scores: sets }, callbacks)
+      correct.mutate({ matchId: match.id, winnerId, scores: payloadScores }, callbacks)
     } else if (match) {
-      submit.mutate({ matchId: match.id, winnerId, scores: sets }, callbacks)
+      submit.mutate({ matchId: match.id, winnerId, scores: payloadScores }, callbacks)
     }
   }
 
@@ -132,54 +176,124 @@ export function ScoreDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent sheet>
         <DialogHeader>
-          <DialogTitle>{correcting ? 'Correct score' : 'Submit score'}</DialogTitle>
+          <DialogTitle>{correcting ? 'Correct match score' : 'Enter match result'}</DialogTitle>
           <DialogDescription>
             {correcting
-              ? `Fixing a mis-entered score. The winner stays ${winnerId === p1Id ? p1Label : p2Label} — only the set scores can change.`
-              : 'Enter each set, or just tap the winner.'}
+              ? `Winner stays ${winnerName ?? 'the recorded winner'}. Update the set scores below.`
+              : `Best of ${bestOf} · First to ${rules.points_to_win} (cap ${cap})`}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
-          <div className="space-y-3">
-            {sets.map((set, idx) => (
-              <div key={idx} className="rounded-xl border border-white/10 bg-white/5 p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-court-cream/60">Set {idx + 1}</span>
-                  {sets.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setSets((prev) => prev.filter((_, i) => i !== idx))}
-                      className="flex size-11 items-center justify-center rounded-full text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
-                      aria-label={`Remove set ${idx + 1}`}
-                    >
-                      <Minus className="size-4" aria-hidden="true" />
-                    </button>
+        <div className="space-y-4">
+          {/* Side-by-side matchup header with live sets-won tally so scores always align with the right player */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-ink-deep px-3 py-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <InitialsAvatar name={p1Label} seed={p1Id || p1Label} size="sm" variant="mono" />
+              <span className="min-w-0 truncate text-sm font-semibold text-court-cream">{p1Label}</span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 px-1 font-display text-lg tabular-nums">
+              <span className={cn(p1Sets > p2Sets ? 'text-ember-500' : 'text-court-cream/70')}>{p1Sets}</span>
+              <span className="text-xs text-court-cream/60">–</span>
+              <span className={cn(p2Sets > p1Sets ? 'text-ember-500' : 'text-court-cream/70')}>{p2Sets}</span>
+            </div>
+
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+              <span className="min-w-0 truncate text-right text-sm font-semibold text-court-cream">{p2Label}</span>
+              <InitialsAvatar name={p2Label} seed={p2Id || p2Label} size="sm" variant="mono" />
+            </div>
+          </div>
+
+          {/* Per-set score inputs */}
+          <div className="space-y-2">
+            {sets.map((set, idx) => {
+              const p1WonSet = set.p1 !== '' && set.p2 !== '' && set.p1 > set.p2
+              const p2WonSet = set.p1 !== '' && set.p2 !== '' && set.p2 > set.p1
+              return (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="w-7 shrink-0 text-xs font-bold uppercase tracking-wide text-court-cream/60">
+                    S{idx + 1}
+                  </span>
+
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={cap}
+                      placeholder="0"
+                      value={set.p1}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => updateSet(idx, 'p1', e.target.value)}
+                      aria-label={`Set ${idx + 1} score for ${p1Label}`}
+                      className={cn(
+                        'h-12 w-full min-w-0 rounded-xl border bg-ink-deep text-center font-display text-xl tabular-nums transition-colors focus-visible:border-ember-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40',
+                        p1WonSet ? 'border-ember-500 text-court-cream' : 'border-white/15 text-court-cream/70'
+                      )}
+                    />
+                    <span className="shrink-0 text-sm font-bold text-court-cream/60">–</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={cap}
+                      placeholder="0"
+                      value={set.p2}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => updateSet(idx, 'p2', e.target.value)}
+                      aria-label={`Set ${idx + 1} score for ${p2Label}`}
+                      className={cn(
+                        'h-12 w-full min-w-0 rounded-xl border bg-ink-deep text-center font-display text-xl tabular-nums transition-colors focus-visible:border-ember-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40',
+                        p2WonSet ? 'border-ember-500 text-court-cream' : 'border-white/15 text-court-cream/70'
+                      )}
+                    />
+                  </div>
+
+                  {bestOf > 1 && (
+                    sets.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setSets((prev) => prev.filter((_, i) => i !== idx))}
+                        className="flex size-11 shrink-0 items-center justify-center rounded-full text-court-cream/60 transition-colors hover:bg-danger-bg hover:text-danger active:bg-danger-bg active:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+                        aria-label={`Remove set ${idx + 1}`}
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <div className="size-11 shrink-0" aria-hidden="true" />
+                    )
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <ScoreStepper label={p1Label} value={set.p1} onChange={(v) => updateSet(idx, 'p1', v)} />
-                  <ScoreStepper label={p2Label} value={set.p2} onChange={(v) => updateSet(idx, 'p2', v)} />
-                </div>
-              </div>
-            ))}
-            {sets.length < 3 && (
-              <Button type="button" variant="outline" className="w-full" onClick={() => setSets((prev) => [...prev, { p1: 0, p2: 0 }])}>
+              )
+            })}
+
+            {sets.length < bestOf && (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                className="w-full"
+                onClick={() => setSets((prev) => [...prev, { p1: '', p2: '' }])}
+              >
                 <Plus className="size-4" />
-                Add set
+                Add set {sets.length + 1} (of {bestOf})
               </Button>
             )}
           </div>
 
-          <div className={cn(correcting && 'pointer-events-none opacity-60')}>
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-court-cream/60">
-              Winner{correcting && ' (locked)'}
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <WinnerOption label={p1Label} active={winnerId === p1Id} onClick={() => pickWinner(p1Id)} />
-              <WinnerOption label={p2Label} active={winnerId === p2Id} onClick={() => pickWinner(p2Id)} />
+          {/* Derived winner or inline validation hint */}
+          {canSubmit && winnerName ? (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-ember-500/35 bg-ember-500/10 px-3 py-2.5 text-sm font-semibold text-court-cream">
+              <Trophy className="size-4 shrink-0 text-ember-500" aria-hidden="true" />
+              <span className="truncate">
+                Winner: {winnerName} ({p1Sets}–{p2Sets})
+              </span>
             </div>
-          </div>
+          ) : (
+            statusHint && (
+              <p className="text-center text-xs font-medium text-court-cream/60">{statusHint}</p>
+            )
+          )}
         </div>
 
         {!online && (
@@ -189,7 +303,7 @@ export function ScoreDialog({
           </p>
         )}
 
-        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" size="lg" className="sm:text-sm" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -197,7 +311,7 @@ export function ScoreDialog({
             size="lg"
             className="sm:text-sm"
             loading={submit.isPending || submitTeam.isPending || correct.isPending}
-            disabled={!winnerId || !online}
+            disabled={!canSubmit || !online}
             onClick={handleSubmit}
           >
             <Check className="size-4" />
@@ -206,57 +320,5 @@ export function ScoreDialog({
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function ScoreStepper({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
-  return (
-    <div className="min-w-0">
-      <p className="mb-1.5 truncate text-center text-xs font-semibold text-court-cream/60">{label}</p>
-      <div className="flex items-stretch gap-1.5">
-        <button
-          type="button"
-          onClick={() => onChange(value - 1)}
-          className="flex h-12 w-11 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-ink-card text-court-cream/60 transition-colors hover:bg-white/10 active:scale-95 active:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
-          aria-label={`Decrease ${label}`}
-        >
-          <Minus className="size-4" aria-hidden="true" />
-        </button>
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          value={value}
-          onFocus={(e) => e.target.select()}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className="h-12 w-full min-w-0 rounded-lg border border-white/20 bg-ink-card text-center font-display text-2xl text-court-cream focus-visible:border-ember-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500/40"
-          aria-label={`${label} score`}
-        />
-        <button
-          type="button"
-          onClick={() => onChange(value + 1)}
-          className="flex h-12 w-11 shrink-0 items-center justify-center rounded-lg border border-white/20 bg-ink-card text-court-cream/60 transition-colors hover:bg-white/10 active:scale-95 active:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
-          aria-label={`Increase ${label}`}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function WinnerOption({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-3 text-center transition-[border-color,background-color,box-shadow,transform] hover:border-ember-400/60 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500 focus-visible:ring-offset-2 focus-visible:ring-offset-ink',
-        active ? 'border-ember-500 bg-ember-500/15 shadow-sm' : 'border-white/20'
-      )}
-    >
-      <Trophy className={cn('size-5', active ? 'text-ember-500' : 'text-court-cream/60')} aria-hidden="true" />
-      <span className={cn('max-w-full truncate text-sm font-bold', active ? 'text-court-cream' : 'text-court-cream/60')}>{label}</span>
-    </button>
   )
 }

@@ -5,11 +5,27 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import CurrentUser, ensure_tournament_access, get_db, require_operator_or_organiser
 from app.db import models
+from app.live import registry
+from app.live.recovery import build_match_state
 from app.schemas.match import MatchResponse, MatchScoreSubmission
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_match_result, mark_match_no_result, scores_to_games
 
 router = APIRouter(tags=["Matches"])
+
+
+def _resync_live_store(match: models.LiveMatch) -> None:
+    """Every mutation below writes straight to `LiveMatch` via this older one-shot API, but
+    `app/live/routes.py::get_live_match` prefers whatever's already in the in-memory
+    `registry.store` over the database (see `get_or_recover_match`'s docstring) -- if an
+    earlier GET cached this match while e.g. still SCHEDULED, that stale entry shadows this
+    commit forever, not just until some TTL. `start_live_match` already overwrites the cache
+    unconditionally for the same reason; this mirrors that for the sibling one-shot routes so
+    the live-scoring page doesn't keep showing pre-mutation state after an operator starts or
+    scores a match through this API instead of the point-by-point one."""
+    state = build_match_state(match, latest_point=None)
+    registry.store.upsert_match(state)
+    registry.store.mark_dirty(match.tournament_id, match.id)
 
 
 # =====================================================================
@@ -108,10 +124,20 @@ def start_match(
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
+    _resync_live_store(match)
     return match
 
 
-def _ensure_scores_favor_winner(payload: MatchScoreSubmission, match: models.LiveMatch) -> None:
+def _ensure_scores_favor_winner(
+    payload: MatchScoreSubmission,
+    match: models.LiveMatch,
+    best_of: int = 3,
+) -> None:
+    if len(payload.scores) > best_of:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot submit more than {best_of} set(s) for a best-of-{best_of} tournament.",
+        )
     p1_sets = sum(1 for s in payload.scores if s.p1 > s.p2)
     p2_sets = sum(1 for s in payload.scores if s.p2 > s.p1)
     winner_sets, loser_sets = (p1_sets, p2_sets) if payload.winner_id == match.player1_id else (p2_sets, p1_sets)
@@ -153,7 +179,8 @@ def submit_match_score(
             detail=f"Winner {payload.winner_id} is not one of the participants ({match.player1_id}, {match.player2_id})"
         )
 
-    _ensure_scores_favor_winner(payload, match)
+    best_of = (tournament.scoring or {}).get("best_of", 3)
+    _ensure_scores_favor_winner(payload, match, best_of=best_of)
 
     # Direct result entry is supported by the shared operator workspace, so record
     # the scorer when the match was not started through the start endpoint.
@@ -170,6 +197,7 @@ def submit_match_score(
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
+    _resync_live_store(match)
     return match
 
 
@@ -207,6 +235,7 @@ def mark_no_result(
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
+    _resync_live_store(match)
     return match
 
 
@@ -247,10 +276,12 @@ def correct_match_score(
             detail="The winner can't be changed here — only the recorded scores."
         )
 
-    _ensure_scores_favor_winner(payload, match)
+    best_of = (tournament.scoring or {}).get("best_of", 3)
+    _ensure_scores_favor_winner(payload, match, best_of=best_of)
 
     match.games = scores_to_games([score.model_dump() for score in payload.scores])
     notify_tournament_changed(db, match.tournament_id)
     db.commit()
     db.refresh(match)
+    _resync_live_store(match)
     return match

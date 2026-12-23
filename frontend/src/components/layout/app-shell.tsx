@@ -48,7 +48,7 @@ export function AppShell() {
                 className={({ isActive }) =>
                   cn(
                     'relative flex items-center gap-3 rounded-full px-3.5 py-2.5 text-sm font-semibold transition-colors',
-                    isActive ? 'text-ink' : 'text-cream-200/80 hover:bg-white/10 hover:text-cream-50'
+                    isActive ? 'text-court-cream' : 'text-cream-200/80 hover:bg-white/10 hover:text-cream-50'
                   )
                 }
               >
@@ -57,11 +57,11 @@ export function AppShell() {
                     {isActive && (
                       <motion.span
                         layoutId="organiser-sidebar-pill"
-                        className="absolute inset-0 rounded-full bg-ember-500 shadow-sm"
+                        className="nav-pill-glass absolute inset-0 rounded-full"
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                       />
                     )}
-                    <item.icon className="relative z-base size-6" />
+                    <item.icon className={cn('relative z-base size-6', isActive && 'text-ember-500')} />
                     <span className="relative z-base">{item.label}</span>
                   </>
                 )}
@@ -73,7 +73,7 @@ export function AppShell() {
       </div>
 
       {/* Mobile top bar */}
-      <header className="sticky top-0 z-nav flex items-center justify-between border-b border-white/10 bg-ink/90 px-4 py-3 backdrop-blur-md lg:hidden">
+      <header className="nav-glass sticky top-0 z-nav flex items-center justify-between border-b border-white/15 px-4 py-3 lg:hidden">
         <Brand compact />
         <div className="flex items-center gap-2">
           <HighContrastToggle />
@@ -99,7 +99,7 @@ export function AppShell() {
         <OfflineBanner />
         <nav
           aria-label="Main navigation"
-          className="flex items-center justify-around border-t border-white/10 bg-ink/95 py-2 backdrop-blur-md"
+          className="nav-glass flex items-center justify-around border-t border-white/15 py-2"
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
         >
           {organiserNav.map((item) => (
@@ -109,8 +109,8 @@ export function AppShell() {
               end={item.end}
               className={({ isActive }) =>
                 cn(
-                  'relative flex flex-col items-center gap-1 rounded-full px-5 py-1.5 text-[11px] font-semibold transition-colors',
-                  isActive ? 'text-ember-500' : 'text-court-cream/60'
+                  'relative flex w-22 flex-col items-center gap-1 rounded-full py-1.5 text-[11px] font-semibold transition-colors',
+                  isActive ? 'text-court-cream' : 'text-court-cream/60'
                 )
               }
             >
@@ -119,12 +119,12 @@ export function AppShell() {
                   {isActive && (
                     <motion.span
                       layoutId="organiser-bottom-nav-pill"
-                      className="absolute inset-0 rounded-full bg-ember-500/15"
+                      className="nav-pill-glass absolute inset-0 rounded-full"
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     />
                   )}
-                  <item.icon className="relative z-base size-5" />
-                  <span className="relative z-base">{item.label}</span>
+                  <item.icon className={cn('relative z-base size-5', isActive && 'text-ember-500')} />
+                  <span className="relative z-base whitespace-nowrap">{item.label}</span>
                 </>
               )}
             </NavLink>

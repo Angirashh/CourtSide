@@ -5,6 +5,7 @@ import type {
   EventFormat,
   RegistrationStatus,
   ScheduleGenerationResponse,
+  ScoringConfig,
   Tournament,
   TournamentCategory,
   TournamentDetail,
@@ -20,6 +21,7 @@ export interface CreateTournamentPayload {
   tournament_type: TournamentType
   event_formats?: Partial<Record<'singles' | 'doubles', EventFormat>>
   team_config?: TeamTieConfig
+  scoring?: ScoringConfig
   category: TournamentCategory
   match_duration_minutes: number
   rest_time_minutes: number

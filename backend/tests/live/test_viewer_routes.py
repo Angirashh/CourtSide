@@ -54,7 +54,9 @@ def test_build_snapshot_unknown_tournament_returns_none(db_session):
 def test_build_snapshot_empty_tournament(db_session):
     tournament = _tournament(db_session)
     snapshot = _build_snapshot(tournament.id, db_session)
-    assert snapshot == {"type": "snapshot", "version": 0, "matches": [], "courts": [], "standings": []}
+    assert snapshot == {
+        "type": "snapshot", "version": 0, "matches": [], "courts": [], "standings": [], "best_of": 3,
+    }
 
 
 def test_build_snapshot_includes_matches_and_courts(db_session):

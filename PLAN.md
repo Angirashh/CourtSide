@@ -3056,3 +3056,55 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     than anything above — everything so far has been purely additive. Want a checkpoint with
     the owner before deleting classes and writing a migration that drops tables, rather than
     rolling straight through.
+
+---
+
+# Side task: redesign the public "Live now" match card
+
+Unrelated to the architecture-rework tracking above — do not touch anything above this line
+for this task. Scope: visual/layout redesign of `LiveMatchCard`
+(`frontend/src/components/public/live-match-card.tsx`) per the user's design brief (2-row
+scoreboard, singles/doubles-aware name stacking, best-of-N set columns with set-win dots,
+leading-side highlight), reusing Courtside's existing design tokens.
+
+Scoping findings:
+- No serving-player/side tracking exists anywhere (`app/live/state.py`, the operator tapper
+  UI) — owner decided (2026-12-12) to skip it for now rather than build real serve tracking,
+  and just leave an optional `servingSide` prop on the component so it's a no-redesign wire-up
+  later.
+- `best_of` isn't in the live viewer payload today (`LiveTournamentSnapshot`) or in
+  `PublicTournamentDetail` — needs a one-field addition to `_build_snapshot`
+  (`backend/app/live/routes.py`) rather than a bigger schema change, since it's a static
+  per-tournament setting already on `Tournament.scoring` JSON.
+- Doubles detection: no `is_doubles` flag anywhere for the live viewer; `side1`/`side2` strings
+  are already `" / "`-joined pairs (`_side_label` in `app/live/recovery.py`) — splitting on
+  that separator is the only signal available and matches the backend's own convention.
+
+- [x] 1. Backend: add `"best_of"` to `_build_snapshot`'s returned dict (`app/live/routes.py`),
+  sourced from `tournament.scoring.get("best_of", 3)`. Update
+  `test_build_snapshot_empty_tournament` (`backend/tests/live/test_viewer_routes.py`) for the
+  new key.
+- [x] 2. Frontend types: add `best_of: number` to `LiveTournamentSnapshot`
+  (`frontend/src/lib/api/live-public.ts`).
+- [x] 3. Thread `bestOf` through the two call sites: `tournament-live-page.tsx` (both the
+  Overview "Live now" list and the `MyMatchesList` prop) and `my-matches-list.tsx`'s own prop
+  list down to its `LiveMatchCard` call.
+- [x] 4. Redesign `LiveMatchCard` itself: header (Live badge, court · Doubles · Set n, format
+  tag), 2-row scoreboard with doubles name stacking + set-win dots, per-set columns (plain text
+  for completed sets, elevated box for the live set) for best-of-N, single elevated box per
+  side for a 1-set match, leading-side highlight, optional unused `servingSide` hook. Drop the
+  now-superseded `CompletedGamesRow` pill row.
+  - Note: the design-check hook flagged the future-set placeholder "–" at `text-court-cream/30`
+    (below the /60 floor) right after writing the file; bumped it to `/60`.
+- [x] 5. Backend tests (`pytest tests/live` — 91 passed), frontend `npm run lint` (clean, only
+  pre-existing unrelated warnings), `npm run lint:design` (passed, baseline unchanged),
+  `npm run build` (clean). `/courtside-ui-review` done too — screenshotted 4 mock variants
+  (singles 1-set, singles best-of-3 mid-match, doubles best-of-3, a tied score) via a throwaway
+  Vite preview entry at 390px and 1024px against the already-running dev server, confirmed
+  leading-side highlight/set-win dots/truncation/sentence-case copy all look right, then
+  deleted the scratch preview files (never committed).
+
+**Notes**: done. One accepted edge case: best-of-7/9 (schema allows up to 9, though real
+badminton only ever uses 1 or 3) could make the per-set score columns wider than the card at
+390px -- handled with `overflow-x-auto` scoped to just the scoreboard block, not the whole
+page/card. Not worth more than that for an input range nothing in this app actually uses.

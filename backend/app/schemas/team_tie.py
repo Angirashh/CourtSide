@@ -14,4 +14,4 @@ class TeamLineupSubmission(BaseModel):
 
 class TeamGameScoreSubmission(BaseModel):
     winner_team_id: str
-    scores: List[GameScore] = Field(..., min_length=1, max_length=3)
+    scores: List[GameScore] = Field(..., min_length=1, max_length=9)

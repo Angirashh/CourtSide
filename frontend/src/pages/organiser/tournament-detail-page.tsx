@@ -73,7 +73,9 @@ export function TournamentDetailPage() {
   }
 
   const realPlayers = tournament.players.filter((p) => !p.is_placeholder)
-  const setupOnly = !!tournament.event_formats
+  // `event_formats` is also populated for a single chosen event (e.g. { singles: ... }) -- only a
+  // genuinely combined singles+doubles tournament is unsupported by this page's schedule/operate flow.
+  const setupOnly = Object.keys(tournament.event_formats ?? {}).length > 1
   const isTeamTournament = tournament.tournament_type === 'TEAM'
   const participantCount = isTeamTournament ? tournament.teams.length : realPlayers.length
   const teamGames = tournament.team_ties.flatMap((tie) => tie.games)

@@ -2,6 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## How to work on multi-step tasks
+- Before starting any non-trivial task, write a plan to PLAN.md as a checklist.
+- Do one step at a time. After finishing each step, tick it off in PLAN.md
+  and add a short note about what was done.
+- At the start of every session, check PLAN.md. If it has unchecked steps,
+  read the notes and continue from the first unchecked step. Don't redo finished steps.
+- If you stop mid-step, write in "Notes" exactly where you stopped.
+
 ## 1. What the app does
 
 **Courtside** is a racquet-sport (badminton-style, 21-point games) tournament management platform with three

@@ -23,11 +23,16 @@ function toTapperState(m: LiveMatchState): TapperState {
   return { game_no: m.game_no, s1: m.s1, s2: m.s2, seq: m.seq }
 }
 
-export function useLiveMatchTapper(matchId: string | undefined, match: LiveMatchState | undefined) {
+export function useLiveMatchTapper(
+  matchId: string | undefined,
+  match: LiveMatchState | undefined,
+  options?: { cap?: number }
+) {
   const [local, setLocal] = useState<TapperState | null>(match ? toTapperState(match) : null)
   const localRef = useRef(local)
   const sendingRef = useRef(false)
   const lastSentSeqRef = useRef(0)
+  const cap = options?.cap
 
   const setBoth = useCallback((next: TapperState) => {
     localRef.current = next
@@ -94,22 +99,28 @@ export function useLiveMatchTapper(matchId: string | undefined, match: LiveMatch
     trySendRef.current = trySend
   }, [trySend])
 
-  const tap = useCallback(
-    (side: 1 | 2) => {
+  const adjust = useCallback(
+    (side: 1 | 2, delta: 1 | -1) => {
       if (!matchId) return
       const base = localRef.current
       if (!base) return
+      const clamp = (v: number) => Math.max(0, cap !== undefined ? Math.min(cap, v) : v)
+      const nextS1 = side === 1 ? clamp(base.s1 + delta) : base.s1
+      const nextS2 = side === 2 ? clamp(base.s2 + delta) : base.s2
+      if (nextS1 === base.s1 && nextS2 === base.s2) return
       const next: TapperState = {
         game_no: base.game_no,
         seq: base.seq + 1,
-        s1: side === 1 ? base.s1 + 1 : base.s1,
-        s2: side === 2 ? base.s2 + 1 : base.s2,
+        s1: nextS1,
+        s2: nextS2,
       }
       setBoth(next)
       void putPending(matchId, { seq: next.seq, game_no: next.game_no, s1: next.s1, s2: next.s2 }).then(trySend)
     },
-    [matchId, setBoth, trySend]
+    [cap, matchId, setBoth, trySend]
   )
 
-  return { state: local, tap }
+  const tap = useCallback((side: 1 | 2) => adjust(side, 1), [adjust])
+
+  return { state: local, tap, adjust }
 }

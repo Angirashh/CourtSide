@@ -1,7 +1,8 @@
-import { Fragment, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Carousel, type CarouselHandle } from '@/components/ui/carousel'
 import { cn, compareByScheduledTime } from '@/lib/utils'
 import { FixtureMatchRow } from './fixture-match-row'
+import { RoundStepper } from './round-stepper'
 import type { Match, Player } from '@/types/api'
 
 export function SwissLadder({
@@ -32,12 +33,17 @@ export function SwissLadder({
   const carouselRef = useRef<CarouselHandle>(null)
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <RoundStepper
+        id="swiss-rounds-stepper"
+        ariaLabel="Swiss rounds"
         rounds={rounds}
         roundComplete={roundComplete}
         activeIndex={activeIndex}
-        onSelect={(i) => carouselRef.current?.goTo(i)}
+        onSelect={(i) => {
+          setActiveIndex(i)
+          carouselRef.current?.goTo(i)
+        }}
       />
       <Carousel
         ref={carouselRef}
@@ -45,14 +51,20 @@ export function SwissLadder({
         slideClassName="basis-full"
         hideDots
         onActiveChange={setActiveIndex}
-        renderControls={(controls) => <div className="flex justify-end">{controls}</div>}
+        renderControls={(controls) => <div className="hidden justify-end sm:mb-2 sm:flex">{controls}</div>}
       >
-        {rounds.map((round) => {
+        {rounds.map((round, roundIdx) => {
           const roundMatches = matches.filter((m) => m.round_num === round).sort(compareByScheduledTime)
           const priorCount = matches.filter((m) => m.round_num < round).length
           const matchNumberById = new Map(roundMatches.map((m, i) => [m.id, priorCount + i + 1]))
           return (
-            <div key={round} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div
+              key={round}
+              className={cn(
+                'grid gap-2 transition-opacity duration-300 sm:grid-cols-2 lg:grid-cols-3',
+                roundIdx === activeIndex ? 'opacity-100' : 'opacity-45'
+              )}
+            >
               {[...roundMatches]
                 .sort((a, b) => Number(a.is_completed) - Number(b.is_completed))
                 .map((match) => (
@@ -69,48 +81,6 @@ export function SwissLadder({
           )
         })}
       </Carousel>
-    </div>
-  )
-}
-
-// Round markers joined by a line, filled ember as each round finishes — a progress trail
-// through the rounds rather than the carousel's plain position dots.
-function RoundStepper({
-  rounds,
-  roundComplete,
-  activeIndex,
-  onSelect,
-}: {
-  rounds: number[]
-  roundComplete: boolean[]
-  activeIndex: number
-  onSelect: (index: number) => void
-}) {
-  return (
-    <div className="flex items-center py-1">
-      {rounds.map((round, i) => (
-        <Fragment key={round}>
-          <button
-            type="button"
-            onClick={() => onSelect(i)}
-            aria-label={`Go to round ${round}`}
-            aria-current={i === activeIndex}
-            className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-full border-2 text-[11px] font-bold transition-colors',
-              i === activeIndex
-                ? 'border-ember-500 bg-ember-500 text-ink'
-                : roundComplete[i]
-                  ? 'border-ember-500 bg-ember-500 text-ink'
-                  : 'border-white/25 bg-ink text-court-cream/60'
-            )}
-          >
-            {round}
-          </button>
-          {i < rounds.length - 1 && (
-            <div className={cn('h-0.5 flex-1', roundComplete[i] ? 'bg-ember-500' : 'bg-white/15')} />
-          )}
-        </Fragment>
-      ))}
     </div>
   )
 }

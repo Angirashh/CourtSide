@@ -181,3 +181,27 @@ export function finalPodium(matches: PodiumMatch[]): { first: string | null; sec
   const second = final.player1_id === final.winner_id ? final.player2_id : final.player1_id
   return { first: final.winner_id, second }
 }
+
+/** Resolves winning side (1 | 2 | null) from `winner_id`, falling back to set wins when `winner_id` is absent. */
+export function winnerSideFromMatch(match: {
+  is_completed: boolean
+  is_no_result?: boolean
+  winner_id: string | null
+  player1_id: string | null
+  player2_id: string | null
+  scores?: { p1: number; p2: number }[] | null
+}): 1 | 2 | null {
+  if (!match.is_completed || match.is_no_result) return null
+  if (match.winner_id && match.winner_id === match.player1_id) return 1
+  if (match.winner_id && match.player2_id && match.winner_id === match.player2_id) return 2
+  const scores = match.scores
+  if (!scores?.length) return null
+  let p1Sets = 0
+  let p2Sets = 0
+  for (const s of scores) {
+    if (s.p1 > s.p2) p1Sets += 1
+    else if (s.p2 > s.p1) p2Sets += 1
+  }
+  if (p1Sets === p2Sets) return null
+  return p1Sets > p2Sets ? 1 : 2
+}

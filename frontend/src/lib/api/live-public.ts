@@ -26,6 +26,9 @@ export interface LiveTournamentSnapshot {
   // Live, partial-tournament standings -- always empty today, see this field's own
   // backend-side docstring (`_build_snapshot` in `app/live/routes.py`); not yet built.
   standings: unknown[]
+  // Static per-tournament setting (`Tournament.scoring.best_of`), not per-match state -- only
+  // on the snapshot, never on a delta, since it can't change mid-tournament.
+  best_of: number
 }
 
 export interface LiveTournamentDelta {

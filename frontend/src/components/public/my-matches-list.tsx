@@ -22,12 +22,14 @@ export function MyMatchesList({
   courts,
   myPlayerId,
   liveMatchesById,
+  bestOf,
 }: {
   matches: Match[]
   playersById: Map<string, Player>
   courts: Court[]
   myPlayerId: string
   liveMatchesById: Map<string, LiveViewerMatch>
+  bestOf?: number
 }) {
   const courtsById = new Map(courts.map((c) => [c.id, c.name]))
   const myMatches = matches.filter((m) => m.player1_id === myPlayerId || m.player2_id === myPlayerId)
@@ -55,7 +57,7 @@ export function MyMatchesList({
       {orderedMatches.map((match) => {
         const live = liveMatchesById.get(match.id)
         return live ? (
-          <LiveMatchCard key={match.id} match={live} />
+          <LiveMatchCard key={match.id} match={live} bestOf={bestOf} />
         ) : (
           <FixtureMatchRow
             key={match.id}

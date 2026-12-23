@@ -76,7 +76,7 @@ function LoggedOutView() {
   return (
     <div className="py-6">
       <div className="mb-8 text-center">
-        <h1 className="font-display text-3xl tracking-tight text-court-cream">My profile</h1>
+        <h1 className="font-display text-3xl tracking-tight text-court-cream sm:text-4xl">My profile</h1>
         <p className="mt-1.5 text-sm text-court-cream/60">Sign in with Google to register for tournaments and track your fixtures.</p>
       </div>
 
@@ -203,7 +203,7 @@ function LoggedInView() {
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             {user && <InitialsAvatar name={user.name} seed={user.id} size="lg" />}
-            <h1 className="truncate font-display text-2xl tracking-tight text-court-cream">Hey, {user?.name}</h1>
+            <h1 className="truncate font-display text-2xl tracking-tight text-court-cream sm:text-3xl">Hey, {user?.name}</h1>
           </div>
           {heroActions}
         </div>

@@ -555,6 +555,10 @@ const addPlayerSchema = z.object({
 
 function AddPlayerDialog({ tournamentId, teamId, teamName }: { tournamentId: string; teamId?: string; teamName?: string }) {
   const [open, setOpen] = useState(false)
+  // Controlled, not `defaultValue` -- an uncontrolled Tabs never recreates its own TabsTrigger
+  // elements on switch (Root's internal state updates without AddPlayerDialog re-rendering), so the
+  // sliding active pill's DOM-read effect in ui/tabs.tsx never re-runs and gets stuck on the first tab.
+  const [tab, setTab] = useState<'new' | 'existing' | 'import'>('new')
   const register = useRegisterPlayer(tournamentId)
   const { register: bind, handleSubmit, reset, formState: { errors } } = useForm<
     z.input<typeof addPlayerSchema>,
@@ -586,19 +590,25 @@ function AddPlayerDialog({ tournamentId, teamId, teamName }: { tournamentId: str
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (next) setTab('new')
+      }}
+    >
       <DialogTrigger asChild>
         <Button size="sm" variant={teamId ? 'outline' : undefined}>
           <Plus className="size-3.5" />
           Add player
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent sheet>
         <DialogHeader>
           <DialogTitle>{teamName ? `Add a player to ${teamName}` : 'Add a player'}</DialogTitle>
           {teamName && <DialogDescription>This player will also be added to the tournament roster.</DialogDescription>}
         </DialogHeader>
-        <Tabs defaultValue="new">
+        <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)}>
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="new">New player</TabsTrigger>
             <TabsTrigger value="existing">Find existing</TabsTrigger>

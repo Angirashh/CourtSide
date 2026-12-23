@@ -4,7 +4,7 @@ import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Baby, Briefcase, Check, Clock, GraduationCap, Handshake, MapPin, Plus, Trash2, Trophy, GripVertical } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Baby, Briefcase, Check, Clock, GraduationCap, Handshake, MapPin, Plus, Target, Trash2, Trophy, GripVertical } from 'lucide-react'
 import { toast } from 'sonner'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -32,6 +32,10 @@ const schema = z.object({
   max_mixed_doubles_per_player: z.number().min(0).max(30),
   match_order: z.array(z.enum(['SINGLES', 'DOUBLES', 'MIXED_DOUBLES'])),
   completion_mode: z.enum(['MAJORITY', 'PLAY_ALL']),
+  points_to_win: z.coerce.number().min(1, 'Must be at least 1').max(99),
+  win_by: z.coerce.number().min(1, 'Must be at least 1').max(10),
+  cap: z.coerce.number().min(1).max(99),
+  best_of: z.coerce.number().min(1).max(9),
   category: z.enum(['CORPORATE', 'COLLEGE', 'JUNIOR', 'FRIENDLY']),
   venue: z.string().min(2, 'Add a venue'),
   venue_link: z.string().trim().url('Enter a valid URL (starting with https://)').optional().or(z.literal('')),
@@ -49,6 +53,9 @@ const schema = z.object({
     )
     .min(1, 'Add at least one court'),
 }).superRefine((values, ctx) => {
+  if (values.cap < values.points_to_win) {
+    ctx.addIssue({ code: 'custom', path: ['cap'], message: 'The cap can’t be lower than the points needed to win.' })
+  }
   if (values.tournament_type === 'TEAM') {
     if (values.singles_matches + values.doubles_matches + values.mixed_doubles_matches < 1) {
       ctx.addIssue({ code: 'custom', path: ['singles_matches'], message: 'Add at least one singles, doubles, or mixed doubles match.' })
@@ -69,7 +76,7 @@ const schema = z.object({
 type FormInput = z.input<typeof schema>
 type FormOutput = z.output<typeof schema>
 
-const steps = ['Format', 'Timing', 'Courts'] as const
+const steps = ['Format', 'Scoring', 'Timing', 'Courts'] as const
 
 export function CreateTournamentPage() {
   const navigate = useNavigate()
@@ -104,6 +111,10 @@ export function CreateTournamentPage() {
       max_mixed_doubles_per_player: 0,
       match_order: ['SINGLES', 'DOUBLES', 'SINGLES', 'DOUBLES', 'SINGLES'],
       completion_mode: 'MAJORITY',
+      points_to_win: 21,
+      win_by: 2,
+      cap: 30,
+      best_of: 3,
       category: 'CORPORATE',
       venue: '',
       venue_link: '',
@@ -157,6 +168,7 @@ export function CreateTournamentPage() {
   async function goNext() {
     const fieldsToValidate: (keyof FormInput)[][] = [
       ['name', 'format', 'category', 'venue', 'venue_link', 'tournament_date'],
+      ['points_to_win', 'win_by', 'cap', 'best_of'],
       ['match_duration_minutes', 'rest_time_minutes', 'shuttle_cost', 'shuttle_matches_per_unit'],
       ['courts'],
     ]
@@ -194,6 +206,12 @@ export function CreateTournamentPage() {
         format: primaryFormat,
         event_formats: eventFormats,
         team_config: teamConfig,
+        scoring: {
+          points_to_win: values.points_to_win,
+          win_by: values.win_by,
+          cap: values.cap,
+          best_of: values.best_of,
+        },
         category: values.category,
         venue: values.venue,
         venue_link: values.venue_link || undefined,
@@ -219,7 +237,7 @@ export function CreateTournamentPage() {
     <div className="mx-auto max-w-2xl space-y-7">
       <div>
         <h1 className="font-display text-2xl tracking-tight text-court-cream sm:text-3xl">Create a tournament</h1>
-        <p className="mt-1 text-sm text-court-cream/60">Three quick steps, then straight to your roster.</p>
+        <p className="mt-1 text-sm text-court-cream/60">Four quick steps, then straight to your roster.</p>
       </div>
 
       <Stepper current={step} />
@@ -443,6 +461,44 @@ export function CreateTournamentPage() {
               )}
 
               {step === 1 && (
+                <StepPanel key="scoring">
+                  <FieldGroup label="Points to win a game">
+                    <Input type="number" min={1} max={99} {...register('points_to_win')} />
+                    <FieldError>{errors.points_to_win?.message}</FieldError>
+                  </FieldGroup>
+                  <div className="grid gap-3.5 sm:grid-cols-2">
+                    <FieldGroup label="Win by">
+                      <Input type="number" min={1} max={10} {...register('win_by')} />
+                      <FieldError>{errors.win_by?.message}</FieldError>
+                    </FieldGroup>
+                    <FieldGroup label="Hard cap">
+                      <Input type="number" min={1} max={99} {...register('cap')} />
+                      <FieldError>{errors.cap?.message}</FieldError>
+                    </FieldGroup>
+                  </div>
+                  <p className="text-xs text-court-cream/60">
+                    A game is won at the points above, by at least the margin set, unless the score reaches the cap —
+                    then whoever's ahead wins outright.
+                  </p>
+
+                  <FieldGroup label="Games per match">
+                    <Tabs value={String(watch('best_of'))} onValueChange={(value) => setValue('best_of', Number(value), { shouldValidate: true })}>
+                      <TabsList className="grid w-full grid-cols-3">
+                        <TabsTrigger value="1">Best of 1</TabsTrigger>
+                        <TabsTrigger value="3">Best of 3</TabsTrigger>
+                        <TabsTrigger value="5">Best of 5</TabsTrigger>
+                      </TabsList>
+                    </Tabs>
+                  </FieldGroup>
+
+                  <p className="rounded-lg bg-white/10 px-3.5 py-3 text-xs leading-relaxed text-court-cream/60">
+                    Standard badminton is 21 points, win by 2, capped at 30, best of 3. Lower the points to win for a
+                    shorter format (e.g. 15 or 11), or adjust for a different sport.
+                  </p>
+                </StepPanel>
+              )}
+
+              {step === 2 && (
                 <StepPanel key="timing">
                   <FieldGroup label="Average minutes per match">
                     <Input type="number" min={10} {...register('match_duration_minutes')} />
@@ -474,7 +530,7 @@ export function CreateTournamentPage() {
                 </StepPanel>
               )}
 
-              {step === 2 && (
+              {step === 3 && (
                 <StepPanel key="courts">
                   <FieldGroup label="Courts available">
                     <div className="space-y-2.5">
@@ -548,7 +604,7 @@ export function CreateTournamentPage() {
 }
 
 function Stepper({ current }: { current: number }) {
-  const icons = [Trophy, Clock, MapPin]
+  const icons = [Trophy, Target, Clock, MapPin]
   return (
     <div className="flex items-center gap-2">
       {steps.map((label, i) => {

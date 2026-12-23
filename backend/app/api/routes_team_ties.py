@@ -309,6 +309,12 @@ def submit_team_game_score(
         raise HTTPException(status_code=400, detail="Start the game after the organiser locks the lineups.")
     if game.is_completed or payload.winner_team_id not in (tie.team1_id, tie.team2_id):
         raise HTTPException(status_code=400, detail="Choose a participating team and submit this game only once.")
+    best_of = (tie.tournament.scoring or {}).get("best_of", 3)
+    if len(payload.scores) > best_of:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot submit more than {best_of} set(s) for a best-of-{best_of} tournament.",
+        )
     p1_sets = sum(1 for score in payload.scores if score.p1 > score.p2)
     p2_sets = sum(1 for score in payload.scores if score.p2 > score.p1)
     winner_sets, loser_sets = (p1_sets, p2_sets) if payload.winner_team_id == tie.team1_id else (p2_sets, p1_sets)

@@ -167,3 +167,77 @@ def test_correct_score_rejects_no_result_match(client, db_session):
         headers=headers,
     )
     assert resp.status_code == 400, resp.text
+
+
+def test_submit_score_supports_best_of_five(client, db_session):
+    org = _organiser(db_session)
+    headers = {"Authorization": f"Bearer {_token(org)}"}
+    tournament = models.Tournament(
+        name="Bo5 Open", format=models.TournamentFormat.KNOCKOUT, status=models.TournamentStatus.IN_PROGRESS,
+        organiser_id=org.id,
+        scoring={"points_to_win": 11, "win_by": 2, "cap": 15, "best_of": 5},
+    )
+    db_session.add(tournament)
+    db_session.commit()
+    db_session.refresh(tournament)
+
+    p1 = _player(db_session, tournament.id, "P1")
+    p2 = _player(db_session, tournament.id, "P2")
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id,
+        stage=models.LiveMatchStage.KNOCKOUT, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id,
+        status=models.LiveMatchStatus.SCHEDULED,
+    )
+    db_session.add(match)
+    db_session.commit()
+
+    five_sets = [
+        {"p1": 11, "p2": 9},
+        {"p1": 8, "p2": 11},
+        {"p1": 11, "p2": 7},
+        {"p1": 9, "p2": 11},
+        {"p1": 11, "p2": 6},
+    ]
+    resp = client.post(
+        f"{API}/matches/{match.id}/score",
+        json={"winner_id": p1.id, "scores": five_sets},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["is_completed"] is True
+    assert body["winner_id"] == p1.id
+    assert body["scores"] == five_sets
+
+
+def test_submit_score_rejects_sets_exceeding_best_of(client, db_session):
+    org = _organiser(db_session)
+    headers = {"Authorization": f"Bearer {_token(org)}"}
+    tournament = models.Tournament(
+        name="Bo1 Open", format=models.TournamentFormat.ROUND_ROBIN, status=models.TournamentStatus.IN_PROGRESS,
+        organiser_id=org.id,
+        scoring={"points_to_win": 21, "win_by": 2, "cap": 30, "best_of": 1},
+    )
+    db_session.add(tournament)
+    db_session.commit()
+    db_session.refresh(tournament)
+
+    p1 = _player(db_session, tournament.id, "P1")
+    p2 = _player(db_session, tournament.id, "P2")
+    match = models.LiveMatch(
+        id=f"M_{uuid.uuid4().hex[:8]}", tournament_id=tournament.id,
+        stage=models.LiveMatchStage.ROUND_ROBIN, round_num=1,
+        side1_entry1_id=p1.id, side2_entry1_id=p2.id,
+        status=models.LiveMatchStatus.SCHEDULED,
+    )
+    db_session.add(match)
+    db_session.commit()
+
+    resp = client.post(
+        f"{API}/matches/{match.id}/score",
+        json={"winner_id": p1.id, "scores": [{"p1": 21, "p2": 15}, {"p1": 21, "p2": 18}]},
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "best-of-1" in resp.json()["detail"].lower()

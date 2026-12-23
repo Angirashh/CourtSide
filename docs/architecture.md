@@ -696,4 +696,4 @@ Until these files are served, the API endpoints that read the §4 tables serve t
 4. Doubles in INDIVIDUAL tournaments (schema supports it; fixture engine doesn't yet).
 5. ~~Frontend hosting~~: settled in `docs/DEPLOYMENT_AWS.md`.
 6. When to add Redis + a second server (suggested trigger: > 1 tournament live at once regularly with > 500 viewers each, or need for zero-downtime deploys).
-7. ~~Instance size/type~~: settled in `docs/DEPLOYMENT_AWS.md`.
+7. ~~Instance size/type~~: settled in `docs/DEPLOYMENT_AWS.md`. 
