@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.api.routes_tournaments import _build_swiss_template_matches, default_swiss_rounds
+from app.services.schedule_job.compute import _build_swiss_template_matches, default_swiss_rounds
 from app.db import models
 from app.services.fixture_engine.datatypes import Player as EnginePlayer
 from app.services.fixture_engine.fixture_engine import FixtureEngine

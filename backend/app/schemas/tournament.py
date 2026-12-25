@@ -340,3 +340,22 @@ class ScheduleGenerationResponse(BaseModel):
     savings: float
     court_bookings: Dict[str, CourtBookingWindow]
     scheduled_matches_count: int
+
+
+# =====================================================================
+# ASYNC SCHEDULE RUNS (docs/deployment_aws.md WI-2)
+# =====================================================================
+class ScheduleRunAccepted(BaseModel):
+    """Returned immediately by `POST /tournaments/{id}/generate-schedule` -- the computation
+    itself runs in the background; poll `GET .../schedule-runs/{run_id}` for the outcome."""
+    run_id: str
+    status: str
+
+
+class ScheduleRunStatusResponse(BaseModel):
+    run_id: str
+    status: str
+    error: Optional[str] = None
+    # Only set once status == "APPLIED" -- the same shape generate-schedule used to return
+    # synchronously, kept stable so the frontend's existing summary UI needs no changes.
+    summary: Optional[ScheduleGenerationResponse] = None

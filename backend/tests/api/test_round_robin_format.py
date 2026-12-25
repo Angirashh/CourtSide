@@ -48,10 +48,16 @@ def _add_player(client, headers, tournament_id, name):
 
 
 def _generate(client, tournament_id, headers, matches_per_player=None):
+    """POSTs generate-schedule (now async -- WI-2) and polls the resulting run to completion.
+    TestClient runs BackgroundTasks synchronously before .post() returns, so by the time the
+    GET fires the run is already in a terminal state; no actual waiting happens."""
     payload = {"start_time": "2026-01-01T09:00:00"}
     if matches_per_player is not None:
         payload["matches_per_player"] = matches_per_player
-    return client.post(f"{API}/tournaments/{tournament_id}/generate-schedule", json=payload, headers=headers)
+    resp = client.post(f"{API}/tournaments/{tournament_id}/generate-schedule", json=payload, headers=headers)
+    assert resp.status_code == 202, resp.text
+    run_id = resp.json()["run_id"]
+    return client.get(f"{API}/tournaments/{tournament_id}/schedule-runs/{run_id}", headers=headers).json()
 
 
 def test_generate_schedule_requires_matches_per_player(client, db_session):
@@ -60,9 +66,9 @@ def test_generate_schedule_requires_matches_per_player(client, db_session):
     for i in range(9):
         _add_player(client, headers, tournament.id, f"P{i}")
 
-    resp = _generate(client, tournament.id, headers)
-    assert resp.status_code == 400, resp.text
-    assert "matches each player should play" in resp.json()["detail"]
+    run = _generate(client, tournament.id, headers)
+    assert run["status"] == "FAILED", run
+    assert "matches each player should play" in run["error"]
 
 
 def test_generate_schedule_rejects_odd_total_quota(client, db_session):
@@ -71,9 +77,9 @@ def test_generate_schedule_rejects_odd_total_quota(client, db_session):
     for i in range(9):
         _add_player(client, headers, tournament.id, f"P{i}")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=3)
-    assert resp.status_code == 400, resp.text
-    assert "even number" in resp.json()["detail"]
+    run = _generate(client, tournament.id, headers, matches_per_player=3)
+    assert run["status"] == "FAILED", run
+    assert "even number" in run["error"]
 
 
 def test_generate_schedule_rejects_quota_exceeding_roster_size(client, db_session):
@@ -82,9 +88,9 @@ def test_generate_schedule_rejects_quota_exceeding_roster_size(client, db_sessio
     for i in range(4):
         _add_player(client, headers, tournament.id, f"P{i}")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=4)
-    assert resp.status_code == 400, resp.text
-    assert "isn't possible" in resp.json()["detail"]
+    run = _generate(client, tournament.id, headers, matches_per_player=4)
+    assert run["status"] == "FAILED", run
+    assert "isn't possible" in run["error"]
 
 
 def test_generate_schedule_produces_valid_quota_matches(client, db_session):
@@ -92,8 +98,8 @@ def test_generate_schedule_produces_valid_quota_matches(client, db_session):
     headers = {"Authorization": f"Bearer {_organiser_token(db_session)}"}
     players = [_add_player(client, headers, tournament.id, f"P{i}") for i in range(9)]
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=4)
-    assert resp.status_code == 200, resp.text
+    run = _generate(client, tournament.id, headers, matches_per_player=4)
+    assert run["status"] == "APPLIED", run
 
     get_resp = client.get(f"{API}/tournaments/{tournament.id}", headers=headers)
     assert get_resp.status_code == 200, get_resp.text

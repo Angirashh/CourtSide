@@ -9,11 +9,17 @@ import {
   type UpdateTournamentDetailsPayload,
   type TournamentTeamPayload,
 } from '@/lib/api/tournaments'
+import type { ScheduleRunStatus } from '@/types/api'
 
 export const tournamentKeys = {
   all: ['tournaments'] as const,
   detail: (id: string) => ['tournaments', id] as const,
+  scheduleRun: (tournamentId: string, runId: string) => ['tournaments', tournamentId, 'schedule-runs', runId] as const,
 }
+
+const SCHEDULE_RUN_POLL_MS = 2_000
+
+const TERMINAL_SCHEDULE_RUN_STATUSES: ScheduleRunStatus[] = ['APPLIED', 'FAILED', 'SUPERSEDED']
 
 export function useTournaments() {
   return useQuery({
@@ -76,10 +82,27 @@ export function useUpdateTournamentDetails(tournamentId: string) {
 }
 
 export function useGenerateSchedule(tournamentId: string) {
-  const qc = useQueryClient()
+  // No onSuccess invalidation here -- generating no longer means "done": it means "queued".
+  // useScheduleRun's own polling invalidates the tournament detail once the run actually
+  // reaches APPLIED (docs/deployment_aws.md WI-2).
   return useMutation({
     mutationFn: (payload: GenerateSchedulePayload) => tournamentsApi.generateSchedule(tournamentId, payload),
-    onSuccess: () => qc.invalidateQueries({ queryKey: tournamentKeys.detail(tournamentId) }),
+  })
+}
+
+export function useScheduleRun(tournamentId: string, runId: string | undefined) {
+  const qc = useQueryClient()
+  return useQuery({
+    queryKey: tournamentKeys.scheduleRun(tournamentId, runId ?? ''),
+    queryFn: async () => {
+      const run = await tournamentsApi.getScheduleRun(tournamentId, runId!)
+      if (TERMINAL_SCHEDULE_RUN_STATUSES.includes(run.status)) {
+        qc.invalidateQueries({ queryKey: tournamentKeys.detail(tournamentId) })
+      }
+      return run
+    },
+    enabled: !!runId,
+    refetchInterval: (query) => (query.state.data && TERMINAL_SCHEDULE_RUN_STATUSES.includes(query.state.data.status) ? false : SCHEDULE_RUN_POLL_MS),
   })
 }
 

@@ -61,7 +61,11 @@ def test_generate_schedule_honours_per_court_available_from(client, db_session):
         json={"start_time": "2026-01-01T13:00:00", "num_groups": 1},
         headers=headers,
     )
-    assert gen.status_code == 200, gen.text
+    assert gen.status_code == 202, gen.text
+    # TestClient runs BackgroundTasks synchronously before .post() returns, so the run is
+    # already APPLIED by the time this GET fires -- no actual waiting happens.
+    run = client.get(f"{API}/tournaments/{tid}/schedule-runs/{gen.json()['run_id']}", headers=headers).json()
+    assert run["status"] == "APPLIED", run
 
     detail = client.get(f"{API}/tournaments/{tid}", headers=headers).json()
     # scheduled_start_time is timestamptz now (Phase 2.0.3's LiveMatch) -- compare tz-aware.

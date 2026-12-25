@@ -30,6 +30,24 @@ class Settings(BaseSettings):
         description="Redis connection URL for Celery task queuing"
     )
 
+    # Asynchronous schedule generation (docs/deployment_aws.md WI-2/WI-3).
+    SCHEDULER_BACKEND: str = Field(
+        default="local",
+        description="How a ScheduleRun's computation is dispatched: 'local' runs it in a "
+                     "background task in this same process; 'lambda' (WI-3) invokes an AWS "
+                     "Lambda and waits for its signed callback instead."
+    )
+    SCHEDULER_CALLBACK_SECRET: str = Field(
+        default="dev-insecure-schedule-callback-secret-change-me",
+        description="HMAC-SHA256 key for the internal schedule-run result callback. MUST be "
+                     "overridden via env/.env in production."
+    )
+    SOLVER_MAX_SECONDS: float = Field(
+        default=10.0,
+        description="CP-SAT solver time limit for schedule generation. Higher in Lambda (WI-3), "
+                     "which has no request timeout to respect."
+    )
+
     # Auth
     JWT_SECRET_KEY: str = Field(
         default="dev-insecure-secret-change-me",

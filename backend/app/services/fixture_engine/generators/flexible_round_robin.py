@@ -1,6 +1,5 @@
 import random
 from typing import List, Optional
-from ortools.sat.python import cp_model
 from app.services.fixture_engine.datatypes import Match, MatchStage, Player
 from app.services.fixture_engine.generators.team_friendly import InfeasibleQuotaError
 
@@ -24,6 +23,9 @@ class FlexibleRoundRobinGenerator:
         each player exactly the match count they asked for — only *which* distinct opponents they
         draw varies, via a randomized linear objective rather than solver internals.
         """
+        # Imported lazily — see cp_sat_solver.py's identical comment.
+        from ortools.sat.python import cp_model
+
         model = cp_model.CpModel()
         pair_vars = {}
         for i, a in enumerate(players):

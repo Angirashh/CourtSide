@@ -385,6 +385,23 @@ export interface ScheduleGenerationResponse {
   scheduled_matches_count: number
 }
 
+// Schedule generation runs in the background (docs/deployment_aws.md WI-2) -- POST
+// generate-schedule returns this immediately, then GET schedule-runs/{run_id} is polled for
+// the outcome. ScheduleGenerationResponse above becomes that poll's terminal `summary`.
+export interface ScheduleRunAccepted {
+  run_id: string
+  status: string
+}
+
+export type ScheduleRunStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "APPLIED" | "SUPERSEDED"
+
+export interface ScheduleRunStatusResponse {
+  run_id: string
+  status: ScheduleRunStatus
+  error: string | null
+  summary: ScheduleGenerationResponse | null
+}
+
 export interface CoOrganiser {
   organiser_id: string
   name: string

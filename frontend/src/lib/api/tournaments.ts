@@ -4,7 +4,8 @@ import type {
   CourtRescheduleResponse,
   EventFormat,
   RegistrationStatus,
-  ScheduleGenerationResponse,
+  ScheduleRunAccepted,
+  ScheduleRunStatusResponse,
   ScoringConfig,
   Tournament,
   TournamentCategory,
@@ -90,9 +91,16 @@ export const tournamentsApi = {
   updateDetails: (id: string, payload: UpdateTournamentDetailsPayload) =>
     api.patch<Tournament>(`/tournaments/${id}`, payload).then((r) => r.data),
 
+  // Schedule generation runs in the background (docs/deployment_aws.md WI-2) -- this returns
+  // a run id immediately; poll getScheduleRun for the outcome.
   generateSchedule: (id: string, payload: GenerateSchedulePayload) =>
     api
-      .post<ScheduleGenerationResponse>(`/tournaments/${id}/generate-schedule`, payload)
+      .post<ScheduleRunAccepted>(`/tournaments/${id}/generate-schedule`, payload)
+      .then((r) => r.data),
+
+  getScheduleRun: (tournamentId: string, runId: string) =>
+    api
+      .get<ScheduleRunStatusResponse>(`/tournaments/${tournamentId}/schedule-runs/${runId}`)
       .then((r) => r.data),
 
   remove: (id: string) => api.delete(`/tournaments/${id}`).then((r) => r.data),

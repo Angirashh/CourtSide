@@ -55,7 +55,11 @@ def test_public_summary_shows_round_robin_champion_once_decided(client, db_sessi
         json={"start_time": "2026-01-01T09:00:00", "matches_per_player": 3},
         headers=headers,
     )
-    assert gen.status_code == 200, gen.text
+    assert gen.status_code == 202, gen.text
+    # TestClient runs BackgroundTasks synchronously before .post() returns, so the run is
+    # already APPLIED by the time this GET fires -- no actual waiting happens.
+    run = client.get(f"{API}/tournaments/{tournament.id}/schedule-runs/{gen.json()['run_id']}", headers=headers).json()
+    assert run["status"] == "APPLIED", run
 
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
@@ -90,7 +94,11 @@ def test_public_summary_round_robin_champion_none_until_all_matches_decided(clie
         json={"start_time": "2026-01-01T09:00:00", "matches_per_player": 3},
         headers=headers,
     )
-    assert gen.status_code == 200, gen.text
+    assert gen.status_code == 202, gen.text
+    # TestClient runs BackgroundTasks synchronously before .post() returns, so the run is
+    # already APPLIED by the time this GET fires -- no actual waiting happens.
+    run = client.get(f"{API}/tournaments/{tournament.id}/schedule-runs/{gen.json()['run_id']}", headers=headers).json()
+    assert run["status"] == "APPLIED", run
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 

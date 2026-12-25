@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { CalendarClock, RefreshCw, Wand2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input, Label } from '@/components/ui/input'
 import { BrandLoader } from '@/components/brand/brand-loader'
-import { useGenerateSchedule } from '@/hooks/use-tournaments'
+import { useGenerateSchedule, useScheduleRun } from '@/hooks/use-tournaments'
 import { extractErrorMessage } from '@/lib/api/client'
 import { formatCurrency, formatPlainDate } from '@/lib/utils'
 import type { TournamentFormat } from '@/types/api'
@@ -40,6 +40,31 @@ export function ScheduleDialog({
   const matchesPerPlayerInvalid = usesMatchesPerPlayer && (matchesPerPlayer === '' || matchesPerPlayer < 1)
   const generate = useGenerateSchedule(tournamentId)
 
+  // Schedule generation runs in the background (docs/deployment_aws.md WI-2) -- the mutation
+  // just queues it and returns a run id; this polls that run until it reaches a terminal
+  // status, which is what actually drives the dialog's pending state below.
+  const [runId, setRunId] = useState<string | undefined>(undefined)
+  const run = useScheduleRun(tournamentId, runId)
+  const isPending = generate.isPending || (run.data ? run.data.status === 'QUEUED' || run.data.status === 'RUNNING' || run.data.status === 'DONE' : !!runId)
+
+  useEffect(() => {
+    if (!run.data) return
+    if (run.data.status === 'APPLIED' && run.data.summary) {
+      const res = run.data.summary
+      const savingsNote = res.savings > 0 ? ` Saved ${formatCurrency(res.savings)} vs. flat booking.` : ''
+      const verb = isRegenerate ? 'Schedule regenerated' : 'Schedule generated'
+      toast.success(`${verb} — ${res.scheduled_matches_count} matches, ~${res.total_billable_hours}h, ${formatCurrency(res.total_estimated_cost)}.${savingsNote}`)
+      setOpen(false)
+      setRunId(undefined)
+    } else if (run.data.status === 'FAILED') {
+      toast.error(run.data.error ?? 'Scheduling failed.')
+      setRunId(undefined)
+    } else if (run.data.status === 'SUPERSEDED') {
+      setRunId(undefined)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run.data])
+
   function handleSubmit() {
     generate.mutate(
       {
@@ -52,12 +77,7 @@ export function ScheduleDialog({
         matches_per_player: usesMatchesPerPlayer && matchesPerPlayer !== '' ? matchesPerPlayer : undefined,
       },
       {
-        onSuccess: (res) => {
-          const savingsNote = res.savings > 0 ? ` Saved ${formatCurrency(res.savings)} vs. flat booking.` : ''
-          const verb = isRegenerate ? 'Schedule regenerated' : 'Schedule generated'
-          toast.success(`${verb} — ${res.scheduled_matches_count} matches, ~${res.total_billable_hours}h, ${formatCurrency(res.total_estimated_cost)}.${savingsNote}`)
-          setOpen(false)
-        },
+        onSuccess: (res) => setRunId(res.run_id),
         onError: (err) => toast.error(extractErrorMessage(err)),
       }
     )
@@ -68,7 +88,7 @@ export function ScheduleDialog({
   // onOpenChange) would just orphan the mutation with no visible result, so refuse to close
   // until it settles.
   function handleOpenChange(next: boolean) {
-    if (!next && generate.isPending) return
+    if (!next && isPending) return
     setOpen(next)
   }
 
@@ -90,7 +110,7 @@ export function ScheduleDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{isRegenerate ? 'Regenerate court schedule' : 'Generate court schedule'}</DialogTitle>
-          {!generate.isPending && (
+          {!isPending && (
             <DialogDescription>
               {isRegenerate
                 ? 'Rebuilds every fixture from the current roster — any withdrawn players are dropped and newly added ones are included. The existing schedule is replaced; this only works before the tournament has started.'
@@ -99,7 +119,7 @@ export function ScheduleDialog({
           )}
         </DialogHeader>
 
-        {generate.isPending ? (
+        {isPending ? (
           <div className="flex flex-col items-center gap-2 py-8">
             <BrandLoader label="Generating schedule…" />
             <p className="mt-1 text-center text-xs text-court-cream/60">
@@ -167,7 +187,7 @@ export function ScheduleDialog({
                 Cancel
               </Button>
               <Button
-                loading={generate.isPending}
+                loading={isPending}
                 disabled={!startTime || !date || roundsInvalid || matchesPerPlayerInvalid}
                 onClick={handleSubmit}
               >
