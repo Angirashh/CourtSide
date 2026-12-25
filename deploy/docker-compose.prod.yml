@@ -2,8 +2,6 @@
 # /opt/courtside (see deploy/scripts/bootstrap.sh) with:
 #   docker compose -f deploy/docker-compose.prod.yml up -d
 # Needs deploy/.env populated first (copy deploy/.env.example, fill in real values, chmod 600).
-#
-# A `backup` service is added here in WI-5 (S3 dumps) -- not part of this step.
 services:
   postgres:
     image: postgres:16-alpine
@@ -38,6 +36,22 @@ services:
         condition: service_healthy
     mem_limit: 450m
     restart: unless-stopped
+    volumes:
+      # Shared with `backup` below -- the API only ever touches the flag file here
+      # (app/services/backup_trigger.py), never talks to S3 or Postgres directly for this.
+      - backup_triggers:/triggers
+
+  backup:
+    build:
+      context: ./backup
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - backup_triggers:/triggers
+    restart: unless-stopped
 
   caddy:
     image: caddy:2-alpine
@@ -58,3 +72,4 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  backup_triggers:

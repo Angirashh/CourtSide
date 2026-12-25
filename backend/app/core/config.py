@@ -64,6 +64,18 @@ class Settings(BaseSettings):
         description="Region of the Lambda scheduler backend (WI-3)."
     )
 
+    # S3 backups (docs/deployment_aws.md WI-5) -- the `backup` compose service dumps the DB
+    # here hourly; the API only ever asks it to dump sooner, never touches S3 directly.
+    BACKUP_S3_BUCKET: str = Field(
+        default="", description="S3 bucket the `backup` compose service dumps to. Not used by the API itself."
+    )
+    BACKUP_TRIGGER_PATH: str = Field(
+        default="",
+        description="Flag file path, on a volume shared with the `backup` service, touched to "
+                     "request an immediate dump (see app/services/backup_trigger.py). Left "
+                     "blank, triggering is simply disabled -- safe default for local dev/tests."
+    )
+
     # Auth
     JWT_SECRET_KEY: str = Field(
         default="dev-insecure-secret-change-me",

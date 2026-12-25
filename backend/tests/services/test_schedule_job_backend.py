@@ -1,6 +1,6 @@
 """docs/deployment_aws.md WI-3: the 'lambda' SchedulerBackend dispatch path. The Lambda's own
 handler.py (backend/scheduler_lambda/) isn't exercised here -- that needs a container, see
-scheduler_lambda/README.md for the local Docker+RIE verification. This only covers the API
+deploy/aws/README.md section 7 for the local Docker+RIE verification. This only covers the API
 side: does dispatch_schedule_job actually call boto3 with the right event and record the
 invoke's request id, without a real AWS account.
 """

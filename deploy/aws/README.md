@@ -1,9 +1,10 @@
-# Scheduler Lambda — AWS setup (WI-3)
+# Courtside AWS setup (WI-3/WI-5)
 
-Exact CLI commands to stand up the scheduler Lambda (`backend/scheduler_lambda/`) by hand, per
-`docs/deployment_aws.md` WI-3. No Terraform/CDK on purpose — this is a single, small resource.
-Run these yourself; nothing here was run against a real AWS account (this session has no AWS
-CLI/credentials — see `PLAN.md`'s WI-3 notes). Replace `<ACCOUNT_ID>` throughout.
+Exact CLI commands to stand up the AWS-side pieces of the Lightsail deployment by hand, per
+`docs/deployment_aws.md`: the scheduler Lambda (WI-3, backend/scheduler_lambda/) and the S3
+backup bucket (WI-5, §8 below). No Terraform/CDK on purpose — these are a handful of small
+resources. Run these yourself; nothing here was run against a real AWS account (this session
+has no AWS CLI/credentials — see `PLAN.md`'s WI-3/WI-5 notes). Replace `<ACCOUNT_ID>` throughout.
 
 All commands assume region **ap-south-1** and that you already have `aws` configured
 (`aws configure` or an SSO profile) with permissions to create ECR repos, IAM roles, and Lambda
@@ -112,7 +113,33 @@ comment for the GitHub OIDC role this step still needs before that workflow can 
 
 ## 6. Switching the API server to the Lambda backend
 
-Once the function exists and responds (§7), set on the API server (WI-4's `deploy/.env`):
+The Lightsail instance can't use an EC2-style instance role (Lightsail doesn't support IAM
+instance profiles), so the server authenticates as a dedicated IAM user instead
+(`docs/deployment_aws.md` §4). Create it once:
+
+```bash
+aws iam create-user --user-name courtside-server
+aws iam create-access-key --user-name courtside-server
+# -> save the AccessKeyId/SecretAccessKey this prints into deploy/.env below. There's no way
+#    to retrieve the secret again later -- if it's lost, delete and recreate the access key.
+
+aws iam put-user-policy --user-name courtside-server --policy-name courtside-server-policy \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [
+      { "Effect": "Allow", "Action": "lambda:InvokeFunction",
+        "Resource": "arn:aws:lambda:ap-south-1:<ACCOUNT_ID>:function:courtside-scheduler" },
+      { "Effect": "Allow", "Action": "s3:PutObject",
+        "Resource": "arn:aws:s3:::courtside-backups-<suffix>/pg/*" }
+    ]
+  }'
+```
+
+Deliberately **no `s3:GetObject`/`ListBucket`/`DeleteObject`** — this user can write new backups
+but can't read or delete old ones, so a compromised API/backup container can't be used to
+exfiltrate or wipe backup history (see §8's restore runbook, which uses different credentials
+entirely). Once the function exists and responds (§7), set on the API server (WI-4's
+`deploy/.env`):
 
 ```
 SCHEDULER_BACKEND=lambda
@@ -120,12 +147,12 @@ SCHEDULER_LAMBDA_NAME=courtside-scheduler
 SCHEDULER_CALLBACK_URL=https://api.<domain>/api/v1/internal/schedule-runs/{run_id}/result
 SCHEDULER_CALLBACK_SECRET=<the same secret from §4>
 AWS_REGION=ap-south-1
-AWS_ACCESS_KEY_ID=...   # an IAM user/role with lambda:InvokeFunction on this one function
-AWS_SECRET_ACCESS_KEY=...
+AWS_ACCESS_KEY_ID=<courtside-server's AccessKeyId from above>
+AWS_SECRET_ACCESS_KEY=<courtside-server's SecretAccessKey from above>
+BACKUP_S3_BUCKET=courtside-backups-<suffix>
 ```
 
-The API server's own AWS credentials only need `lambda:InvokeFunction` on
-`arn:aws:lambda:ap-south-1:<ACCOUNT_ID>:function:courtside-scheduler` — nothing broader.
+(`BACKUP_S3_BUCKET` is also read by the `backup` compose service, not just the API — see §8.)
 
 ## 7. Testing it without a real AWS account at all
 
@@ -163,7 +190,104 @@ against it with `aws lambda invoke` instead of the local RIE endpoint, from any 
 right IAM permissions — log the duration and peak memory (CloudWatch Logs' `REPORT` line) in the
 PR description, per the doc's own acceptance note.
 
-## Restore test / disaster recovery
+## 8. S3 backup bucket (WI-5)
 
-Not applicable here — this Lambda holds no state of its own (WI-5 covers the database backup
-and restore runbook; this function is stateless and just gets rebuilt/redeployed from this repo).
+```bash
+BUCKET=courtside-backups-<suffix>   # must be globally unique across all of S3
+
+aws s3api create-bucket --bucket "$BUCKET" --region ap-south-1 \
+  --create-bucket-configuration LocationConstraint=ap-south-1
+
+aws s3api put-public-access-block --bucket "$BUCKET" --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+
+aws s3api put-bucket-versioning --bucket "$BUCKET" \
+  --versioning-configuration Status=Enabled
+
+aws s3api put-bucket-encryption --bucket "$BUCKET" --server-side-encryption-configuration '{
+  "Rules": [{ "ApplyServerSideEncryptionByDefault": { "SSEAlgorithm": "AES256" } }]
+}'
+
+aws s3api put-bucket-lifecycle-configuration --bucket "$BUCKET" --lifecycle-configuration '{
+  "Rules": [
+    { "ID": "expire-old-dumps", "Status": "Enabled", "Filter": { "Prefix": "pg/" },
+      "Expiration": { "Days": 30 } },
+    { "ID": "expire-noncurrent-versions", "Status": "Enabled", "Filter": { "Prefix": "" },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 7 } }
+  ]
+}'
+```
+
+Then create `courtside-server`'s S3 permission as part of §6's combined policy (already shown
+there) — this bucket has to exist first since that policy names it by ARN.
+
+Set `BACKUP_S3_BUCKET=courtside-backups-<suffix>` in `deploy/.env` (both the `api` and `backup`
+services read it — see §6 and `deploy/docker-compose.prod.yml`).
+
+### Restore credentials (deliberately separate from the server's)
+
+`deploy/scripts/restore.sh`/`restore-test.sh` need `s3:GetObject`/`ListBucket`, which
+`courtside-server` is intentionally never granted (§6). Either run them with the **owner's own**
+already-configured AWS CLI credentials, or create a narrower dedicated user:
+
+```bash
+aws iam create-user --user-name courtside-restore
+aws iam create-access-key --user-name courtside-restore
+aws iam put-user-policy --user-name courtside-restore --policy-name courtside-restore-policy \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [
+      { "Effect": "Allow", "Action": ["s3:GetObject", "s3:ListBucket"],
+        "Resource": [
+          "arn:aws:s3:::courtside-backups-<suffix>",
+          "arn:aws:s3:::courtside-backups-<suffix>/pg/*"
+        ] }
+    ]
+  }'
+```
+
+Export `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` for whichever identity you use (or
+`AWS_PROFILE`) in the shell before running either script — they deliberately never read AWS
+credentials out of `deploy/.env` (that file's are write-only, see §6).
+
+### Disaster-recovery runbook
+
+Target: **under 30 minutes, at most 1 hour of data lost** (the hourly dump cadence).
+
+1. Create a new Lightsail instance (same plan/region as the original, §WI-4).
+2. Run `deploy/scripts/bootstrap.sh` on it.
+3. Copy `deploy/.env` onto it (out of band — it's not in git).
+4. Export restore credentials (above), then from `/opt/courtside/deploy`: `./scripts/restore.sh
+   latest`.
+5. Move the static IP from the old instance to the new one (Lightsail console or `aws
+   lightsail attach-static-ip`).
+
+### Restore test (run monthly)
+
+```bash
+./scripts/restore-test.sh        # restores `latest` into a disposable container, not the real one
+./scripts/restore-test.sh pg/2026/01/15/1400.dump   # or a specific key
+```
+
+Prints row counts for `tournaments`/`players`/`entries`/`live_matches`/`matches_v2` (this
+repo's actual current table names — not `athletes`/`matches` as an earlier draft of
+`docs/deployment_aws.md` had it; a Phase 2/3 migration renamed/replaced those before this AWS
+work started). Always tears down its throwaway container and volume, success or failure. A
+human should glance at the counts and confirm they're in the right ballpark for the last known
+state, not just that the script exited zero.
+
+### Local verification without a real AWS account
+
+The S3-facing pieces (`backup.sh`, `restore.sh`, `restore-test.sh`) were verified this session
+against [Adobe's S3Mock](https://github.com/adobe/S3Mock) (`adobe/s3mock` on Docker Hub), a real
+S3-API-compatible server — stronger than syntax-checking alone, with no AWS account needed:
+
+```bash
+docker run -d --rm -p 9191:9090 -e initialBuckets=courtside-backups-test adobe/s3mock
+```
+
+Then set `AWS_ENDPOINT_URL=http://host.docker.internal:9191` (or `localhost:9191` outside
+Docker) before any `aws s3`/`aws s3api` call — `backup.sh`/`restore.sh`/`restore-test.sh` all
+honor it when set, and ignore it (talking to real S3) when it's unset, which is the production
+default. Dummy credentials (e.g. `AWS_ACCESS_KEY_ID=test`/`AWS_SECRET_ACCESS_KEY=test`) are
+enough for S3Mock.

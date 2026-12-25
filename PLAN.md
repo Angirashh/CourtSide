@@ -259,7 +259,10 @@ than silently reconciling it.
 - [x] WI-4 — Production server on Lightsail. `deploy/` compose+Caddy+postgres.conf stack +
   bootstrap script; removed Celery/Redis entirely; `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` made
   configurable. Verified locally (postgres+api, no caddy/real domain) -- not provisioned for real.
-- [ ] WI-5 — Backups to S3
+- [x] WI-5 — Backups to S3. `backup` compose service (hourly + on-trigger `pg_dump` -> S3),
+  `end_tournament` fires an immediate dump via a shared flag file, `restore.sh`/`restore-test.sh`
+  + disaster-recovery runbook in `deploy/aws/README.md`. Verified locally against a real
+  S3-API-compatible server (Adobe S3Mock) -- no real AWS account provisioned.
 - [ ] WI-6 — Frontend on Amplify Hosting
 - [ ] WI-7 — CI/CD (minus the "delete render.yaml after cutover" step — see owner decision above)
 - [ ] WI-8 — Monitoring and cost guardrails
@@ -3448,6 +3451,84 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     `BACKUP_S3_BUCKET` env var are deliberately not in this step; Amplify frontend hosting; rest
     of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in detail right before
     building it, same as always.
+
+- **2026-12-25, Phase 4 WI-5 done.** Added the `backup` compose service (hourly `pg_dump` -> S3,
+  plus an immediate dump on tournament close) and the restore/disaster-recovery tooling.
+  - **Same environment constraint as WI-3/WI-4** (no real AWS account) -- but this step's core
+    logic (`aws s3`/`aws s3api`) genuinely *can* be exercised locally, unlike WI-3/4's AWS-only
+    pieces. Verified against [Adobe's S3Mock](https://github.com/adobe/S3Mock) (`adobe/s3mock`),
+    a real S3-API-compatible server -- stronger than syntax-checking alone. (MinIO was tried
+    first; both `minio/minio` and `quay.io/minio/minio` refused to pull in this sandbox for an
+    unrelated registry-access reason -- S3Mock worked immediately.)
+  - **Doc staleness found and fixed**: the doc's restore-test row-count table names
+    (`tournaments`/`athletes`/`players`/`matches`) predate a Phase 2/3 migration (outside this
+    AWS work) that renamed `athletes`->`players` (global registry) and `players`->`entries`
+    (roster slot), and is retiring `matches` (`LegacyMatch`) in favour of
+    `live_matches`/`matches_v2` -- confirmed by reading `models.py`'s own docstrings on both.
+    `restore-test.sh` prints the real current tables instead:
+    `tournaments`/`players`/`entries`/`live_matches`/`matches_v2`.
+  - **A real security gap in the doc's own design, caught and fixed before it shipped**: the
+    doc's §4 says the server's IAM user (`courtside-server`) gets `s3:PutObject` only --
+    deliberately no `GetObject`/`ListBucket`/`DeleteObject`, so a compromised API/backup
+    container can't read or wipe backup history -- and that "the restore scripts run with the
+    owner's credentials... not the server's." The original plan for this step (written before
+    re-reading that section closely) would have had `restore.sh`/`restore-test.sh` source
+    `deploy/.env` for AWS credentials too, silently reusing `courtside-server`'s write-only keys
+    -- which would have just made every restore attempt fail with AccessDenied, or worse,
+    pushed toward widening that user's permissions to make restores "work," undoing the
+    intended isolation. Fixed properly: both scripts `unset AWS_ACCESS_KEY_ID
+    AWS_SECRET_ACCESS_KEY` right after sourcing `.env` (for `POSTGRES_*`/`BACKUP_S3_BUCKET`
+    only) and rely on whatever restore credentials are exported ambient in the shell -- the
+    owner's own AWS CLI config, or a new, narrower `courtside-restore` user
+    (`s3:GetObject`/`ListBucket` only). Also noticed WI-4 never actually wrote the
+    `aws iam create-user`/`create-access-key`/`put-user-policy` commands for `courtside-server`
+    itself (the doc named it, but the README only ever said "an IAM user/role" vaguely) --
+    added those to `deploy/aws/README.md` section 6 while already there for the S3 policy.
+  - **New**: `backend/app/services/backup_trigger.py` (`trigger_backup_now()` -- no-op unless
+    `BACKUP_TRIGGER_PATH` is set, touches a flag file, catches `OSError` so a failure never
+    raises); `end_tournament` (`routes_tournaments.py`) now takes `BackgroundTasks` and fires it
+    right before returning, after everything else has already committed -- never blocks the
+    response. New settings `BACKUP_S3_BUCKET`/`BACKUP_TRIGGER_PATH` (`config.py`, both default
+    `""` -- disabled for local dev/tests). New `deploy/backup/{Dockerfile,backup.sh}`
+    (`FROM postgres:16-alpine` + `apk add bash aws-cli` -- real AWS CLI v2, confirmed via
+    `aws --version` inside the built image); `backup.sh once|loop` -- `loop` is the container's
+    only process, a 30s poll checking the trigger file and the calendar hour, not real cron (a
+    deliberate simplification over the doc's "running cron" -- one mechanism instead of two,
+    easier to test, flagged rather than hidden). New `deploy/scripts/restore.sh` (into the real
+    running postgres) and `restore-test.sh` (into a disposable throwaway container, always torn
+    down). `deploy/docker-compose.prod.yml` gets the `backup` service plus a `backup_triggers`
+    named volume shared with `api`.
+  - **Real bug caught during local verification, not just a paper check**: `backup.sh`'s first
+    version ran `pg_dump -U "$POSTGRES_USER" ...` with no password supplied at all -- it forgot
+    `pg_dump`/`pg_restore` need `PGPASSWORD` (or a `.pgpass` file) for non-interactive auth;
+    `POSTGRES_PASSWORD` alone (already present via `env_file: .env`) isn't enough on its own.
+    Fixed with one line (`export PGPASSWORD="${POSTGRES_PASSWORD:-}"`) -- would otherwise have
+    hung/failed silently on a real box waiting on a password prompt that never comes.
+  - **Local verification, genuinely exercised, not just syntax-checked**: built the backup
+    image; ran `backup.sh once` against the WI-4 local Postgres+API stack (seeded one
+    tournament/player/entry row by hand) and S3Mock, and confirmed the dump object actually
+    landed (`aws s3 ls` showed real byte sizes); piped that exact object through
+    `pg_restore --clean --if-exists --no-owner` into a second disposable container and got back
+    matching row counts (`tournaments=1`, `players=1`, `entries=1`, `live_matches=0`,
+    `matches_v2=0`) -- proves the whole dump/restore pipeline, not just that each half runs
+    without erroring. Separately ran the `backup` container in real `loop` mode with a shared
+    Docker volume: it dumped once on startup (hourly check), then a second container touched
+    the trigger file and the loop picked it up and dumped again within the 30s poll window,
+    consuming (deleting) the file afterward -- confirmed via `docker logs` and a volume listing.
+    Also confirmed `trigger_backup_now()` itself, run in an isolated Python container against
+    the same shared volume, actually creates the flag file the backup loop is watching for --
+    the full API-touches-file -> backup-container-notices chain, not just each half in
+    isolation. `bash -n` on all three scripts. All scratch containers/volumes/images (S3Mock,
+    the backup image, throwaway postgres containers, the WI-4 stack) cleaned up afterward.
+  - Full backend suite: 278 passed (275 before, +3 new -- `trigger_backup_now`'s no-op/touch/
+    missing-parent-dir cases, `tests/services/test_backup_trigger.py` -- 0 removed). `pyflakes`
+    clean (same one pre-existing unrelated unused import). Also fixed a stale doc-comment in
+    `tests/services/test_schedule_job_backend.py` pointing at a `scheduler_lambda/README.md`
+    that was never created in WI-3 -- corrected to point at `deploy/aws/README.md` section 7,
+    where that content actually lives.
+  - **Not done yet**: WI-6 onward (Amplify frontend hosting; rest of CI/CD; monitoring/cost
+    guardrails; cutover runbook) -- scope each in detail right before building it, same as
+    always.
 
 ---
 

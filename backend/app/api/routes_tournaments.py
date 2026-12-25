@@ -25,6 +25,7 @@ from app.schemas.match import MatchResponse
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
 from app.services.read_models import rebuild_tournament_read_models
+from app.services.backup_trigger import trigger_backup_now
 from app.services.match_archive import archive_tournament_matches
 from app.services.match_lookup import current_individual_matches
 from app.services.team_competition import complete_team_tie, current_tie_games, finalize_team_athlete_career_stats, game_response_dict
@@ -538,6 +539,7 @@ def start_tournament(
 @router.post("/{tournament_id}/end", response_model=TournamentResponse)
 def end_tournament(
     tournament_id: str,
+    background_tasks: BackgroundTasks,
     current_user: CurrentUser = Depends(require_organiser),
     db: Session = Depends(get_db)
 ):
@@ -591,6 +593,9 @@ def end_tournament(
     notify_tournament_changed(db, tournament_id)
     db.commit()
     db.refresh(tournament)
+    # Pre-close dump (docs/deployment_aws.md WI-5) -- a flag write, not the dump itself, so
+    # this never blocks the response even if the backup side is slow or unavailable.
+    background_tasks.add_task(trigger_backup_now)
     return tournament
 
 
