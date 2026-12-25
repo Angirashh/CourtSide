@@ -277,8 +277,11 @@ than silently reconciling it.
   a new disk-usage background task warns to logs + Sentry at 80% full; the scheduler Lambda
   gets an optional Sentry DSN; `deploy/aws/README.md` §10 documents the AWS Budget and
   Lightsail alarms (pure AWS-side config, not runnable here).
-- [ ] WI-9 — Cutover runbook (keeps Render/Vercel/Supabase live afterward, not torn down — see
-  owner decision above)
+- [x] WI-9 — Cutover runbook. New `deploy/CUTOVER.md`; extended `restore.sh` to accept a local
+  dump file (not just an S3 key); new `compare-row-counts.sh` gate (source vs. the real
+  compose `postgres` service). Keeps Render/Vercel/Supabase live afterward, not torn down — see
+  owner decision above. **Phase 4 (AWS hosting move) is now fully scoped and implemented,
+  WI-1 through WI-9.**
 
 ## Phase 5 — Cost
 - [ ] `schedule_runs`, `court_bookings`, `tournament_expenses` tables
@@ -3697,6 +3700,61 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     what the comparison showed. Full backend suite: 285 passed (278 + 7 new), zero regressions.
   - **Not done yet**: WI-9 (cutover runbook) -- scope it in detail right before building it,
     same as always.
+
+- **2026-12-25, Phase 4 WI-9 done -- Phase 4 is now complete (WI-1 through WI-9).** Mostly a
+  runbook, not code, but reading it against what WI-1 through WI-8 actually built surfaced two
+  real gaps worth fixing rather than papering over in prose.
+  - **`restore.sh` (WI-5) only ever accepted an S3 key.** WI-9's own step 3 says "restore.sh
+    with the local file" -- the final pre-cutover Supabase dump never touches S3, so the
+    script genuinely couldn't do what the runbook needed. Extended it: the argument is now
+    captured and, if it's an existing local file, resolved to an absolute path *before* the
+    script's `cd` into `deploy/` (a relative path would otherwise be checked against the wrong
+    directory) -- then restores directly via `cat file | docker compose exec ... pg_restore`,
+    skipping the S3 machinery entirely. `latest`/an S3 key still work exactly as before.
+  - **No script compared row counts against a live source** -- `restore-test.sh` only ever
+    printed counts for its own throwaway target, never a source-vs-target diff. New
+    `compare-row-counts.sh`. Real topology constraint that shaped it: the compose stack's
+    `postgres` service publishes no port to the host at all (`docker-compose.prod.yml`'s own
+    comment says so), so there's no plain connection string for "the target" the way there is
+    for Supabase -- it takes one `SOURCE_URL` argument only, and reaches the target the same
+    way `restore.sh`/`restore-test.sh` already do (`docker compose exec`). The source side
+    needs no `psql` installed on the host either -- runs through a disposable
+    `postgres:16-alpine` container, `restore-test.sh`'s own established convention for one-off
+    operations. Exits non-zero on any mismatch -- a real gate, not just a printout.
+  - **New `deploy/CUTOVER.md`** -- a one-time operational runbook, deliberately a separate file
+    from `deploy/aws/README.md` (an ongoing AWS-setup reference) and from this PLAN.md (the
+    implementation log): six steps mirroring the doc's own structure, with the two scripts
+    above wired into step 3, and a concrete detail the doc's `$SUPABASE_SESSION_URL`
+    placeholder glossed over -- this app already has that exact value configured, today, as
+    `LISTEN_DATABASE_URL` in Render's environment (per `CLAUDE.md`'s own gotcha on the two
+    Supabase pooler ports), so there's nothing new to go looking for at cutover time.
+  - **Owner decision applied for the last time this phase**: step 6 keeps Render/Vercel/
+    Supabase indefinitely rather than the doc's original 2-week-then-delete, closing the doc's
+    own open question 4 and noting its acceptance-checklist line about deleting
+    `render.yaml`/`vercel.json` now simply never fires.
+  - **Genuinely verified the actual data-migration core end to end, not just read it** -- the
+    highest-risk part of this WI: started a disposable `postgres:16-alpine` container standing
+    in for "Supabase," ran real Alembic migrations against it to get the real schema (not a
+    hand-rolled stub), seeded `tournaments`/`players` rows. Dumped it with the runbook's exact
+    `docker run --rm postgres:16-alpine pg_dump -Fc --no-owner --no-acl ...` command. Brought
+    up the real `docker-compose.prod.yml` stack locally (same throwaway `.env` pattern as
+    WI-8's verification) and restored into it with the newly-extended
+    `restore.sh <local-file>` -- confirmed the data landed via a direct row count, not just a
+    "command exited 0". Ran `compare-row-counts.sh` against the stand-in and got a clean
+    all-tables match, exit 0. Then deliberately broke parity -- inserted one more row into the
+    stand-in after the dump (simulating the freeze not holding) -- and confirmed the script
+    reported `players 4 3 <-- MISMATCH` and exited 1, proving the gate actually gates. One
+    local-sandbox-only wrinkle, noted for whoever reads this later: reaching the stand-in's
+    host-published port from inside a fresh `docker run` container needed
+    `host.docker.internal`, not `localhost` -- irrelevant to the real runbook, where
+    `$SUPABASE_SESSION_URL` is a public hostname reachable from any container with internet
+    egress. Both compose stack and stand-in torn down afterward (`down -v` / `docker rm -f`),
+    throwaway `.env` and dump file deleted. `bash -n` on both scripts. Full backend suite: 285
+    passed, unchanged (no backend source changes this step).
+  - **Phase 4 (AWS hosting move) is done.** WI-1 through WI-9 are all implemented, verified as
+    far as a sandbox with no real AWS/Supabase account allows, and committed. What's left is
+    for the owner to actually run the AWS CLI commands in `deploy/aws/README.md` against a real
+    account, then follow `deploy/CUTOVER.md` once that's live.
 
 ---
 
