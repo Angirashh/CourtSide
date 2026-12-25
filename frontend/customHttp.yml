@@ -1,0 +1,14 @@
+# Amplify Hosting custom response headers (docs/deployment_aws.md WI-6), auto-detected at the
+# app root (frontend/, this app's appRoot per ../amplify.yml). index.html and the PWA service
+# worker (public/sw.js, built to dist/sw.js) must never be served stale -- a cached index.html
+# would keep pointing at deleted hashed asset filenames after a deploy, and a cached sw.js would
+# keep an old version's cache logic running indefinitely.
+customHeaders:
+  - pattern: 'index.html'
+    headers:
+      - key: 'Cache-Control'
+        value: 'no-cache'
+  - pattern: 'sw.js'
+    headers:
+      - key: 'Cache-Control'
+        value: 'no-cache'

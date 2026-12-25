@@ -1,10 +1,11 @@
-# Courtside AWS setup (WI-3/WI-5)
+# Courtside AWS setup (WI-3/WI-5/WI-6)
 
-Exact CLI commands to stand up the AWS-side pieces of the Lightsail deployment by hand, per
-`docs/deployment_aws.md`: the scheduler Lambda (WI-3, backend/scheduler_lambda/) and the S3
-backup bucket (WI-5, §8 below). No Terraform/CDK on purpose — these are a handful of small
-resources. Run these yourself; nothing here was run against a real AWS account (this session
-has no AWS CLI/credentials — see `PLAN.md`'s WI-3/WI-5 notes). Replace `<ACCOUNT_ID>` throughout.
+Exact CLI commands to stand up the AWS-side pieces of the deployment by hand, per
+`docs/deployment_aws.md`: the scheduler Lambda (WI-3, backend/scheduler_lambda/), the S3
+backup bucket (WI-5, §8), and Amplify Hosting for the frontend (WI-6, §9). No Terraform/CDK on
+purpose — these are a handful of small resources. Run these yourself; nothing here was run
+against a real AWS account (this session has no AWS CLI/credentials — see `PLAN.md`'s WI-3/
+WI-5/WI-6 notes). Replace `<ACCOUNT_ID>` throughout.
 
 All commands assume region **ap-south-1** and that you already have `aws` configured
 (`aws configure` or an SSO profile) with permissions to create ECR repos, IAM roles, and Lambda
@@ -291,3 +292,60 @@ Docker) before any `aws s3`/`aws s3api` call — `backup.sh`/`restore.sh`/`resto
 honor it when set, and ignore it (talking to real S3) when it's unset, which is the production
 default. Dummy credentials (e.g. `AWS_ACCESS_KEY_ID=test`/`AWS_SECRET_ACCESS_KEY=test`) are
 enough for S3Mock.
+
+## 9. Amplify Hosting for the frontend (WI-6)
+
+Run these from the **repository root** (paths below are relative to it):
+
+```bash
+aws amplify create-app --name courtside-frontend --repository https://github.com/Angirashh/tournament_organiser \
+  --access-token <a GitHub PAT with repo access, or connect via the console instead> \
+  --build-spec file://amplify.yml
+
+APP_ID=<the appId the above prints>
+aws amplify create-branch --app-id "$APP_ID" --branch-name main --enable-auto-build
+
+# VITE_GOOGLE_CLIENT_ID must match the backend's GOOGLE_CLIENT_ID (deploy/.env) exactly.
+aws amplify update-branch --app-id "$APP_ID" --branch-name main \
+  --environment-variables VITE_GOOGLE_CLIENT_ID=<same value as backend GOOGLE_CLIENT_ID>
+
+# Rewrites/redirects aren't read from the repo -- apply deploy/amplify/custom-rules.json
+# directly (fill in the real domain first, both occurrences of <your-domain>):
+aws amplify update-app --app-id "$APP_ID" --custom-rules file://deploy/amplify/custom-rules.json
+```
+
+`frontend/customHttp.yml` (no-cache on `index.html`/`sw.js`) and `amplify.yml` (the build spec)
+*are* auto-detected from the repo — nothing to apply manually for those two.
+
+**Manual steps, no CLI worth scripting for a one-off:**
+- Add the Amplify app's domain (and any custom domain later attached to it) to the Google OAuth
+  client's **Authorized JavaScript origins** (Google Cloud Console → APIs & Services →
+  Credentials) — without this, Google sign-in on the Amplify-hosted frontend fails outright.
+- Add the same domain to the backend's `CORS_ORIGINS` (`deploy/.env` on the Lightsail host) —
+  otherwise every API call from the Amplify-hosted frontend gets rejected by CORS.
+
+**`frontend/vercel.json` stays as-is, untouched** — the doc's own WI-6 step 6 ("keep it until
+cutover verified, then delete it") is dropped for the same reason WI-7's "delete render.yaml"
+and WI-9's teardown step already were (owner decision, `PLAN.md` Phase 4 heading): Render/
+Vercel/Supabase are a permanent fallback, not a 2-week one.
+
+### The one real open question: does Amplify's rewrite carry the SSE connection?
+
+Amplify Hosting's rewrite proxy is CloudFront-backed — a CDN, not a simple reverse proxy like
+Caddy (WI-4) — and CDN-fronted proxies are a well-known shaky fit for a long-lived streaming
+response in general. Whether *this* Amplify app actually buffers or cuts off the public live
+page's `EventSource` connection (`GET /api/v1/public/tournaments/{id}/events`) can only be
+observed against a real deployed app — there's no way to produce that signal locally, so this
+wasn't guessed at; it's a documented post-deploy check instead:
+
+1. Deploy as above with `VITE_SSE_ORIGIN` **unset** (the default — identical behaviour to
+   today's Vercel proxy, which already works).
+2. Open the Amplify-hosted public live page for a tournament with matches in progress, score a
+   point as the operator on another tab, and confirm the spectator view updates without a
+   manual refresh (it polls as a 45s backstop regardless, per `docs/API_REFERENCE.md`, so give it
+   a minute if nothing shows instantly before concluding push itself is broken, not just slow).
+3. If push genuinely isn't arriving: set `VITE_SSE_ORIGIN=https://api.<domain>` as an Amplify
+   environment variable (same `update-branch --environment-variables` command as above) and add
+   the Amplify domain to the backend's `CORS_ORIGINS` (already needed per the manual step
+   above) — this sends just that one connection straight to the API, bypassing Amplify's proxy
+   entirely. Every other request (REST calls, the initial page load) is unaffected either way.

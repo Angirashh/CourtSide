@@ -263,7 +263,11 @@ than silently reconciling it.
   `end_tournament` fires an immediate dump via a shared flag file, `restore.sh`/`restore-test.sh`
   + disaster-recovery runbook in `deploy/aws/README.md`. Verified locally against a real
   S3-API-compatible server (Adobe S3Mock) -- no real AWS account provisioned.
-- [ ] WI-6 — Frontend on Amplify Hosting
+- [x] WI-6 — Frontend on Amplify Hosting. `amplify.yml`, `frontend/customHttp.yml`,
+  `deploy/amplify/custom-rules.json`, and a `VITE_SSE_ORIGIN` escape hatch for the one
+  long-lived connection (public live-score SSE) in case Amplify's CDN-backed proxy can't carry
+  it -- documented as a post-deploy check, not asserted. `frontend/vercel.json` stays permanently
+  (owner decision), not deleted after cutover as the doc's own step 6 proposed.
 - [ ] WI-7 — CI/CD (minus the "delete render.yaml after cutover" step — see owner decision above)
 - [ ] WI-8 — Monitoring and cost guardrails
 - [ ] WI-9 — Cutover runbook (keeps Render/Vercel/Supabase live afterward, not torn down — see
@@ -3529,6 +3533,56 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - **Not done yet**: WI-6 onward (Amplify frontend hosting; rest of CI/CD; monitoring/cost
     guardrails; cutover runbook) -- scope each in detail right before building it, same as
     always.
+
+- **2026-12-25, Phase 4 WI-6 done.** Moved the frontend's hosting config to AWS Amplify, keeping
+  Vercel's current behaviour byte-for-byte unchanged unless/until something is actually proven
+  necessary to differ.
+  - **Same environment constraint as WI-3/4/5** (no real AWS account) -- no Amplify app was
+    actually created. Everything that doesn't need one got built and genuinely verified instead
+    of just written from the doc's text.
+  - **Owner decision applied consistently**: the doc's own WI-6 step 6 ("keep `vercel.json`
+    until cutover verified, then delete it") is the same kind of teardown step already dropped
+    for WI-7 (`render.yaml`) and WI-9 -- dropped here too, for the same reason (Render/Vercel/
+    Supabase are a permanent fallback, not a 2-week one). `frontend/vercel.json` untouched.
+  - **Real design decision, not just config-copying**: Amplify's rewrites/redirects are an
+    app-level setting (`aws amplify update-app --custom-rules`), not a file Amplify reads from
+    the repo the way `vercel.json` is for Vercel -- confirmed this before writing anything, so
+    `deploy/amplify/custom-rules.json` is documented as applied via a CLI command
+    (`deploy/aws/README.md` §9) rather than assumed to be auto-detected. Custom response headers
+    *are* genuinely auto-detected (`frontend/customHttp.yml`, Amplify's real convention) -- the
+    two mechanisms aren't parallel, and treating them as if they were would have silently
+    produced a no-op rewrites file sitting unused in the repo.
+  - **The SSE question answered with an escape hatch, not a guess**: Amplify Hosting's rewrite
+    proxy is CloudFront-backed, a well-documented shaky fit for long-lived streaming connections
+    in general, but asserting *this* app would definitely buffer/cut the public live page's
+    `EventSource` would have been guessing -- there's no way to produce that signal without a
+    real deployed app. Added one optional env var, `VITE_SSE_ORIGIN` (`use-public.ts`), read only
+    by `useLiveTournamentEvents`; unset (the default), the SSE URL is byte-identical to today's
+    relative path, so Vercel's current behaviour is provably unaffected. `deploy/aws/README.md`
+    §9 documents the real post-deploy check (watch the live page for a real score update) and
+    exactly how to flip the var if push genuinely doesn't arrive.
+  - **New**: `amplify.yml` (repo root, the doc's exact build spec); `frontend/customHttp.yml`
+    (no-cache on `index.html`/`sw.js`); `deploy/amplify/custom-rules.json` (the doc's own two
+    rules, copied rather than re-derived, verbatim from AWS's standard SPA template).
+  - **Genuinely verified, not just syntax-checked**: `amplify.yml`/`customHttp.yml` parse as
+    valid YAML, `custom-rules.json` as valid JSON (all three via a one-line Python parse).
+    **Tested the SPA-fallback regex for real** (Node's actual regex engine, not a hand-trace) —
+    side by side against `vercel.json`'s current pattern across 10 representative paths (root,
+    an app route, JS/PNG/woff2/ico/txt/webmanifest static assets) and got identical routing
+    decisions for every one once both were given a realistic leading-slash path (an initial
+    empty-string test case showed a difference, traced to the test input itself being
+    unrealistic -- Amplify always sees a leading `/`, Vercel's pattern just happens to also
+    match the empty string -- not a real behavioural gap once corrected). `cd frontend && npm
+    run build` succeeds with the `use-public.ts` change, `dist/sw.js` still generated correctly
+    by the PWA plugin; `npx oxlint src/hooks/use-public.ts` clean; the one `lint:design`
+    violation present (`landing-page.tsx`) is the same pre-existing unrelated uncommitted file
+    flagged in WI-2's and WI-4's notes, not touched here either. `VITE_SSE_ORIGIN`'s unset
+    behaviour (`${undefined ?? ''}` -> `''`) was confirmed by reading the logic and the
+    successful build/type-check, not a live dev-server click-through -- the string
+    interpolation is simple enough that this is a reasonable verification bar, not a shortcut.
+  - **No backend changes this step** -- nothing to run in `backend/tests`.
+  - **Not done yet**: WI-7 onward (rest of CI/CD; monitoring/cost guardrails; cutover runbook)
+    -- scope each in detail right before building it, same as always.
 
 ---
 
