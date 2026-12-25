@@ -268,7 +268,11 @@ than silently reconciling it.
   long-lived connection (public live-score SSE) in case Amplify's CDN-backed proxy can't carry
   it -- documented as a post-deploy check, not asserted. `frontend/vercel.json` stays permanently
   (owner decision), not deleted after cutover as the doc's own step 6 proposed.
-- [ ] WI-7 — CI/CD (minus the "delete render.yaml after cutover" step — see owner decision above)
+- [x] WI-7 — CI/CD. `ci.yml` gets the `app.main`-never-imports-`ortools` check and a new
+  `lambda-image` job (builds the Lambda image, no push, + runs the isolation test); new manual
+  `deploy-api.yml` (SSH + rebuild + poll real public `/health`) -- not runnable yet, no secrets.
+  (minus the "delete render.yaml after cutover" step and the doc's own vercel.json/deploy-to-
+  vercel teardown bullet — see owner decision above)
 - [ ] WI-8 — Monitoring and cost guardrails
 - [ ] WI-9 — Cutover runbook (keeps Render/Vercel/Supabase live afterward, not torn down — see
   owner decision above)
@@ -3583,6 +3587,50 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - **No backend changes this step** -- nothing to run in `backend/tests`.
   - **Not done yet**: WI-7 onward (rest of CI/CD; monitoring/cost guardrails; cutover runbook)
     -- scope each in detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-7 done.** Extended `ci.yml` with the two checks this phase has only
+  ever run by hand so far, and added the one deploy workflow that didn't exist yet
+  (`deploy-api.yml` -- the Lambda already had `deploy-scheduler.yml` since WI-3, and Amplify
+  auto-builds on push per WI-6, so neither needed anything new here).
+  - **Owner decision applied once more, for the last time this phase**: the doc's closing
+    bullet ("delete `render.yaml` and the `deploy-to-vercel` skill references, if the owner
+    agrees") was already conditional on an agreement that was never given -- dropped, same as
+    WI-6's `vercel.json` and WI-9's teardown step. Nothing deleted.
+  - **`ci.yml`**: the existing `backend` job gets one new step running the exact
+    `python -X importtime -c "import app.main" | grep -c ortools` check I've run by hand after
+    every prior WI in this phase -- it belongs in CI, not in my own habit of re-checking it
+    manually each time. New `lambda-image` job (independent of the existing two): sets up QEMU +
+    buildx (the real Lambda is arm64, cross-building from the amd64 GitHub runner needs it),
+    builds `backend/scheduler_lambda/Dockerfile` with `push: false` -- this is exactly the kind
+    of check that would have caught WI-3's numpy-wheel build failure automatically instead of by
+    hand -- then runs `tests/test_lambda_package_isolation.py` standalone (already covered by
+    the `backend` job's full suite too; doc wants it grouped with the image build as one
+    self-contained "is the Lambda shippable" concern, and the overlap costs nothing real).
+  - **New `.github/workflows/deploy-api.yml`**: `workflow_dispatch` only, header comment warns
+    never to run it during a live tournament (restarting `api` drops in-flight requests and any
+    open SSE connections). One SSH step (`appleboy/ssh-action`) does `git pull --ff-only &&
+    docker compose -f deploy/docker-compose.prod.yml up -d --build api`; a second step polls
+    `https://api.<LIGHTSAIL_API_DOMAIN>/health` for up to 60s **from the runner itself, not over
+    SSH** -- `api` publishes no port to the host at all (confirmed by reading
+    `deploy/docker-compose.prod.yml`: only `caddy` does), so the real public path through
+    Caddy/TLS is both the simplest check to write and the most meaningful one (it's what every
+    real client actually hits). Needs `LIGHTSAIL_HOST`/`LIGHTSAIL_USER`/`LIGHTSAIL_SSH_KEY`
+    secrets and a `LIGHTSAIL_API_DOMAIN` repo variable, none of which exist yet -- flagged in the
+    header comment exactly like `deploy-scheduler.yml` already flags its own missing
+    `AWS_DEPLOY_ROLE_ARN`.
+  - **Genuinely verified, not just read**: both new/changed workflow YAML files parse correctly
+    (one-line Python parse, same bar `deploy-scheduler.yml` got in WI-3). Ran the exact
+    `importtime`/`ortools` command the new CI step runs -- `0` references, confirming the check
+    is correctly written and currently passing, not just assumed to pass. Built the Lambda image
+    with the literal `docker buildx build --platform linux/arm64 -f
+    backend/scheduler_lambda/Dockerfile backend` command the new job runs (no push) -- succeeded
+    cleanly post-WI-3's `--only-binary=:all:` fix, confirming that fix still holds under a real
+    arm64 cross-build, not just the amd64 build I ran in WI-3. Ran
+    `pytest backend/tests/test_lambda_package_isolation.py` standalone -- 1 passed, matching
+    exactly what the new job does. Full backend suite: 278 passed, unchanged (no backend source
+    changes this step). Cleaned up the dangling buildx image afterward.
+  - **Not done yet**: WI-8 onward (monitoring/cost guardrails; cutover runbook) -- scope each in
+    detail right before building it, same as always.
 
 ---
 
