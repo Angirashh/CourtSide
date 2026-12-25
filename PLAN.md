@@ -273,7 +273,10 @@ than silently reconciling it.
   `deploy-api.yml` (SSH + rebuild + poll real public `/health`) -- not runnable yet, no secrets.
   (minus the "delete render.yaml after cutover" step and the doc's own vercel.json/deploy-to-
   vercel teardown bullet — see owner decision above)
-- [ ] WI-8 — Monitoring and cost guardrails
+- [x] WI-8 — Monitoring and cost guardrails. `/health` now checks DB connectivity;
+  a new disk-usage background task warns to logs + Sentry at 80% full; the scheduler Lambda
+  gets an optional Sentry DSN; `deploy/aws/README.md` §10 documents the AWS Budget and
+  Lightsail alarms (pure AWS-side config, not runnable here).
 - [ ] WI-9 — Cutover runbook (keeps Render/Vercel/Supabase live afterward, not torn down — see
   owner decision above)
 
@@ -3631,6 +3634,69 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     changes this step). Cleaned up the dangling buildx image afterward.
   - **Not done yet**: WI-8 onward (monitoring/cost guardrails; cutover runbook) -- scope each in
     detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-8 done.** Five small, mostly-unrelated guardrails from the doc.
+  Three are real code (buildable/testable here); two are pure AWS-side config (documented, not
+  runnable -- same bar as every AWS CLI command this phase).
+  - **Deviation from the doc, deliberate**: the doc puts the disk-usage warning in a cron line
+    inside the `backup` container. I put it in the **API container** instead, as a fourth
+    `asyncio` background task in `main.py`'s lifespan (alongside `run_listener`,
+    `run_delta_flush_loop`, `point_buffer.run_periodic_flush`) -- the `backup` container is
+    bare `postgres:16-alpine` + `aws-cli`, no Python, no Sentry SDK; reporting to Sentry from
+    there would mean hand-rolling Sentry's HTTP ingest protocol in bash with no real account to
+    verify it against, which is exactly the kind of unverifiable build this whole phase has
+    avoided. The API container already has a working, already-initialized `sentry_sdk`. The
+    doc's own wording ("a cron line... *or a separate tiny script*") already allows this. New
+    `app/services/disk_monitor.py`: `disk_usage_percent()` (stdlib `shutil.disk_usage`, no
+    subprocess) and `_check_once()` (pure function, testable without a real asyncio loop) --
+    warns to logs + `sentry_sdk.capture_message` at 80% full, with an hourly re-alert cooldown
+    (same dedup idea as WI-5's `backup.sh`) so a slow fill doesn't flood Sentry every 10-minute
+    poll.
+  - **`/health` now checks DB connectivity** (`main.py`): runs `SELECT 1` via the same
+    `app.api.dependencies.get_db` every other route uses; 503 + `{"status":"unhealthy",
+    "database":"error"}` on any DB exception, 200 + `{"status":"healthy","database":"ok"}`
+    otherwise. This is a real improvement, not just a doc-compliance checkbox: WI-7's
+    `deploy-api.yml` polls this exact endpoint with `curl -sf`, which already treats any
+    non-2xx as failure -- so a DB-down box will now correctly fail that deploy's health poll
+    instead of reporting healthy while unable to serve a single real request.
+  - **Optional Sentry in the Lambda handler** (`scheduler_lambda/handler.py` +
+    `requirements-lambda.txt`): module-level conditional init on `SENTRY_DSN`/
+    `SENTRY_ENVIRONMENT` env vars, same shape as `main.py`'s own; `capture_exception` added to
+    the handler's catch-all branch only (not the `ScheduleComputationError` branch, which is
+    already a normal, informative outcome reported back to the caller, not an operational
+    problem). `sentry-sdk` added to `requirements-lambda.txt` -- pure Python, no native
+    extensions, confirmed it doesn't disturb WI-3's arm64-wheel constraint (see verification).
+  - **AWS Budgets + Lightsail alarms** -- `deploy/aws/README.md` §10, plus two new JSON files
+    (`deploy/aws/budget.json`, `budget-notifications.json`: a $15/month COST budget with four
+    notifications -- ACTUAL at 50/80/100%, FORECASTED at 100% -- each with an `<owner-email>`
+    placeholder subscriber, never a real email committed) and the two `aws lightsail put-alarm`
+    commands (CPU > 80% for 10 min via 2×300s datapoints; status-check-failed on 1 datapoint),
+    plus `aws lightsail create-contact-method` first since alarms need a confirmed contact.
+    Also noted in README §4 that `SENTRY_DSN`/`SENTRY_ENVIRONMENT` can optionally be added to
+    the Lambda's `--environment` Variables map. `SENTRY_ENVIRONMENT=production` itself needed no
+    change -- already set in `.env.example` since WI-4.
+  - **Genuinely verified, not just read**: `disk_usage_percent("/")` against the real machine
+    returned a real, plausible value (not mocked). Full `test_disk_monitor.py` (5 tests) and
+    `test_health.py` (2 tests) pass, including the cooldown-doesn't-realert and
+    DB-exception-returns-503 cases via monkeypatching/dependency override. Rebuilt the Lambda
+    image with the exact `docker buildx build --platform linux/arm64 -f
+    backend/scheduler_lambda/Dockerfile backend` command WI-7's CI job runs -- `sentry-sdk`
+    installed cleanly from a wheel, arm64 build still succeeds. Re-ran
+    `test_lambda_package_isolation.py` standalone -- still 1 passed (handler.py isn't touched
+    by that test, but confirms no regression). Validated both new JSON files with
+    `python3 -m json.tool`. Brought up the real WI-4 compose stack locally (`docker compose -f
+    deploy/docker-compose.prod.yml up -d --build api`) and confirmed `/health` returns the new
+    `{"status":"healthy","database":"ok"}` shape against a real Postgres container, then tore
+    it down (`down -v`) and deleted the throwaway `deploy/.env` used for the test. Also compared
+    `df /` on the host against `docker compose exec api df /` as planned -- **honest caveat**:
+    this machine is a Mac, so Docker Desktop runs containers inside its own Linux VM with a
+    virtual disk, not literally the Mac's own filesystem; the two numbers happened to be close
+    but that's an artifact of Docker Desktop's VM sizing, not proof of the overlay2-shares-the-
+    host-disk claim, which only actually holds on a real Linux host (Lightsail) where
+    `/var/lib/docker` lives on the same partition as `/`. Flagging this rather than overstating
+    what the comparison showed. Full backend suite: 285 passed (278 + 7 new), zero regressions.
+  - **Not done yet**: WI-9 (cutover runbook) -- scope it in detail right before building it,
+    same as always.
 
 ---
 

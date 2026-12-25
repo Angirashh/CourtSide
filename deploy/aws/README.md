@@ -1,11 +1,11 @@
-# Courtside AWS setup (WI-3/WI-5/WI-6)
+# Courtside AWS setup (WI-3/WI-5/WI-6/WI-8)
 
 Exact CLI commands to stand up the AWS-side pieces of the deployment by hand, per
 `docs/deployment_aws.md`: the scheduler Lambda (WI-3, backend/scheduler_lambda/), the S3
-backup bucket (WI-5, §8), and Amplify Hosting for the frontend (WI-6, §9). No Terraform/CDK on
-purpose — these are a handful of small resources. Run these yourself; nothing here was run
-against a real AWS account (this session has no AWS CLI/credentials — see `PLAN.md`'s WI-3/
-WI-5/WI-6 notes). Replace `<ACCOUNT_ID>` throughout.
+backup bucket (WI-5, §8), Amplify Hosting for the frontend (WI-6, §9), and cost/monitoring
+guardrails (WI-8, §10). No Terraform/CDK on purpose — these are a handful of small resources.
+Run these yourself; nothing here was run against a real AWS account (this session has no AWS
+CLI/credentials — see `PLAN.md`'s WI-3/WI-5/WI-6/WI-8 notes). Replace `<ACCOUNT_ID>` throughout.
 
 All commands assume region **ap-south-1** and that you already have `aws` configured
 (`aws configure` or an SSO profile) with permissions to create ECR repos, IAM roles, and Lambda
@@ -99,6 +99,11 @@ aws lambda put-function-event-invoke-config \
 
 `SCHEDULER_CALLBACK_SECRET` here **must** equal the API server's own `SCHEDULER_CALLBACK_SECRET`
 env var (WI-4's `deploy/.env`) — it's the shared HMAC key `routes_internal.py` verifies against.
+
+Optionally add `,SENTRY_DSN=<dsn>` to the `--environment` Variables map above (WI-8,
+`backend/scheduler_lambda/handler.py`) to report unexpected handler crashes to Sentry too.
+Left out entirely, Sentry stays off in the Lambda — same default-off behaviour as the main API
+server's own `SENTRY_DSN` (`deploy/.env.example`).
 
 ## 5. Updating the function later (after a new image is pushed)
 
@@ -349,3 +354,65 @@ wasn't guessed at; it's a documented post-deploy check instead:
    the Amplify domain to the backend's `CORS_ORIGINS` (already needed per the manual step
    above) — this sends just that one connection straight to the API, bypassing Amplify's proxy
    entirely. Every other request (REST calls, the initial page load) is unaffected either way.
+
+## 10. Monitoring and cost guardrails (WI-8)
+
+Code-side pieces (disk-usage warnings, `/health` DB check, optional Lambda Sentry) are in
+`backend/app/services/disk_monitor.py`, `backend/app/main.py`, and
+`backend/scheduler_lambda/handler.py` respectively — nothing to run here for those. What's
+left is pure AWS-side config: a cost budget and two Lightsail alarms.
+
+### Budget ($15/month, email alerts)
+
+```bash
+# Fill in <owner-email> in deploy/aws/budget-notifications.json first.
+aws budgets create-budget \
+  --account-id "$ACCOUNT_ID" \
+  --budget file://deploy/aws/budget.json \
+  --notifications-with-subscribers file://deploy/aws/budget-notifications.json
+```
+
+Four notifications: actual spend crossing 50%, 80% and 100% of the $15 limit, plus forecasted
+spend crossing 100% (an early warning before the month even ends).
+
+### Lightsail alarms (CPU and status check)
+
+Alarms need a confirmed contact method first — this sends a one-time confirmation email that
+has to be clicked before any alarm can actually notify it:
+
+```bash
+aws lightsail create-contact-method --protocol Email --contact-endpoint <owner-email>
+```
+
+```bash
+# CPU > 80% sustained for 10 minutes (2 datapoints at a 300s/5min period).
+aws lightsail put-alarm \
+  --alarm-name courtside-api-cpu-high \
+  --monitored-resource-name courtside-api \
+  --metric-name CPUUtilization \
+  --comparison-operator GreaterThanThreshold \
+  --threshold 80 \
+  --period 300 \
+  --evaluation-periods 2 \
+  --datapoints-to-alarm 2 \
+  --notification-enabled \
+  --notification-trigger-states ALARM \
+  --contact-protocols Email
+
+# Instance status check failed -- one bad datapoint is enough to page.
+aws lightsail put-alarm \
+  --alarm-name courtside-api-status-check-failed \
+  --monitored-resource-name courtside-api \
+  --metric-name StatusCheckFailed \
+  --comparison-operator GreaterThanThreshold \
+  --threshold 0 \
+  --period 300 \
+  --evaluation-periods 1 \
+  --datapoints-to-alarm 1 \
+  --notification-enabled \
+  --notification-trigger-states ALARM \
+  --contact-protocols Email
+```
+
+`courtside-api` above is whatever you actually named the Lightsail instance in WI-4 — swap it
+in if it was named differently.

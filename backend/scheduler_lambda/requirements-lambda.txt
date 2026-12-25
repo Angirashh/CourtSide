@@ -2,3 +2,4 @@ ortools
 networkx
 pydantic
 httpx
+sentry-sdk

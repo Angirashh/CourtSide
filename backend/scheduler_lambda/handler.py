@@ -13,11 +13,20 @@ import os
 import time
 
 import httpx
+import sentry_sdk
 
 from app.services.schedule_job.compute import compute_schedule
 from app.services.schedule_job.errors import ScheduleComputationError
 from app.services.schedule_job.inputs import ScheduleJobInput
 from app.services.schedule_job.outputs import ScheduleJobResult
+
+# Optional (docs/deployment_aws.md WI-8) -- blank/unset SENTRY_DSN leaves every sentry_sdk call
+# below a documented no-op, same default-off behaviour as the main API server (app/main.py).
+if os.environ.get("SENTRY_DSN"):
+    sentry_sdk.init(
+        dsn=os.environ["SENTRY_DSN"],
+        environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+    )
 
 # Every field ScheduleJobResult requires with no default, zeroed out for the "nothing was
 # computed" error case.
@@ -56,6 +65,10 @@ def handler(event, context):
     except ScheduleComputationError as e:
         result = ScheduleJobResult(status="ERROR", error=e.detail, **_EMPTY_RESULT_FIELDS)
     except Exception as e:  # noqa: BLE001 -- any computation failure becomes a reported ERROR, not a dead invocation
+        # Unlike ScheduleComputationError above, this branch means something actually broke
+        # (not a normal "couldn't schedule this" outcome) -- worth a Sentry report (WI-8), on
+        # top of the ERROR result already reported back to the caller.
+        sentry_sdk.capture_exception(e)
         result = ScheduleJobResult(status="ERROR", error=str(e), **_EMPTY_RESULT_FIELDS)
 
     _post_result(callback_url, result)
