@@ -256,7 +256,9 @@ than silently reconciling it.
 - [x] WI-3 — Lambda scheduler package. `backend/scheduler_lambda/` (handler + Dockerfile), the
   `"lambda"` backend branch wired to `boto3`, `deploy/aws/README.md` with exact CLI commands,
   `.github/workflows/deploy-scheduler.yml` (not runnable yet -- needs the owner's AWS OIDC role).
-- [ ] WI-4 — Production server on Lightsail
+- [x] WI-4 — Production server on Lightsail. `deploy/` compose+Caddy+postgres.conf stack +
+  bootstrap script; removed Celery/Redis entirely; `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` made
+  configurable. Verified locally (postgres+api, no caddy/real domain) -- not provisioned for real.
 - [ ] WI-5 — Backups to S3
 - [ ] WI-6 — Frontend on Amplify Hosting
 - [ ] WI-7 — CI/CD (minus the "delete render.yaml after cutover" step — see owner decision above)
@@ -3379,6 +3381,73 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - **Not done yet**: WI-4 onward (Lightsail production server; S3 backups; Amplify frontend
     hosting; the rest of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in
     detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-4 done.** Built the Lightsail host stack (compose + Caddy + tuned
+  Postgres) and removed Celery/Redis from the codebase entirely.
+  - **Environment constraint** (same as WI-3): no real Lightsail/Ubuntu box, domain, or AWS
+    account in this session -- the instance, DNS, and TLS cert issuance couldn't be exercised.
+    Everything else was built and verified locally; `bootstrap.sh` is only syntax-checked
+    (`bash -n`), not run against a real host.
+  - **Three deliberate deviations from the doc's literal text, flagged up front in the plan**:
+    (1) the prod `api` service keeps `backend/Dockerfile`'s own default `CMD` (`alembic upgrade
+    head && uvicorn ...`) instead of the doc's bare `command: uvicorn ...` override, which would
+    have silently skipped migrations on every deploy; (2) `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`
+    *code-level defaults* stay at the pre-existing hardcoded values (10/20), not the doc's
+    "default 5" -- Render is still live production (owner decision: kept as permanent fallback),
+    so shrinking the global default would have silently changed its pool behaviour today; the
+    1GB-box tuning (5/5) is set only in Lightsail's own `deploy/.env.example`; (3) the doc's
+    `SCHEDULER_CALLBACK_URL` example (`.../api/internal/...`) is wrong -- `routes_internal.py`
+    is mounted under `API_V1_STR` (`/api/v1`), confirmed by reading both files, so the real path
+    is `/api/v1/internal/schedule-runs/{run_id}/result`; `deploy/.env.example` uses the corrected
+    path with a comment explaining why.
+  - **New**: `deploy/scripts/bootstrap.sh` (idempotent: swapfile, Docker Engine+compose plugin,
+    unattended-upgrades, `/opt/courtside` git checkout, `deploy/.env` scaffolding);
+    `deploy/docker-compose.prod.yml` (`postgres`/`api`/`caddy` only -- `backup` is WI-5, noted in
+    a comment, not built here); `deploy/Caddyfile` (`flush_interval -1`, needed so the SSE live-
+    push stream isn't buffered by the reverse proxy); `deploy/postgres.conf` (the doc's exact
+    1GB-box tuning); `deploy/.env.example`.
+  - `backend/app/core/config.py`: added `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` settings (defaults
+    10/20, see deviation #2 above); removed the `CELERY_BROKER_URL` setting.
+    `backend/app/db/session.py`'s Postgres branch now reads both instead of hardcoding them.
+  - **Celery/Redis removed**: deleted `backend/app/worker/` (`celery_app.py`,
+    `tasks_scheduling.py` -- confirmed via `grep` beforehand that nothing outside those two files
+    and `config.py` referenced either); dropped `celery`/`redis` from `requirements.txt`; dropped
+    the `CELERY_BROKER_URL` block from `backend/.env.example`. Rewrote `backend/docker-compose.yml`
+    (local dev only) to drop the `redis`/`celery_worker` services and add a local
+    `postgres:16-alpine` service instead (named volume, healthcheck) -- `web` now points
+    `DATABASE_URL` at it rather than the stale SQLite default; also dropped the obsolete
+    top-level `version:` compose key while rewriting the file.
+  - **`CLAUDE.md`**: corrected 5 Celery/Redis mentions (one more than the 4 originally spotted --
+    the required-env-vars list at what's now line 99 also named `CELERY_BROKER_URL`), replacing
+    them with accurate descriptions of `schedule_job/`'s local/Lambda dispatch and the new
+    Lightsail env vars; added `schedule_job/`/`scheduler_lambda/` to the folder-structure tree in
+    place of the deleted `worker/` line. Left the rest of `CLAUDE.md`'s pre-existing staleness
+    (e.g. "SQLite for local dev/tests", "no Alembic" under `db/migrations.py`, both predating
+    Phase 0) untouched -- out of this step's scope, a separate cleanup.
+  - **Local verification, no real host/domain/AWS account**: `docker compose -f
+    deploy/docker-compose.prod.yml config` parses and interpolates correctly against a throwaway
+    `.env`; started `postgres` alone and confirmed `postgres.conf` actually took effect
+    (`SHOW max_connections` -> 30, `shared_buffers` -> 128MB, `work_mem` -> 4MB); built and
+    started `api` against it (no `caddy`, which needs a real domain for ACME) and confirmed all
+    13 Alembic migrations ran clean, `GET /health` returned `{"status":"healthy"}` from inside
+    the container, and the LISTEN connection was genuinely established (`SELECT ... FROM
+    pg_stat_activity WHERE query ILIKE '%LISTEN%'` showed an idle `LISTEN tournament_updates`
+    connection) -- satisfies all three of the doc's acceptance bullets except the TLS/domain
+    part itself. First attempt at this hit a real bug in the throwaway test `.env` (not the
+    compose file): `DATABASE_URL`/`LISTEN_DATABASE_URL` still had the `.env.example`'s
+    `<same password as POSTGRES_PASSWORD>` placeholder text, so `api` failed to authenticate --
+    fixed by substituting the real test password and confirming the Dockerfile/compose/config
+    wiring itself was correct the whole time. Separately validated `deploy/Caddyfile` with
+    `caddy validate --adapter caddyfile` (valid, auto-HTTPS + redirect configured as expected)
+    and the rewritten `backend/docker-compose.yml` (local dev) end-to-end -- built, ran
+    migrations against the new local Postgres service, served `/health`, torn down cleanly.
+  - Full backend suite: 275 passed (unchanged from WI-3, no regressions from removing
+    Celery/Redis). `pyflakes` clean on `config.py`/`session.py`. `app.main` still imports with
+    zero `ortools` in its import graph (re-checked with `python -X importtime`).
+  - **Not done yet**: WI-5 onward (S3 backups -- the `backup` compose service and
+    `BACKUP_S3_BUCKET` env var are deliberately not in this step; Amplify frontend hosting; rest
+    of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in detail right before
+    building it, same as always.
 
 ---
 

@@ -1,14 +1,23 @@
-version: "3.8"
-
 services:
   # -------------------------------------------------------------------
-  # 1. Redis Service (Task Queue Broker)
+  # 1. Postgres (local dev matches CI/prod -- no SQLite, see CLAUDE.md)
   # -------------------------------------------------------------------
-  redis:
-    image: redis:alpine
-    container_name: tournament_redis
+  postgres:
+    image: postgres:16-alpine
+    container_name: tournament_postgres
+    environment:
+      - POSTGRES_DB=courtside
+      - POSTGRES_USER=courtside
+      - POSTGRES_PASSWORD=courtside
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     ports:
-      - "6379:6379"
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U courtside"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   # -------------------------------------------------------------------
@@ -26,25 +35,12 @@ services:
     env_file:
       - .env
     environment:
-      # Override broker URL to target the internal Redis container service name
-      - CELERY_BROKER_URL=redis://redis:6379/0
+      # Override to target the internal Postgres container service name
+      - DATABASE_URL=postgresql+psycopg2://courtside:courtside@postgres:5432/courtside
     depends_on:
-      - redis
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
-  # -------------------------------------------------------------------
-  # 3. Celery Worker (CP-SAT Solver & Background Jobs)
-  # -------------------------------------------------------------------
-  celery_worker:
-    build: .
-    container_name: tournament_worker
-    command: celery -A app.worker.celery_app worker --loglevel=info
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-    environment:
-      - CELERY_BROKER_URL=redis://redis:6379/0
-    depends_on:
-      - redis
-    restart: unless-stopped
+volumes:
+  postgres_data:

@@ -13,13 +13,15 @@ if database_url.startswith("sqlite"):
     # connection can only be used from the thread that opened it by default.
     engine = create_engine(database_url, connect_args={"check_same_thread": False})
 else:
-    # Cloud-optimized pool settings
+    # Cloud-optimized pool settings. Size is configurable (settings.DB_POOL_SIZE/
+    # DB_MAX_OVERFLOW) so a tightly-resourced box (Lightsail's 1GB plan, WI-4) can shrink it to
+    # fit alongside postgres.conf's own max_connections without a code change.
     engine = create_engine(
         database_url,
         pool_pre_ping=True,      # Tests connection liveness before every query
         pool_recycle=300,        # Recycles connections every 5 minutes to avoid idle drops
-        pool_size=10,            # Base connection pool size
-        max_overflow=20          # Max extra connections during heavy loads
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW
     )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

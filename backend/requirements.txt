@@ -4,8 +4,6 @@ sqlalchemy
 psycopg[binary]
 pydantic
 pydantic-settings
-celery
-redis
 orjson
 httpx
 python-multipart

@@ -14,6 +14,13 @@ class Settings(BaseSettings):
         default="sqlite:///./tournament_app.db",
         description="SQLAlchemy database connection URI (Supabase PostgreSQL / SQLite)"
     )
+    # Postgres-only (app/db/session.py's sqlite branch ignores these). Defaults match the
+    # pre-WI-4 hardcoded values so Render's live pool behavior doesn't change silently --
+    # Lightsail's own deploy/.env.example overrides both to 5, sized for its 1GB box's
+    # postgres.conf (max_connections=30) alongside the LISTEN connection (docs/deployment_aws.md
+    # WI-4).
+    DB_POOL_SIZE: int = Field(default=10, description="SQLAlchemy engine pool_size.")
+    DB_MAX_OVERFLOW: int = Field(default=20, description="SQLAlchemy engine max_overflow.")
 
     # Live-update listener (app/services/live_listener.py). Must be a SESSION-mode Postgres
     # connection (e.g. Supabase's Supavisor pooler on port 5432, not the transaction-mode
@@ -22,12 +29,6 @@ class Settings(BaseSettings):
     # (safe default for local SQLite dev and tests) and spectators fall back to polling only.
     LISTEN_DATABASE_URL: str = Field(
         default="", description="Session-mode Postgres URL used to LISTEN for live score updates."
-    )
-
-    # Celery & Redis
-    CELERY_BROKER_URL: str = Field(
-        default="redis://localhost:6379/0",
-        description="Redis connection URL for Celery task queuing"
     )
 
     # Asynchronous schedule generation (docs/deployment_aws.md WI-2/WI-3).

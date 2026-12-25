@@ -1,0 +1,60 @@
+# Production stack for the Lightsail API server (docs/deployment_aws.md WI-4). Run from
+# /opt/courtside (see deploy/scripts/bootstrap.sh) with:
+#   docker compose -f deploy/docker-compose.prod.yml up -d
+# Needs deploy/.env populated first (copy deploy/.env.example, fill in real values, chmod 600).
+#
+# A `backup` service is added here in WI-5 (S3 dumps) -- not part of this step.
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres.conf:/etc/postgresql/postgresql.conf:ro
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    # No published ports -- only reachable from other services on this compose network.
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../backend
+    env_file:
+      - .env
+    # No command override: the image's own CMD runs `alembic upgrade head` before uvicorn
+    # (backend/Dockerfile) -- skipping that here would silently stop applying migrations on
+    # every deploy.
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 450m
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
