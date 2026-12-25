@@ -1,11 +1,14 @@
-"""Dispatches a ScheduleRun's computation (docs/deployment_aws.md WI-2/WI-3). Today only the
-'local' backend exists -- runs compute_schedule in a FastAPI background task, in this same
-process. 'lambda' (WI-3) will invoke an AWS Lambda and wait for its signed callback to
-app/api/routes_internal.py instead of calling handle_schedule_result directly.
+"""Dispatches a ScheduleRun's computation (docs/deployment_aws.md WI-2/WI-3). 'local' runs
+compute_schedule in a FastAPI background task, in this same process. 'lambda' invokes an AWS
+Lambda (fire-and-forget) and waits for its signed callback to app/api/routes_internal.py to
+actually resolve the run -- handle_schedule_result is never called directly for that path.
 """
+import json
 import logging
 
+import boto3
 from fastapi import BackgroundTasks
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db import models
@@ -27,13 +30,36 @@ logger = logging.getLogger(__name__)
 session_factory = SessionLocal
 
 
-def dispatch_schedule_job(background_tasks: BackgroundTasks, run_id: str, job_input: ScheduleJobInput) -> None:
+def dispatch_schedule_job(
+    db: Session, background_tasks: BackgroundTasks, run: models.ScheduleRun, job_input: ScheduleJobInput
+) -> None:
     if settings.SCHEDULER_BACKEND == "local":
-        background_tasks.add_task(_run_local, run_id, job_input)
+        background_tasks.add_task(_run_local, run.id, job_input)
     elif settings.SCHEDULER_BACKEND == "lambda":
-        raise NotImplementedError("The 'lambda' scheduler backend ships in WI-3.")
+        _invoke_lambda(db, run, job_input)
     else:
         raise ValueError(f"Unknown SCHEDULER_BACKEND: {settings.SCHEDULER_BACKEND!r}")
+
+
+def _invoke_lambda(db: Session, run: models.ScheduleRun, job_input: ScheduleJobInput) -> None:
+    """Fire-and-forget async invoke -- the Lambda's own handler.py computes the schedule and
+    POSTs the signed result to routes_internal.py on its own; nothing here waits for that.
+    Still runs inside the request (unlike _run_local's background task), since the invoke call
+    itself returns immediately. Stores the invoke's request id on the run for traceability --
+    ScheduleRun.lambda_request_id exists for exactly this, reserved since WI-2."""
+    client = boto3.client("lambda", region_name=settings.AWS_REGION)
+    event = {
+        "run_id": run.id,
+        "callback_url": settings.SCHEDULER_CALLBACK_URL.format(run_id=run.id),
+        "job_input": job_input.model_dump(mode="json"),
+    }
+    response = client.invoke(
+        FunctionName=settings.SCHEDULER_LAMBDA_NAME,
+        InvocationType="Event",
+        Payload=json.dumps(event).encode(),
+    )
+    run.lambda_request_id = response.get("ResponseMetadata", {}).get("RequestId")
+    db.commit()
 
 
 def _run_local(run_id: str, job_input: ScheduleJobInput) -> None:

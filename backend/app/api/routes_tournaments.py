@@ -422,7 +422,7 @@ def generate_tournament_schedule(
     db.commit()
     db.refresh(run)
 
-    dispatch_schedule_job(background_tasks, run.id, job_input)
+    dispatch_schedule_job(db, background_tasks, run, job_input)
 
     return ScheduleRunAccepted(run_id=run.id, status=run.status)
 

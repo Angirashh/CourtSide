@@ -181,7 +181,9 @@ def handle_schedule_result(db: Session, run: models.ScheduleRun, result: Schedul
 
     if result.status not in ("OPTIMAL", "FEASIBLE"):
         run.status = "FAILED"
-        run.error = f"Scheduler could not find a feasible schedule: {result.status}"
+        # result.error is set only for status == "ERROR" (the Lambda backend's handler.py
+        # caught a genuine exception, WI-3) -- a real message beats the canned one below.
+        run.error = result.error or f"Scheduler could not find a feasible schedule: {result.status}"
         run.finished_at = datetime.now(timezone.utc)
         return
 

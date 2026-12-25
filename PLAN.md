@@ -253,7 +253,9 @@ than silently reconciling it.
   (`SCHEDULER_BACKEND=local`, the only one wired up so far) runs `compute_schedule` in a FastAPI
   `BackgroundTasks` callback. An HMAC-signed `POST /internal/schedule-runs/{run_id}/result` also
   exists now, unused until WI-3's Lambda backend calls it.
-- [ ] WI-3 — Lambda scheduler package
+- [x] WI-3 — Lambda scheduler package. `backend/scheduler_lambda/` (handler + Dockerfile), the
+  `"lambda"` backend branch wired to `boto3`, `deploy/aws/README.md` with exact CLI commands,
+  `.github/workflows/deploy-scheduler.yml` (not runnable yet -- needs the owner's AWS OIDC role).
 - [ ] WI-4 — Production server on Lightsail
 - [ ] WI-5 — Backups to S3
 - [ ] WI-6 — Frontend on Amplify Hosting
@@ -3289,6 +3291,94 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
   - **Not done yet**: WI-3 onward (Lambda scheduler package — the "lambda" backend branch is
     still a bare `NotImplementedError`; Lightsail server; S3 backups; Amplify; CI/CD; monitoring;
     cutover runbook) — scope each in detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-3 done.** Packaged `compute_schedule` into an AWS Lambda container
+  image and wired up the `"lambda"` backend branch WI-2 left as a `NotImplementedError`.
+  - **Finding before writing any code**: `grep` across `schedule_job/compute.py` + its own
+    imports (`inputs.py`/`outputs.py`/`errors.py`, `fixture_engine/`, `scheduling_engine/`)
+    already showed zero `app.db`/`app.api`/`app.core.config` imports -- WI-1's own design already
+    satisfied WI-3's isolation requirement; this step is almost entirely packaging, not further
+    extraction. Only `schedule_job/apply.py`/`backend.py` (WI-2's DB-touching pieces) import
+    those, and the Lambda never needs either.
+  - **Environment constraint**: this session has no `aws` CLI / credentials, so nothing in AWS
+    itself (ECR repo, Lambda function, IAM role) was actually provisioned -- `deploy/aws/README.md`
+    documents the exact commands for the owner to run themselves instead. Verified the whole
+    thing **locally** instead: AWS's own Lambda base image ships the Runtime Interface Emulator,
+    so the built image runs over plain HTTP with no AWS account (`docker run -p 9000:8080 <image>`
+    + `curl .../invocations`).
+  - **New**: `backend/scheduler_lambda/handler.py` (parses `ScheduleJobInput` from the event,
+    calls `compute_schedule`, catches `ScheduleComputationError`/any exception into
+    `ScheduleJobResult(status="ERROR", error=...)` rather than letting the invocation itself
+    fail, POSTs the signed result to `event["callback_url"]` via `httpx` with a 3-attempt
+    backoff retry, HMAC-SHA256 over the raw body using `SCHEDULER_CALLBACK_SECRET` -- the same
+    scheme `routes_internal.py` already verified in WI-2); `Dockerfile` (`FROM
+    public.ecr.aws/lambda/python:3.11`, build context must be `backend/` since it `COPY`s
+    sibling `app/services/{fixture_engine,scheduling_engine,schedule_job}` plus empty
+    `app/__init__.py`/`app/services/__init__.py` so the import path matches the main app
+    exactly); `requirements-lambda.txt` (`ortools`, `networkx`, `pydantic`, `httpx` -- no
+    FastAPI/SQLAlchemy/pandas in the app's own code, though see the pandas finding below).
+  - **Docker build fix**: pip's resolver initially picked `numpy==2.4.6` (satisfies `ortools`'s
+    `numpy>=2.0.2`), which has no prebuilt aarch64-manylinux wheel yet, forcing a from-source
+    build the minimal Lambda image has no compiler for (`Unknown compiler(s): [gcc, clang, ...]`).
+    Fixed with `pip install --only-binary=:all:` in the Dockerfile (forces pip to pick whatever
+    version actually ships a wheel, rather than a hardcoded pin that goes stale) -- confirmed via
+    `pip download numpy --only-binary=:all:` that `numpy-2.2.6` is the newest wheel-available
+    version for this platform.
+  - **Finding, not a bug**: `ortools` itself declares `pandas` as a hard dependency (`pip show
+    ortools` -> `Requires: ... pandas ...`), so `pandas` ends up in the Lambda image regardless of
+    this codebase's own imports -- the doc's claim that the image keeps "FastAPI, SQLAlchemy and
+    pandas... out" is only partly true: FastAPI and SQLAlchemy genuinely stay out (confirmed
+    absent from the built image's installed packages), pandas does not, for reasons outside this
+    codebase's control.
+  - `outputs.py`: added `error: Optional[str] = None` to `ScheduleJobResult` (every existing
+    caller leaves it unset -- pure addition). `apply.py`'s `handle_schedule_result` now prefers
+    `result.error` over its canned `FAILED` message when the Lambda sets one.
+  - `schedule_job/backend.py`: `dispatch_schedule_job` signature changed to take `db` and the
+    `ScheduleRun` object (not just its id), needed so the new `_invoke_lambda` can write
+    `run.lambda_request_id` and commit within the same request. `_invoke_lambda` does an async
+    (`InvocationType="Event"`, fire-and-forget) `boto3` Lambda invoke -- the Lambda's own `httpx`
+    POST back to `routes_internal.py` is what actually resolves the run later, not this call.
+    `routes_tournaments.py`'s call site updated to match. New settings:
+    `SCHEDULER_LAMBDA_NAME`/`SCHEDULER_CALLBACK_URL`/`AWS_REGION` (`config.py`). New dependency:
+    `boto3` (`requirements.txt` -- the main app's, not the Lambda's own `requirements-lambda.txt`,
+    which never calls AWS APIs itself).
+  - **New tests**: `tests/services/test_schedule_job_backend.py` (2 tests -- lambda branch
+    invokes with the right event shape and stores `lambda_request_id`; unknown backend raises)
+    and `tests/test_lambda_package_isolation.py` (1 test, subprocess-based like
+    `test_no_ortools_on_import.py` -- blocks `app.db`/`app.api`/`app.core.config` via a
+    `sys.meta_path` finder, then imports `app.services.schedule_job.compute` and runs
+    `compute_schedule` on a tiny fixed input, proving the Lambda's actual import graph never
+    touches anything DB/FastAPI-shaped). Full suite: 275 passed (272 before, +3 new, 0 removed).
+    `pyflakes` clean (same one pre-existing unrelated unused import). `ortools` still never loads
+    via `import app.main` (re-checked with `python -X importtime`).
+  - **Local Docker+RIE end-to-end verification** (stands in for the doc's own cloud acceptance
+    test, no AWS account used): built the image, ran it with RIE exposed on port 9000, started a
+    real local backend against a scratch Postgres DB with a real `Tournament`/`Court`/roster
+    `Entry` rows and a `ScheduleRun` row, then `curl`'d the RIE endpoint with a real
+    `ScheduleJobInput` event. Confirmed both paths: (1) a valid 2-entry KNOCKOUT input ->
+    `{"run_id":...,"status":"OPTIMAL"}`, and the DB's `ScheduleRun` row moved to `APPLIED` with a
+    real `LiveMatch` row persisted (`side1_entry1_id=P1`, `side2_entry1_id=P2`, correct court and
+    scheduled time); (2) a deliberately unsupported `format` -> `{"status":"ERROR"}`, and the run
+    moved to `FAILED` with the real message (`"Unsupported tournament format"`) rather than a
+    crashed invocation. First attempt at (1) surfaced a genuine FK violation
+    (`live_matches_side1_entry1_id_fkey`) because the manual test skipped inserting real `Entry`
+    rows for the roster referenced in the hand-built `job_input` -- an artifact of the simplified
+    test fixture, not a bug in the handler/callback chain; fixed by inserting the missing `Entry`
+    rows and re-running. All scratch resources (container, image, local uvicorn process, scratch
+    Postgres DB, temp event files) cleaned up afterward.
+  - **New**: `deploy/aws/README.md` (exact `aws ecr create-repository`/lifecycle-policy/IAM
+    role+policy/`aws lambda create-function`/`put-function-event-invoke-config` commands, region
+    `ap-south-1`, arm64, 2048 MB, 600s timeout, `MaximumRetryAttempts=1`, no VPC/DB access for the
+    execution role; also documents the local Docker+RIE recipe above as a repeatable test anyone
+    can run without an AWS account) and `.github/workflows/deploy-scheduler.yml` (manual
+    `workflow_dispatch` + push-to-`main` on the relevant paths, buildx arm64, ECR push via GitHub
+    OIDC, `aws lambda update-function-code`, matching `ci.yml`'s job/step style) -- **flagged, not
+    hidden**: this workflow cannot actually run until the owner adds a real AWS OIDC deploy role
+    (`secrets.AWS_DEPLOY_ROLE_ARN`) and the ECR repo/Lambda function from the README exist; its
+    own header comment says so.
+  - **Not done yet**: WI-4 onward (Lightsail production server; S3 backups; Amplify frontend
+    hosting; the rest of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in
+    detail right before building it, same as always.
 
 ---
 

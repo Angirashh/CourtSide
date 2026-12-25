@@ -50,7 +50,7 @@ class TeamTieResult(BaseModel):
 
 
 class ScheduleJobResult(BaseModel):
-    status: str  # CP-SAT StatusName: OPTIMAL/FEASIBLE/INFEASIBLE/... or NO_ACTIVE_MATCHES
+    status: str  # CP-SAT StatusName: OPTIMAL/FEASIBLE/INFEASIBLE/... or NO_ACTIVE_MATCHES/ERROR
     makespan_minutes: int
     total_billable_hours: float
     total_estimated_cost: float
@@ -60,3 +60,8 @@ class ScheduleJobResult(BaseModel):
     matches: List[MatchResult] = []  # populated for tournament_type == INDIVIDUAL
     ties: List[TeamTieResult] = []  # populated for tournament_type == TEAM
     scheduled_matches_count: int = 0
+    # Set only for status == "ERROR" -- the Lambda scheduler backend's handler.py catches every
+    # exception into this rather than letting the Lambda invocation itself fail (WI-3). Every
+    # in-process caller (compute_schedule itself) leaves this unset; a non-OPTIMAL/FEASIBLE
+    # status with no error here still means "solver ran, found no feasible schedule."
+    error: Optional[str] = None

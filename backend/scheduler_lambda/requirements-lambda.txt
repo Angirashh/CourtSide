@@ -1,0 +1,4 @@
+ortools
+networkx
+pydantic
+httpx

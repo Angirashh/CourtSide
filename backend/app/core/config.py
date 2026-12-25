@@ -47,6 +47,21 @@ class Settings(BaseSettings):
         description="CP-SAT solver time limit for schedule generation. Higher in Lambda (WI-3), "
                      "which has no request timeout to respect."
     )
+    SCHEDULER_LAMBDA_NAME: str = Field(
+        default="courtside-scheduler",
+        description="AWS Lambda function name invoked when SCHEDULER_BACKEND='lambda' (WI-3)."
+    )
+    SCHEDULER_CALLBACK_URL: str = Field(
+        default="",
+        description="Base URL the Lambda scheduler backend POSTs its result to, e.g. "
+                     "'https://api.<domain>/api/v1/internal/schedule-runs/{run_id}/result' -- "
+                     "{run_id} is filled in per run. MUST be set in production when "
+                     "SCHEDULER_BACKEND='lambda'; the Lambda has no other way to reach back."
+    )
+    AWS_REGION: str = Field(
+        default="ap-south-1",
+        description="Region of the Lambda scheduler backend (WI-3)."
+    )
 
     # Auth
     JWT_SECRET_KEY: str = Field(
