@@ -11,6 +11,35 @@ All commands assume region **ap-south-1** and that you already have `aws` config
 (`aws configure` or an SSO profile) with permissions to create ECR repos, IAM roles, and Lambda
 functions.
 
+## 0. The IAM user to run all of this with
+
+Don't use your AWS root login, or root's access keys, for any of this. Create one dedicated
+IAM user instead — separate from `courtside-server` (§6) and `courtside-restore` (§8), which
+are the app's own *runtime* identities and shouldn't be used for setup:
+
+```bash
+aws iam create-user --user-name courtside-setup
+aws iam put-user-policy --user-name courtside-setup \
+  --policy-name courtside-setup-policy \
+  --policy-document file://deploy/aws/iam-setup-policy.json
+aws iam create-access-key --user-name courtside-setup
+```
+
+(The first two commands need to be run by *someone* with IAM access already — i.e. you,
+logged in as root or an admin, the one time before this user exists. Everything after that can
+run as `courtside-setup`.)
+
+`deploy/aws/iam-setup-policy.json` scopes what it reasonably can to resource names starting
+`courtside-*` (the IAM role/user, ECR repo, Lambda function, and S3 bucket this whole doc
+creates) — so this user can't be used to create or touch unrelated infrastructure, and can't
+grant itself broader IAM permissions than it already has. **Lightsail, Amplify and Budgets
+don't support that kind of resource-level scoping in AWS's own IAM model** — those sections of
+the policy are necessarily `Resource: "*"`, which is a real limit of AWS's permission system
+for those services, not a shortcut taken here.
+
+Run `aws configure --profile courtside-setup` with that access key — on your own machine,
+never pasted into a chat — and use `--profile courtside-setup` on every command below.
+
 ## 1. ECR repository
 
 ```bash
