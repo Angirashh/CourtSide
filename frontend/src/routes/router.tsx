@@ -22,6 +22,9 @@ const LiveScoringPage = lazy(() =>
 )
 const LandingPage = lazy(() => import('@/pages/public/landing-page').then((m) => ({ default: m.LandingPage })))
 const AboutPage = lazy(() => import('@/pages/public/about-page').then((m) => ({ default: m.AboutPage })))
+const PrivacyPolicyPage = lazy(() =>
+  import('@/pages/public/privacy-policy-page').then((m) => ({ default: m.PrivacyPolicyPage }))
+)
 const TournamentsBrowsePage = lazy(() =>
   import('@/pages/public/tournaments-browse-page').then((m) => ({ default: m.TournamentsBrowsePage }))
 )
@@ -45,6 +48,7 @@ export const router = createBrowserRouter([
     children: [
       { path: '/', element: suspended(<LandingPage />) },
       { path: '/about', element: suspended(<AboutPage />) },
+      { path: '/privacy', element: suspended(<PrivacyPolicyPage />) },
       { path: '/tournaments', element: suspended(<TournamentsBrowsePage />) },
       { path: '/tournaments/:id', element: suspended(<TournamentLivePage />) },
       { path: '/players', element: suspended(<PlayerProfilePage />) },

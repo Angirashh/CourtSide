@@ -116,6 +116,7 @@ function Footer() {
       links: [
         { label: 'About', to: '/about' },
         { label: 'Contact', to: '/about' },
+        { label: 'Privacy', to: '/privacy' },
       ],
     },
   ]
