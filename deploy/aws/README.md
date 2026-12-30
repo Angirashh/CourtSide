@@ -49,6 +49,14 @@ don't support that kind of resource-level scoping in AWS's own IAM model** — t
 the policy are necessarily `Resource: "*"`, which is a real limit of AWS's permission system
 for those services, not a shortcut taken here.
 
+Note the policy's last statement, `DenySelfIAMEscalation`: the `courtside-*` wildcard resource
+on `IAMForLambdaRoleAndAppUsers`'s `iam:PutUserPolicy` matches `courtside-setup`'s own username
+too, so without an explicit `Deny` on `arn:aws:iam::*:user/courtside-setup` specifically,
+`courtside-setup` could put an inline admin policy on *itself* and fully self-escalate — the
+same hole `CreatePolicy`/`AttachUserPolicy` were deliberately left off the grant to avoid, just
+reachable through a different API. IAM always evaluates an explicit `Deny` ahead of any
+`Allow`, so this closes it regardless of what else `courtside-*` ever grants.
+
 Run `aws configure --profile courtside-setup` with that access key — on your own machine,
 never pasted into a chat — and use `--profile courtside-setup` on every command below.
 
