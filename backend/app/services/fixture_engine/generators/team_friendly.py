@@ -1,6 +1,5 @@
 import random
 from typing import Dict, List, Optional
-from ortools.sat.python import cp_model
 from app.services.fixture_engine.datatypes import Match, MatchStage, Player
 
 
@@ -35,6 +34,9 @@ class TeamFriendlyGenerator:
         opponents they're matched against varies, via a randomized linear objective (cheap
         edges preferred) rather than relying on solver internals to vary run-to-run.
         """
+        # Imported lazily — see cp_sat_solver.py's identical comment.
+        from ortools.sat.python import cp_model
+
         model = cp_model.CpModel()
         pair_vars = {}
         for a in team_a:

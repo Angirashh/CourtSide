@@ -31,8 +31,11 @@ public, no-login tournament page with live score updates.
 **Backend** (`backend/`) — Python 3.11, FastAPI, SQLAlchemy (sync), Pydantic v2 (`pydantic-settings`).
 - DB: Postgres in production (Supabase), SQLite for local dev/tests (`DATABASE_URL`).
 - Scheduling: Google OR-Tools (`ortools`) CP-SAT solver + `networkx`.
-- Async jobs: Celery + Redis — wired up (`app/worker/`) but **not currently invoked from any route**
-  (schedule generation runs synchronously in-request today).
+- Async jobs: no persistent worker/broker. Schedule generation (`app/services/schedule_job/`) is
+  a pure `compute_schedule` function dispatched either by a FastAPI `BackgroundTasks` callback in
+  this same process (`SCHEDULER_BACKEND=local`, dev) or an AWS Lambda invoked via `boto3`
+  (`SCHEDULER_BACKEND=lambda`, prod — `backend/scheduler_lambda/`), reporting back over an
+  HMAC-signed internal callback route (`routes_internal.py`). No Celery/Redis any more.
 - Auth: custom JWT (`pyjwt`, HS256) for organiser/operator sessions; PIN hashed with PBKDF2-HMAC-SHA256
   (`app/core/security.py`). Player auth is Google Identity Services (ID token verified against Google's
   `tokeninfo` endpoint, `app/services/google_auth.py`) — no password.
@@ -93,8 +96,11 @@ job runs `npm run lint && npm run build`. No E2E/Playwright step in CI.
 frontend. No manual deploy command in this repo.
 
 **Required env vars** — backend (`backend/.env`, see `backend/.env.example`):
-`DATABASE_URL`, `JWT_SECRET_KEY`, `CELERY_BROKER_URL`, `GOOGLE_CLIENT_ID`, `MSG91_AUTH_KEY`,
+`DATABASE_URL`, `JWT_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `MSG91_AUTH_KEY`,
 `MSG91_OTP_TEMPLATE_ID`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `LISTEN_DATABASE_URL`, `CORS_ORIGINS`, `DEBUG`.
+On Lightsail production (`docs/deployment_aws.md` WI-4), also `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`,
+`SCHEDULER_BACKEND`, `SCHEDULER_LAMBDA_NAME`, `SCHEDULER_CALLBACK_URL`, `SCHEDULER_CALLBACK_SECRET`,
+`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` — see `deploy/.env.example`.
 
 **Required env vars** — frontend (`frontend/.env`): `VITE_GOOGLE_CLIENT_ID` (read in
 `components/auth/google-signin-button.tsx`; must match the backend's `GOOGLE_CLIENT_ID`). Note:
@@ -124,10 +130,13 @@ backend/
       live_listener.py / live_updates.py   Postgres LISTEN/NOTIFY -> SSE fan-out
       athlete_cache.py    In-process exact-invalidation cache for athlete profile reads
       court_queues.py, podium.py, round_labels.py, google_auth.py, otp_service.py
-    worker/              Celery app + tasks (defined but not currently called by any route)
+      schedule_job/      compute.py (pure, DB/FastAPI-free schedule computation), apply.py/backend.py
+                          (ScheduleRun persistence + local/lambda dispatch) — docs/deployment_aws.md
   tests/                 pytest; api/ (route-level) and services/ (engine unit tests)
   scripts/               One-off dev scripts (simulate_tournament.py, play_tournament.py, reset_db.py,
                           test_scheduler.py, etc.) — not part of the app, run manually
+  scheduler_lambda/      AWS Lambda package wrapping schedule_job/compute.py for prod (own
+                          Dockerfile/requirements, no FastAPI/SQLAlchemy — docs/deployment_aws.md WI-3)
   sample_data/, scripts_output/   Sample roster files / generated output for the scripts above
 
 frontend/
@@ -256,8 +265,11 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
 - **Supabase Postgres** — production DB, accessed two ways: `DATABASE_URL` (transaction-mode pooler, port
   6543, normal request traffic) and `LISTEN_DATABASE_URL` (session-mode pooler, port 5432, dedicated to
   the `live_listener` background task — transaction pooling can't hold a `LISTEN` connection open).
-- **Redis + Celery** — `CELERY_BROKER_URL`, `app/worker/celery_app.py` + `tasks_scheduling.py` exist but
-  no route currently enqueues a task; schedule generation runs synchronously today.
+- **AWS Lambda scheduler** (`SCHEDULER_BACKEND=lambda`, prod) — `backend/scheduler_lambda/` packages
+  `schedule_job/compute.py` into a container image; the API invokes it via `boto3`
+  (`AWS_REGION`/`SCHEDULER_LAMBDA_NAME`), and it POSTs its HMAC-signed result back to
+  `routes_internal.py` (`SCHEDULER_CALLBACK_URL`/`SCHEDULER_CALLBACK_SECRET`). See
+  `docs/deployment_aws.md` WI-2/WI-3 and `deploy/aws/README.md` for setup.
 - **Figma MCP server** (`.mcp.json`) — dev tooling only (figma-developer-mcp), not an app runtime
   integration.
 
@@ -299,9 +311,10 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
 - No TODO/FIXME/HACK markers found anywhere in `backend/app` or `frontend/src` — the codebase appears to
   have intentionally resolved rather than parked incomplete work. Treat any oddity as deliberate (check the
   surrounding comment) rather than assuming it's unfinished.
-- **Celery/Redis is scaffolded but unused** — `app/worker/` exists with a configured Celery app and a
-  scheduling task, but no API route enqueues it; schedule generation (`generate_tournament_schedule`) runs
-  the CP-SAT solver synchronously in the request. Treat this as dead-but-wired infrastructure, not a bug.
+- **Schedule generation is asynchronous, not synchronous** — `generate_tournament_schedule` queues a
+  `ScheduleRun` row and returns 202 immediately; the actual CP-SAT solve happens via `schedule_job/`,
+  dispatched either to a same-process `BackgroundTasks` callback (dev) or an AWS Lambda (prod) — see
+  `docs/deployment_aws.md` WI-1/WI-2/WI-3. There is no Celery/Redis in this codebase any more.
 - **MSG91 OTP phone sign-in is dormant** — fully implemented (`otp_service.py`, `phone.py`,
   config vars) but no current route path uses it; Google sign-in is the live player-auth method.
 - **Realtime push degrades gracefully** — if `LISTEN_DATABASE_URL` is unset (true for local SQLite dev),

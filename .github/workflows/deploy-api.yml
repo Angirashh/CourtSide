@@ -1,0 +1,48 @@
+# Deploys backend/ to the Lightsail API server (docs/deployment_aws.md WI-7). MANUAL ONLY --
+# restarting the `api` service drops in-flight requests and any open SSE connections (public
+# live score push). NEVER run this during a live tournament; schedule deploys around the
+# tournament calendar, not the other way round.
+#
+# NOT runnable yet: needs repo secrets LIGHTSAIL_HOST/LIGHTSAIL_USER/LIGHTSAIL_SSH_KEY and repo
+# variable LIGHTSAIL_API_DOMAIN (e.g. "courtside.in" -- health is checked at
+# https://api.<that>/health), none of which exist yet. Wire those up before relying on this.
+name: Deploy API to Lightsail
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Pull + rebuild the api service over SSH
+    runs-on: ubuntu-latest
+    steps:
+      - name: git pull && docker compose up -d --build api
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ${{ secrets.LIGHTSAIL_USER }}
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd /opt/courtside
+            git pull --ff-only
+            docker compose -f deploy/docker-compose.prod.yml up -d --build api
+
+      - name: Poll the real public /health for up to 60s
+        # Checked from here, not over SSH -- `api` publishes no port to the host at all (only
+        # `caddy` does, see deploy/docker-compose.prod.yml), and the public path through
+        # Caddy/TLS is what actually matters: it's what every real client hits.
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -sf "https://api.${{ vars.LIGHTSAIL_API_DOMAIN }}/health" >/dev/null; then
+              echo "api is healthy"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "api did not become healthy within 60s" >&2
+          exit 1

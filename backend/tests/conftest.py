@@ -11,6 +11,7 @@ from app.main import app
 from app.services.fixture_engine.datatypes import Player
 from app.services import athlete_cache
 from app.api import routes_public
+from app.services.schedule_job import backend as schedule_job_backend
 from app.live import registry as live_registry
 from app.live.broadcaster import InMemoryBroadcaster
 from app.live.point_buffer import PointBuffer
@@ -113,5 +114,29 @@ def client(db_session):
         yield db_session
 
     app.dependency_overrides[get_db] = _override_get_db
+
+    # schedule_job's "local" backend runs in a FastAPI BackgroundTasks callback, which FastAPI
+    # doesn't route through Depends() at all -- so there's no get_db-style override for it.
+    # Point it at this test's own db_session directly (see backend.py's own comment on
+    # session_factory) so a schedule-generation test's background computation sees the
+    # test's uncommitted fixture rows instead of a second, disconnected real-DB connection.
+    # The wrapper swallows .close() -- _run_local calls it expecting to own a private session
+    # (true in production), but here it's the one shared db_session the whole test runs on;
+    # really closing it would expunge every ORM object the test still holds a reference to.
+    class _NonClosingSession:
+        def __init__(self, session):
+            self._session = session
+
+        def close(self):
+            pass
+
+        def __getattr__(self, name):
+            return getattr(self._session, name)
+
+    original_session_factory = schedule_job_backend.session_factory
+    schedule_job_backend.session_factory = lambda: _NonClosingSession(db_session)
+
     yield TestClient(app)
+
     app.dependency_overrides.clear()
+    schedule_job_backend.session_factory = original_session_factory

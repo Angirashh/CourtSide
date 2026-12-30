@@ -971,3 +971,35 @@ class TournamentSummary(Base):
 
     closed_at = Column(DateTime(timezone=True), nullable=False)
     version = Column(Integer, nullable=False, default=1)  # bumped on every rebuild (cache-busting)
+
+
+class ScheduleRun(Base):
+    """One attempt to generate a tournament's schedule -- docs/deployment_aws.md WI-2. Makes
+    `generate_tournament_schedule` asynchronous: the route builds a `ScheduleJobInput`, inserts
+    a QUEUED row here, dispatches the computation (today: a local background task; later, an
+    AWS Lambda per WI-3 -- `lambda_request_id` exists now so that doesn't need its own
+    migration), and returns immediately. The computation posts its result back into this same
+    row (`app/services/schedule_job/apply.py`), which auto-applies it if the tournament is
+    still in a state that allows it.
+    """
+    __tablename__ = "schedule_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "status in ('QUEUED','RUNNING','DONE','FAILED','APPLIED','SUPERSEDED')",
+            name="ck_schedule_runs_status",
+        ),
+        Index("ix_schedule_runs_tournament", "tournament_id", "created_at"),
+    )
+
+    id = Column(String, primary_key=True, default=lambda: f"SR_{uuid.uuid4().hex[:8]}")
+    tournament_id = Column(String, ForeignKey("tournaments.id", ondelete="CASCADE"), nullable=False)
+    # SET NULL, not CASCADE: deleting the account that requested a run shouldn't delete the
+    # run's own history -- same pattern as other `requested_by`-shaped FKs to accounts.id.
+    requested_by = Column(String, ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String, nullable=False, default="QUEUED")
+    params = Column(JSON, nullable=False)  # the full ScheduleJobInput, so a retry/replay never needs the DB
+    result = Column(JSON, nullable=True)  # the full ScheduleJobResult, once the computation finishes
+    error = Column(String, nullable=True)
+    lambda_request_id = Column(String, nullable=True)  # unused until WI-3 ships the Lambda backend
+    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
+    finished_at = Column(DateTime(timezone=True), nullable=True)

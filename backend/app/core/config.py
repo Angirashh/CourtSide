@@ -14,6 +14,13 @@ class Settings(BaseSettings):
         default="sqlite:///./tournament_app.db",
         description="SQLAlchemy database connection URI (Supabase PostgreSQL / SQLite)"
     )
+    # Postgres-only (app/db/session.py's sqlite branch ignores these). Defaults match the
+    # pre-WI-4 hardcoded values so Render's live pool behavior doesn't change silently --
+    # Lightsail's own deploy/.env.example overrides both to 5, sized for its 1GB box's
+    # postgres.conf (max_connections=30) alongside the LISTEN connection (docs/deployment_aws.md
+    # WI-4).
+    DB_POOL_SIZE: int = Field(default=10, description="SQLAlchemy engine pool_size.")
+    DB_MAX_OVERFLOW: int = Field(default=20, description="SQLAlchemy engine max_overflow.")
 
     # Live-update listener (app/services/live_listener.py). Must be a SESSION-mode Postgres
     # connection (e.g. Supabase's Supavisor pooler on port 5432, not the transaction-mode
@@ -24,10 +31,49 @@ class Settings(BaseSettings):
         default="", description="Session-mode Postgres URL used to LISTEN for live score updates."
     )
 
-    # Celery & Redis
-    CELERY_BROKER_URL: str = Field(
-        default="redis://localhost:6379/0",
-        description="Redis connection URL for Celery task queuing"
+    # Asynchronous schedule generation (docs/deployment_aws.md WI-2/WI-3).
+    SCHEDULER_BACKEND: str = Field(
+        default="local",
+        description="How a ScheduleRun's computation is dispatched: 'local' runs it in a "
+                     "background task in this same process; 'lambda' (WI-3) invokes an AWS "
+                     "Lambda and waits for its signed callback instead."
+    )
+    SCHEDULER_CALLBACK_SECRET: str = Field(
+        default="dev-insecure-schedule-callback-secret-change-me",
+        description="HMAC-SHA256 key for the internal schedule-run result callback. MUST be "
+                     "overridden via env/.env in production."
+    )
+    SOLVER_MAX_SECONDS: float = Field(
+        default=10.0,
+        description="CP-SAT solver time limit for schedule generation. Higher in Lambda (WI-3), "
+                     "which has no request timeout to respect."
+    )
+    SCHEDULER_LAMBDA_NAME: str = Field(
+        default="courtside-scheduler",
+        description="AWS Lambda function name invoked when SCHEDULER_BACKEND='lambda' (WI-3)."
+    )
+    SCHEDULER_CALLBACK_URL: str = Field(
+        default="",
+        description="Base URL the Lambda scheduler backend POSTs its result to, e.g. "
+                     "'https://api.<domain>/api/v1/internal/schedule-runs/{run_id}/result' -- "
+                     "{run_id} is filled in per run. MUST be set in production when "
+                     "SCHEDULER_BACKEND='lambda'; the Lambda has no other way to reach back."
+    )
+    AWS_REGION: str = Field(
+        default="ap-south-1",
+        description="Region of the Lambda scheduler backend (WI-3)."
+    )
+
+    # S3 backups (docs/deployment_aws.md WI-5) -- the `backup` compose service dumps the DB
+    # here hourly; the API only ever asks it to dump sooner, never touches S3 directly.
+    BACKUP_S3_BUCKET: str = Field(
+        default="", description="S3 bucket the `backup` compose service dumps to. Not used by the API itself."
+    )
+    BACKUP_TRIGGER_PATH: str = Field(
+        default="",
+        description="Flag file path, on a volume shared with the `backup` service, touched to "
+                     "request an immediate dump (see app/services/backup_trigger.py). Left "
+                     "blank, triggering is simply disabled -- safe default for local dev/tests."
     )
 
     # Auth

@@ -3,10 +3,11 @@ import uuid
 import random
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Union
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.dependencies import CurrentUser, ensure_tournament_access, get_db, require_operator_or_organiser, require_organiser
+from app.core.config import settings
 from app.db import models
 from app.schemas.tournament import (
     TournamentCreate,
@@ -15,44 +16,26 @@ from app.schemas.tournament import (
     TournamentDetailsUpdate,
     ScheduleGenerationRequest,
     ScheduleGenerationResponse,
+    ScheduleRunAccepted,
+    ScheduleRunStatusResponse,
     CourtBookingWindow,
     TeamTieGameResponse,
 )
 from app.schemas.match import MatchResponse
-from app.services.fixture_engine.datatypes import (
-    Player as EnginePlayer,
-    Match as EngineMatch,
-    MatchStage as EngineMatchStage,
-)
-from app.services.fixture_engine.fixture_engine import FixtureEngine
-from app.services.fixture_engine.generators.team_friendly import TeamFriendlyGenerator, InfeasibleQuotaError
-from app.services.fixture_engine.generators.flexible_round_robin import FlexibleRoundRobinGenerator
 from app.services.live_updates import notify_tournament_changed
 from app.services.match_progression import finalize_athlete_career_stats
 from app.services.read_models import rebuild_tournament_read_models
+from app.services.backup_trigger import trigger_backup_now
 from app.services.match_archive import archive_tournament_matches
 from app.services.match_lookup import current_individual_matches
 from app.services.team_competition import complete_team_tie, current_tie_games, finalize_team_athlete_career_stats, game_response_dict
-from app.services.team_progression import finalize_team_tie
-from app.services.scheduling_engine.cp_sat_solver import CourtScheduler
+from app.services.schedule_job.apply import has_recorded_result
+from app.services.schedule_job.backend import dispatch_schedule_job
+from app.services.schedule_job.compute import _round_datetime_up_to_grid, _round_datetime_down_to_grid
+from app.services.schedule_job.inputs import CourtInput, EntryInput, ScheduleJobInput, TeamInput
+from app.services.schedule_job.outputs import ScheduleJobResult
 
 router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
-
-# Real courts are booked in fixed slots, not at an arbitrary minute — every generated match
-# start, and every court booking window, is aligned to this grid (see CourtScheduler).
-TIME_GRID_MINUTES = 30
-
-
-def _round_datetime_up_to_grid(dt: datetime, grid_minutes: int = TIME_GRID_MINUTES) -> datetime:
-    dt = dt.replace(second=0, microsecond=0)
-    remainder = dt.minute % grid_minutes
-    return dt if remainder == 0 else dt + timedelta(minutes=grid_minutes - remainder)
-
-
-def _round_datetime_down_to_grid(dt: datetime, grid_minutes: int = TIME_GRID_MINUTES) -> datetime:
-    dt = dt.replace(second=0, microsecond=0)
-    remainder = dt.minute % grid_minutes
-    return dt if remainder == 0 else dt - timedelta(minutes=remainder)
 
 
 def _derive_schedule_summary(matches: List[Union[models.LegacyMatch, models.LiveMatch]], courts: List[models.Court]) -> Optional[dict]:
@@ -284,161 +267,23 @@ def update_tournament_details(
 
 
 # =====================================================================
-# CP-SAT SCHEDULE GENERATION
+# SCHEDULE GENERATION (asynchronous — docs/deployment_aws.md WI-2)
 # =====================================================================
-def _build_group_template_matches(
-    engine_players: List[EnginePlayer],
-    num_groups: int,
-    engine: FixtureEngine
-) -> List[EngineMatch]:
-    """Generates all group matches followed by a full dynamic knockout bracket with TBDs."""
-    template_matches: List[EngineMatch] = []
-
-    # 1. Group Stage Fixtures
-    group_fixtures = engine.setup_group_stage(engine_players, num_groups=num_groups)
-    for pool_matches in group_fixtures.values():
-        template_matches.extend(pool_matches)
-
-    # 2. Dynamic Knockout Stage (Top 2 from each pool advance) — same bracket builder the
-    # standalone KNOCKOUT format uses, so round-1 seeding and later-round bracket-tree
-    # adjacency both work the same way for a post-group bracket as for a pure knockout one.
-    num_advancing = num_groups * 2
-    current_field = [
-        EnginePlayer(id=f"TBD_Seed_{i}", name=f"TBD Seed {i}", seed=i)
-        for i in range(1, num_advancing + 1)
-    ]
-    template_matches.extend(_build_knockout_template_matches(current_field, engine))
-
-    return template_matches
+# The fixture-building + CP-SAT court-scheduling computation itself lives in
+# app/services/schedule_job/ (compute_schedule) — a DB-free, FastAPI-free pure function, so the
+# same computation can later run inside a Lambda with no DB access (WI-3). Persistence of a
+# finished result lives in app/services/schedule_job/apply.py. This route's own job is just:
+# validate, build a ScheduleJobInput, record a ScheduleRun row, dispatch it, and return
+# immediately — the frontend polls GET .../schedule-runs/{run_id} for the outcome.
+STUCK_RUN_TIMEOUT = timedelta(minutes=15)
 
 
-def default_swiss_rounds(num_players: int) -> int:
-    padded = num_players + (num_players % 2)
-    return max(1, math.ceil(math.log2(padded)))
-
-
-def _build_swiss_template_matches(
-    engine_players: List[EnginePlayer],
-    engine: FixtureEngine,
-    num_swiss_rounds: Optional[int] = None,
-    num_qualifiers: int = 4,
-) -> List[EngineMatch]:
-    """Generates Swiss rounds with real R1 and TBD subsequent rounds + Top 4 Knockouts."""
-    template_matches: List[EngineMatch] = []
-    num_players = len(engine_players)
-    num_swiss_rounds = num_swiss_rounds or default_swiss_rounds(num_players)
-    playable_per_round = num_players // 2
-    has_bye = num_players % 2 == 1
-
-    # Swiss Round 1 (Real pairings)
-    r1_matches = engine.generate_swiss_round(engine_players, round_num=1)
-    template_matches.extend(r1_matches)
-
-    # Swiss Rounds 2..N (TBD placeholders). With an odd field, the round's bye gets its own
-    # unscheduled slot (player2 = None) so it never occupies a court time slot.
-    for r in range(2, num_swiss_rounds + 1):
-        for m_idx in range(1, playable_per_round + 1):
-            template_matches.append(EngineMatch(
-                id=f"SWISS_R{r}_M{m_idx}",
-                round_num=r,
-                stage=EngineMatchStage.SWISS,
-                player1_id=f"TBD_R{r}_{m_idx}A",
-                player2_id=f"TBD_R{r}_{m_idx}B"
-            ))
-        if has_bye:
-            template_matches.append(EngineMatch(
-                id=f"SWISS_R{r}_BYE",
-                round_num=r,
-                stage=EngineMatchStage.SWISS,
-                player1_id=f"TBD_R{r}_BYE",
-                player2_id=None
-            ))
-
-    # Build a normal seeded bracket, capped at the available team count.
-    qualified = [
-        EnginePlayer(id=f"TBD_Seed{i}", name=f"TBD Seed {i}", seed=i)
-        for i in range(1, min(num_qualifiers, num_players) + 1)
-    ]
-    template_matches.extend(_build_knockout_template_matches(qualified, engine))
-
-    return template_matches
-
-
-def _build_knockout_template_matches(
-    entrants: List[EnginePlayer], engine: FixtureEngine,
-) -> List[EngineMatch]:
-    """Builds every knockout round using the shared bracket generator for the seeded round 1,
-    then pairs each later round's winners by bracket-tree adjacency (the winner of match i
-    meets the winner of match i+1) instead of re-seeding from scratch. Re-running the seed-order
-    formula on the winners' list position scrambles later rounds relative to the round-1 seeding
-    — e.g. an 8-player bracket's semifinal would pair seed 1 vs seed 3 instead of seed 1 vs
-    seed 4, since position in the winners list isn't the same thing as bracket-tree adjacency."""
-    template: List[EngineMatch] = []
-    current = entrants
-    round_num = 1
-    while len(current) > 1:
-        if round_num == 1:
-            generated = engine.generate_knockout_stage(current)
-        else:
-            generated = [
-                EngineMatch(id="", round_num=round_num, stage=EngineMatchStage.KNOCKOUT,
-                           player1_id=current[i].id, player2_id=current[i + 1].id)
-                for i in range(0, len(current), 2)
-            ]
-        next_round = []
-        for match_index, match in enumerate(generated, start=1):
-            match.round_num = round_num
-            match.id = f"KO_R{round_num}_M{match_index}"
-            if match.is_bye:
-                next_round.append(EnginePlayer(
-                    id=match.player1_id, name=match.player1_id, seed=len(next_round) + 1,
-                ))
-                continue
-            template.append(match)
-            winner_slot = f"TBD_R{round_num}_M{match_index}_Win"
-            next_round.append(EnginePlayer(id=winner_slot, name=winner_slot, seed=len(next_round) + 1))
-        current = next_round
-        round_num += 1
-    return template
-
-
-def _build_team_template_matches(
-    tournament: models.Tournament,
-    teams: List[models.TournamentTeam],
-    num_groups: int,
-    num_swiss_rounds: Optional[int],
-) -> List[EngineMatch]:
-    if len(teams) < 2:
-        raise HTTPException(status_code=400, detail="At least 2 teams are required to schedule a team tournament.")
-    if any(team.seed is None for team in teams):
-        raise HTTPException(status_code=400, detail="Assign a seed to every team before generating fixtures.")
-    if len({team.seed for team in teams}) != len(teams):
-        raise HTTPException(status_code=400, detail="Team seeds must be unique.")
-    engine_teams = [EnginePlayer(id=team.id, name=team.name, seed=team.seed or 999) for team in teams]
-    engine = FixtureEngine()
-
-    if tournament.format == models.TournamentFormat.GROUP_KNOCKOUT:
-        if num_groups < 1 or num_groups * 2 > len(teams):
-            raise HTTPException(status_code=400, detail="Each group needs at least 2 teams.")
-        return _build_group_template_matches(engine_teams, num_groups, engine)
-    if tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:
-        rounds = num_swiss_rounds or default_swiss_rounds(len(teams))
-        if rounds > len(teams) - 1:
-            raise HTTPException(status_code=400, detail="Teams can play at most team_count - 1 Swiss rounds.")
-        return _build_swiss_template_matches(
-            engine_teams, engine, num_swiss_rounds=rounds, num_qualifiers=min(4, len(teams)),
-        )
-    if tournament.format == models.TournamentFormat.KNOCKOUT:
-        return _build_knockout_template_matches(engine_teams, engine)
-    raise HTTPException(status_code=400, detail="Unsupported team tournament format.")
-
-
-def _generate_team_schedule(
+def _build_team_schedule_input(
     tournament: models.Tournament,
     payload: ScheduleGenerationRequest,
     courts: List[models.Court],
     db: Session,
-) -> ScheduleGenerationResponse:
+) -> ScheduleJobInput:
     teams = db.query(models.TournamentTeam).filter(
         models.TournamentTeam.tournament_id == tournament.id,
     ).order_by(models.TournamentTeam.seed.asc().nullslast()).all()
@@ -457,270 +302,40 @@ def _generate_team_schedule(
         if len(active_players) < required:
             raise HTTPException(status_code=400, detail=f"{team.name} needs at least {required} active players for its tie settings.")
 
-    fixtures = _build_team_template_matches(
-        tournament, teams, payload.num_groups or 2, payload.num_swiss_rounds,
-    )
-    if not fixtures:
-        raise HTTPException(status_code=400, detail="No team fixtures could be generated.")
-
-    # Clears both legacy and LiveMatch rows -- see the has_recorded_live_match comment further
-    # down for why both have to be checked/cleared during the Phase 2.0.3 transition.
-    db.query(models.LegacyTeamTieGame).filter(
-        models.LegacyTeamTieGame.tie_id.in_(
-            db.query(models.TeamTie.id).filter(models.TeamTie.tournament_id == tournament.id)
-        )
-    ).delete(synchronize_session=False)
-    db.query(models.TeamTie).filter(models.TeamTie.tournament_id == tournament.id).delete(synchronize_session=False)
-    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament.id).delete(synchronize_session=False)
-    db.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).delete(synchronize_session=False)
-    db.flush()
-
-    start_time = _round_datetime_down_to_grid(payload.start_time)
-    avg_court_rate = sum(c.hourly_rate for c in courts) / len(courts)
-    court_available_from = {
-        idx + 1: court.available_from_minutes
-        for idx, court in enumerate(courts) if court.available_from_minutes
-    }
-    tie_by_fixture = {}
-    schedule_games = []
-    precedence = []
-    parallel_match_pairs = []
-    play_all = config.get("completion_mode", "MAJORITY") == "PLAY_ALL"
-    for fixture in fixtures:
-        tie_id = f"{tournament.id}_{fixture.id}"
-        team1_id = fixture.player1_id
-        team2_id = fixture.player2_id
-        tie = models.TeamTie(
-            id=tie_id, tournament_id=tournament.id,
-            stage=models.MatchStage(fixture.stage.value), round_num=fixture.round_num,
-            group_id=fixture.group_id,
-            team1_id=team1_id, team2_id=team2_id,
-            winner_team_id=team1_id if fixture.is_bye else None,
-            is_completed=fixture.is_bye,
-        )
-        tie_by_fixture[fixture.id] = tie
-        db.add(tie)
-        if fixture.is_bye:
-            continue
-        previous_game_id = None
-        tie_game_ids = []
-        for order_num, match_type in enumerate(order, start=1):
-            game_id = f"{tie_id}_G{order_num}"
-            schedule_games.append(EngineMatch(
-                id=game_id, round_num=fixture.round_num,
-                stage=EngineMatchStage(fixture.stage.value),
-                group_id=fixture.group_id, player1_id=team1_id, player2_id=team2_id,
-            ))
-            if play_all:
-                parallel_match_pairs.extend((previous_id, game_id) for previous_id in tie_game_ids)
-            elif previous_game_id:
-                precedence.append((previous_game_id, game_id))
-            previous_game_id = game_id
-            tie_game_ids.append(game_id)
-
-    solver_result = CourtScheduler.schedule_matches(
-        matches=schedule_games,
-        num_courts=len(courts),
-        match_duration=tournament.match_duration_minutes,
-        rest_time=tournament.rest_time_minutes,
-        court_hourly_cost=avg_court_rate,
-        time_grid_minutes=TIME_GRID_MINUTES,
-        court_available_from=court_available_from,
-        match_precedence=precedence,
-        allow_overlap_pairs=parallel_match_pairs,
-    )
-    if solver_result["status"] not in ("OPTIMAL", "FEASIBLE"):
-        raise HTTPException(status_code=422, detail=f"Court scheduler could not find a feasible schedule: {solver_result['status']}")
-
-    schedule_lookup = {item["match_id"]: item for item in solver_result["schedule"]}
-    court_index_map = {f"Court_{idx + 1}": court.id for idx, court in enumerate(courts)}
-    for fixture in fixtures:
-        tie = tie_by_fixture[fixture.id]
-        db.add(tie)
-        if fixture.is_bye:
-            continue
-        tie_id = tie.id
-        for order_num, match_type in enumerate(order, start=1):
-            game_id = f"{tie_id}_G{order_num}"
-            scheduled = schedule_lookup.get(game_id)
-            # Folded in via tie_id, not a separate table (Phase 2.0.3). side*_entry*_id stay
-            # NULL here -- which players play this game isn't decided at generation time, only
-            # once the captain locks the lineup (routes_team_ties.py, a later, separate step).
-            # No side*_source either: team-tie-game players are never TBD placeholders (always
-            # chosen from an already-resolved roster), unlike individual-match slots.
-            game = models.LiveMatch(
-                id=game_id,
-                tournament_id=tournament.id,
-                tie_id=tie_id,
-                order_in_tie=order_num,
-                match_type=models.MatchType(match_type),
-                stage=models.LiveMatchStage.FRIENDLY,
-                round_num=fixture.round_num,
-                group_id=fixture.group_id,
-                status=models.LiveMatchStatus.SCHEDULED if scheduled else models.LiveMatchStatus.PENDING,
-            )
-            if scheduled:
-                game.court_id = court_index_map[scheduled["court_id"]]
-                game.scheduled_start = (start_time + timedelta(minutes=scheduled["start_minute"])).replace(tzinfo=timezone.utc)
-                game.scheduled_end = (start_time + timedelta(minutes=scheduled["end_minute"])).replace(tzinfo=timezone.utc)
-            db.add(game)
-
-    for tie in tie_by_fixture.values():
-        if tie.is_completed and tie.stage == models.MatchStage.KNOCKOUT:
-            finalize_team_tie(tie, db)
-    tournament.schedule_summary = {
-        "generated_at": datetime.utcnow().isoformat(),
-        "makespan_minutes": solver_result["makespan_minutes"],
-        "total_billable_hours": solver_result["total_billable_hours"],
-        "total_estimated_cost": solver_result["total_cost"],
-        "flat_booking_cost": math.ceil(solver_result["makespan_minutes"] / TIME_GRID_MINUTES) * (TIME_GRID_MINUTES / 60) * len(courts) * avg_court_rate,
-        "savings": max(
-            math.ceil(solver_result["makespan_minutes"] / TIME_GRID_MINUTES) * (TIME_GRID_MINUTES / 60) * len(courts) * avg_court_rate - solver_result["total_cost"],
-            0.0,
-        ),
-        "court_bookings": {
-            court_index_map[name]: {
-                "booked_from": (start_time + timedelta(minutes=window["booked_from_minute"])).isoformat(),
-                "booked_until": (start_time + timedelta(minutes=window["booked_until_minute"])).isoformat(),
-                "duration_minutes": window["duration_minutes"],
-                "billed_hours": window["billed_hours"],
-                "court_cost": window["court_cost"],
-            }
-            for name, window in solver_result["court_bookings"].items()
-        },
-    }
-    tournament.status = models.TournamentStatus.SCHEDULING
-    notify_tournament_changed(db, tournament.id)
-    db.commit()
-    response_bookings = {
-        court_id: CourtBookingWindow(
-            booked_from=datetime.fromisoformat(item["booked_from"]),
-            booked_until=datetime.fromisoformat(item["booked_until"]),
-            duration_minutes=item["duration_minutes"], billed_hours=item["billed_hours"],
-            court_cost=item["court_cost"],
-        )
-        for court_id, item in tournament.schedule_summary["court_bookings"].items()
-    }
-    return ScheduleGenerationResponse(
-        tournament_id=tournament.id, status=solver_result["status"],
-        makespan_minutes=solver_result["makespan_minutes"],
-        total_billable_hours=solver_result["total_billable_hours"],
-        total_estimated_cost=solver_result["total_cost"],
-        flat_booking_cost=tournament.schedule_summary["flat_booking_cost"],
-        savings=tournament.schedule_summary["savings"],
-        court_bookings=response_bookings,
-        scheduled_matches_count=len(solver_result["schedule"]),
+    return ScheduleJobInput(
+        tournament_id=tournament.id,
+        tournament_type=models.TournamentType.TEAM.value,
+        format=tournament.format.value,
+        start_time=payload.start_time,
+        match_duration_minutes=tournament.match_duration_minutes,
+        rest_time_minutes=tournament.rest_time_minutes,
+        max_time_seconds=settings.SOLVER_MAX_SECONDS,
+        courts=[
+            CourtInput(id=c.id, hourly_rate=c.hourly_rate, available_from_minutes=c.available_from_minutes)
+            for c in courts
+        ],
+        teams=[TeamInput(id=t.id, name=t.name, seed=t.seed) for t in teams],
+        num_groups=payload.num_groups or 2,
+        num_swiss_rounds=payload.num_swiss_rounds,
+        match_order=order,
+        completion_mode=config.get("completion_mode", "MAJORITY"),
     )
 
 
-def _build_team_friendly_template_matches(
-    real_db_players: List[models.Entry],
-    matches_per_player: Optional[int],
-) -> List[EngineMatch]:
-    """
-    Validates the roster is ready for the TEAM_FRIENDLY format and generates the cross-team
-    singles schedule. Teams don't need to be the same size: `matches_per_player` sets the exact
-    match count for every player on the SMALLER team, and the larger team's players split that
-    same total among themselves as evenly as possible (differing by at most one match each) —
-    since every match has exactly one player from each side, this is the only way to keep both
-    teams' totals equal, which is required for a valid assignment to exist.
-    Raises HTTPException(400) with a message naming the problem, so the organiser gets a clear
-    fix-it instruction rather than a solver error.
-    """
-    if not matches_per_player or matches_per_player < 1:
-        raise HTTPException(status_code=400, detail="Set how many matches each player should play.")
-
-    missing_team = [p.name for p in real_db_players if p.team not in ("A", "B")]
-    if missing_team:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Assign a team (A or B) to every player first. Missing: {', '.join(missing_team)}"
-        )
-
-    team_a_db = [p for p in real_db_players if p.team == "A"]
-    team_b_db = [p for p in real_db_players if p.team == "B"]
-    if len(team_a_db) < 2 or len(team_b_db) < 2:
-        raise HTTPException(
-            status_code=400,
-            detail="Each team needs at least 2 players for a cross-team friendly schedule."
-        )
-
-    smaller_db, larger_db = (
-        (team_a_db, team_b_db) if len(team_a_db) <= len(team_b_db) else (team_b_db, team_a_db)
-    )
-    n_small, n_large = len(smaller_db), len(larger_db)
-    if matches_per_player > n_large:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{matches_per_player} matches per player isn't possible with {n_large} "
-                "players on the other team — opponents can't repeat."
-            )
-        )
-
-    team_a = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 1) for p in team_a_db]
-    team_b = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 1) for p in team_b_db]
-
-    quotas = {p.id: matches_per_player for p in smaller_db}
-    total_matches = matches_per_player * n_small
-    base, remainder = divmod(total_matches, n_large)
-    for idx, p in enumerate(larger_db):
-        quotas[p.id] = base + (1 if idx < remainder else 0)
-
-    try:
-        return TeamFriendlyGenerator.generate_crossover_matches(team_a, team_b, quotas)
-    except InfeasibleQuotaError as e:
-        raise HTTPException(status_code=400, detail=e.detail)
-
-
-def _build_round_robin_template_matches(
-    real_db_players: List[models.Entry],
-    matches_per_player: Optional[int],
-) -> List[EngineMatch]:
-    """
-    Validates the roster is ready for the ROUND_ROBIN format and generates a quota-based
-    pairing: every player gets exactly `matches_per_player` matches against distinct random
-    opponents drawn from the whole roster (not necessarily everyone-plays-everyone).
-    Raises HTTPException(400) with a message naming the problem, so the organiser gets a clear
-    fix-it instruction rather than a solver error.
-    """
-    if not matches_per_player or matches_per_player < 1:
-        raise HTTPException(status_code=400, detail="Set how many matches each player should play.")
-
-    if matches_per_player > len(real_db_players) - 1:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{matches_per_player} matches per player isn't possible with "
-                f"{len(real_db_players)} players — opponents can't repeat."
-            )
-        )
-
-    engine_players = [EnginePlayer(id=p.id, name=p.name, seed=p.seed or 1) for p in real_db_players]
-
-    try:
-        return FlexibleRoundRobinGenerator.generate_quota_matches(engine_players, matches_per_player)
-    except InfeasibleQuotaError:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{len(real_db_players)} players × {matches_per_player} matches each isn't a "
-                "valid schedule — that total must be an even number, since every match counts "
-                "toward two players at once. Try an adjacent match count."
-            )
-        )
-
-
-@router.post("/{tournament_id}/generate-schedule", response_model=ScheduleGenerationResponse)
+@router.post("/{tournament_id}/generate-schedule", response_model=ScheduleRunAccepted, status_code=202)
 def generate_tournament_schedule(
     tournament_id: str,
     payload: ScheduleGenerationRequest,
+    background_tasks: BackgroundTasks,
     current_user: CurrentUser = Depends(require_organiser),
     db: Session = Depends(get_db)
 ):
     """
-    Executes the Fixture Engine and CP-SAT Solver to generate a cost-optimized court schedule.
-    Persists placeholders, court slots, and matches into PostgreSQL.
+    Validates the request, builds a ScheduleJobInput from the current roster/courts, and
+    queues it as a ScheduleRun — the actual computation (fixture engine + CP-SAT solver) and
+    persistence happen out-of-request (app/services/schedule_job/backend.py,
+    SCHEDULER_BACKEND="local" today, "lambda" from WI-3). Poll
+    GET .../schedule-runs/{run_id} for the outcome.
     """
     tournament = db.query(models.Tournament).filter(models.Tournament.id == tournament_id).first()
     if not tournament:
@@ -748,29 +363,9 @@ def generate_tournament_schedule(
     # somehow already been recorded — regenerating would silently erase it. Byes and
     # withdrawal walkovers are auto-resolved bookkeeping, not played results, so they're
     # fine to wipe — in fact a withdrawal walkover is exactly what regeneration is for.
-    #
-    # Checked against both the legacy tables and LiveMatch (Phase 2.0.3 transition: a
-    # tournament scheduled before this cutover has its real data in the legacy tables; one
-    # scheduled after it has real data in LiveMatch instead — never a mix for the same
-    # tournament, but this route can't assume which state any given tournament is in until
-    # 2.0.3.6 drops the legacy tables entirely).
-    has_recorded_result = db.query(models.LegacyMatch).filter(
-        models.LegacyMatch.tournament_id == tournament_id,
-        models.LegacyMatch.is_completed == True,
-        models.LegacyMatch.is_bye == False,
-        models.LegacyMatch.is_walkover == False,
-    ).first()
-    has_recorded_team_game = db.query(models.LegacyTeamTieGame).join(models.TeamTie).filter(
-        models.TeamTie.tournament_id == tournament_id,
-        models.LegacyTeamTieGame.is_completed == True,
-        models.LegacyTeamTieGame.is_skipped == False,
-    ).first()
-    has_recorded_live_match = db.query(models.LiveMatch).filter(
-        models.LiveMatch.tournament_id == tournament_id,
-        models.LiveMatch.status == models.LiveMatchStatus.COMPLETED,
-        models.LiveMatch.result_type == models.MatchResultType.NORMAL,
-    ).first()
-    if has_recorded_result or has_recorded_team_game or has_recorded_live_match:
+    # Shared with handle_schedule_result's own re-check once the computation finishes, so the
+    # rule can never drift between the two check points.
+    if has_recorded_result(db, tournament_id):
         raise HTTPException(
             status_code=400,
             detail="Cannot regenerate — at least one match already has a recorded result, which would be lost."
@@ -790,213 +385,97 @@ def generate_tournament_schedule(
         raise HTTPException(status_code=400, detail="At least 1 court must be configured for this tournament.")
 
     if tournament.tournament_type == models.TournamentType.TEAM:
-        return _generate_team_schedule(tournament, payload, courts, db)
-
-    # Convert DB players to Engine dataclass format
-    engine_players = [
-        EnginePlayer(id=p.id, name=p.name, seed=p.seed or (idx + 1))
-        for idx, p in enumerate(real_players)
-    ]
-
-    engine = FixtureEngine()
-
-    # 1. Generate format-specific template fixtures
-    if tournament.format == models.TournamentFormat.GROUP_KNOCKOUT:
-        num_groups = payload.num_groups or 2
-        if num_groups < 1 or num_groups * 2 > len(engine_players):
-            raise HTTPException(status_code=400, detail="Each group needs at least 2 players.")
-        template_matches = _build_group_template_matches(
-            engine_players=engine_players,
-            num_groups=num_groups,
-            engine=engine
-        )
-    elif tournament.format == models.TournamentFormat.SWISS_KNOCKOUT:
-        max_rounds = len(engine_players) - 1
-        if payload.num_swiss_rounds and payload.num_swiss_rounds > max_rounds:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"{len(engine_players)} players can play at most {max_rounds} Swiss rounds "
-                    "without repeating an opponent."
-                )
-            )
-        template_matches = _build_swiss_template_matches(
-            engine_players=engine_players,
-            engine=engine,
-            num_swiss_rounds=payload.num_swiss_rounds
-        )
-    elif tournament.format == models.TournamentFormat.KNOCKOUT:
-        template_matches = _build_knockout_template_matches(engine_players, engine)
-    elif tournament.format == models.TournamentFormat.TEAM_FRIENDLY:
-        # No seed is threaded through from the payload — leaving it unset lets the generator's
-        # RNG draw fresh randomness each call, so "Regenerate schedule" naturally produces a
-        # different valid draw every time without needing a new request field for this format.
-        template_matches = _build_team_friendly_template_matches(
-            real_db_players=real_players,
-            matches_per_player=payload.matches_per_player,
-        )
-    elif tournament.format == models.TournamentFormat.ROUND_ROBIN:
-        template_matches = _build_round_robin_template_matches(
-            real_db_players=real_players,
-            matches_per_player=payload.matches_per_player,
-        )
+        job_input = _build_team_schedule_input(tournament, payload, courts, db)
     else:
-        raise HTTPException(status_code=400, detail="Unsupported tournament format")
-
-    # 2. Run CP-SAT Court Optimization
-    # Anchor to a grid boundary: each court's booking window is floored/ceiled to the grid
-    # relative to this start time, so if the start time itself is off-grid (e.g. an organiser
-    # picks 9:07), the very first court window would too. Rounding down never costs real time,
-    # since nothing was scheduled before the first match anyway.
-    start_time = _round_datetime_down_to_grid(payload.start_time)
-    avg_court_rate = sum(c.hourly_rate for c in courts) / len(courts) if courts else 40.0
-    # Index 1..N in the same order courts are enumerated everywhere else in this function (see
-    # court_index_map below) — a court with no delay configured is omitted and defaults to 0
-    # inside the solver, same as before staggered availability existed.
-    court_available_from = {
-        idx + 1: c.available_from_minutes for idx, c in enumerate(courts) if c.available_from_minutes
-    }
-    solver_result = CourtScheduler.schedule_matches(
-        matches=template_matches,
-        num_courts=len(courts),
-        match_duration=tournament.match_duration_minutes,
-        rest_time=tournament.rest_time_minutes,
-        court_hourly_cost=avg_court_rate,
-        time_grid_minutes=TIME_GRID_MINUTES,
-        court_available_from=court_available_from,
-    )
-
-    if solver_result["status"] not in ("OPTIMAL", "FEASIBLE"):
-        raise HTTPException(
-            status_code=422,
-            detail=f"CP-SAT solver could not find a feasible schedule: {solver_result['status']}"
-        )
-
-    # 3. Clean up prior generated data if re-running. Covers both the legacy tables (this
-    # tournament's real data, if scheduled before the Phase 2.0.3 cutover) and LiveMatch (real
-    # data if scheduled after the cutover, or leftover rows from Phase 2.0.2's one-time
-    # backfill of a tournament that existed before this code shipped) -- see the
-    # has_recorded_live_match comment above for why both are checked.
-    db.query(models.LegacyMatch).filter(models.LegacyMatch.tournament_id == tournament_id).delete()
-    db.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament_id).delete()
-    db.query(models.Entry).filter(
-        models.Entry.tournament_id == tournament_id,
-        models.Entry.is_placeholder == True
-    ).delete()
-    db.flush()
-
-    # 4. Map Court 1..N index to Court database UUIDs
-    court_index_map = {f"Court_{idx+1}": court.id for idx, court in enumerate(courts)}
-
-    # 5. Persist scheduled matches directly to LiveMatch. No placeholder Entry rows anymore
-    # (Phase 2.0.3's whole point) -- an unresolved TBD slot's descriptive string (e.g.
-    # "TBD_R1_M1_Win") goes straight into side*_source instead of being faked into a fake
-    # Entry row just to satisfy an FK. Unscoped (no tournament-id prefix): side*_source isn't
-    # a primary key with a global-uniqueness constraint like the old placeholder Entry.id was,
-    # and match_progression.py's resolution queries are already tournament_id-scoped, so there
-    # was never a real collision risk to guard against here.
-    schedule_lookup = {item["match_id"]: item for item in solver_result["schedule"]}
-    persisted_matches_count = 0
-
-    for m in template_matches:
-        sched_item = schedule_lookup.get(m.id)
-
-        match_id = f"{tournament_id}_{m.id}" if not m.id.startswith(tournament_id) else m.id
-        side1_resolved = m.player1_id if not str(m.player1_id).startswith("TBD") else None
-        side2_resolved = m.player2_id if m.player2_id and not str(m.player2_id).startswith("TBD") else None
-
-        if m.is_completed:
-            live_status = models.LiveMatchStatus.COMPLETED
-        elif sched_item:
-            live_status = models.LiveMatchStatus.SCHEDULED
-        else:
-            live_status = models.LiveMatchStatus.PENDING
-
-        db_match = models.LiveMatch(
-            id=match_id,
+        job_input = ScheduleJobInput(
             tournament_id=tournament_id,
-            match_type=models.MatchType.SINGLES,
-            stage=models.LiveMatchStage(m.stage.value),
-            round_num=m.round_num,
-            group_id=m.group_id,
-            side1_entry1_id=side1_resolved,
-            side2_entry1_id=side2_resolved,
-            side1_source=m.player1_id if side1_resolved is None else None,
-            side2_source=m.player2_id if (m.player2_id and side2_resolved is None) else None,
-            status=live_status,
-            # Gated on is_completed too, not just is_bye: a future-round TBD bye slot (e.g.
-            # Swiss round 2's "TBD_R2_BYE", built before the actual bye recipient is known)
-            # also has player2_id=None (hence is_bye=True) but isn't resolved yet -- only an
-            # already-decided bye (round 1's, auto-resolved at generation time) gets a result
-            # here. The still-unresolved one gets result_type=None/winner_side=None like any
-            # other pending match, and is finalized later by _check_and_transition_swiss.
-            result_type=models.MatchResultType.BYE if (m.is_bye and m.is_completed) else None,
-            # A bye's "winner" is always side 1 -- is_bye means there was never a side 2 at
-            # all (datatypes.Match.is_bye is defined as player2_id is None), not an unresolved
-            # opponent, so side 1 advances automatically by definition.
-            winner_side=1 if (m.is_bye and m.is_completed) else None,
+            tournament_type=models.TournamentType.INDIVIDUAL.value,
+            format=tournament.format.value,
+            start_time=payload.start_time,
+            match_duration_minutes=tournament.match_duration_minutes,
+            rest_time_minutes=tournament.rest_time_minutes,
+            max_time_seconds=settings.SOLVER_MAX_SECONDS,
+            courts=[
+                CourtInput(id=c.id, hourly_rate=c.hourly_rate, available_from_minutes=c.available_from_minutes)
+                for c in courts
+            ],
+            entries=[EntryInput(id=p.id, name=p.name, seed=p.seed, team=p.team) for p in real_players],
+            num_groups=payload.num_groups,
+            num_swiss_rounds=payload.num_swiss_rounds,
+            matches_per_player=payload.matches_per_player,
         )
 
-        if sched_item:
-            court_idx_str = sched_item["court_id"]
-            db_match.court_id = court_index_map.get(court_idx_str)
-            # scheduled_start/scheduled_end are timestamptz; start_time is naive-but-UTC
-            # (same convention as the rest of this codebase) -- attach tzinfo explicitly
-            # rather than rely on the DB session's timezone setting for a naive insert.
-            db_match.scheduled_start = (start_time + timedelta(minutes=sched_item["start_minute"])).replace(tzinfo=timezone.utc)
-            db_match.scheduled_end = (start_time + timedelta(minutes=sched_item["end_minute"])).replace(tzinfo=timezone.utc)
-            persisted_matches_count += 1
+    # Supersede any run still in flight for this tournament — a new request makes any older,
+    # not-yet-applied one stale. Updates status rather than deleting: ScheduleRun is kept as a
+    # permanent history, same as every other append-only table in this app.
+    db.query(models.ScheduleRun).filter(
+        models.ScheduleRun.tournament_id == tournament_id,
+        models.ScheduleRun.status.in_(["QUEUED", "RUNNING"]),
+    ).update({"status": "SUPERSEDED"}, synchronize_session=False)
 
-        db.add(db_match)
-
-    # 7. Structure court booking windows for the API response. Keyed by court ID, not name —
-    # a court can be renamed at any time after this, and that key must keep resolving on the
-    # frontend regardless (see CourtBookingsSection / ScheduleSummaryTab).
-    response_bookings = {}
-    for court_key, b_info in solver_result["court_bookings"].items():
-        db_court_id = court_index_map.get(court_key, court_key)
-
-        response_bookings[db_court_id] = CourtBookingWindow(
-            booked_from=start_time + timedelta(minutes=b_info["booked_from_minute"]),
-            booked_until=start_time + timedelta(minutes=b_info["booked_until_minute"]),
-            duration_minutes=b_info["duration_minutes"],
-            billed_hours=b_info["billed_hours"],
-            court_cost=b_info["court_cost"]
-        )
-
-    # 8. Cost comparison: the CP-SAT plan de-ramps courts as rounds finish, vs. the
-    # naive baseline of renting every court for the full tournament makespan.
-    flat_hours_per_court = math.ceil(solver_result["makespan_minutes"] / 30) * 0.5
-    flat_booking_cost = flat_hours_per_court * len(courts) * avg_court_rate
-    savings = max(flat_booking_cost - solver_result["total_cost"], 0.0)
-
-    generated_at = datetime.utcnow()
-    tournament.schedule_summary = {
-        "generated_at": generated_at.isoformat(),
-        "makespan_minutes": solver_result["makespan_minutes"],
-        "total_billable_hours": solver_result["total_billable_hours"],
-        "total_estimated_cost": solver_result["total_cost"],
-        "flat_booking_cost": flat_booking_cost,
-        "savings": savings,
-        "court_bookings": {name: window.model_dump(mode="json") for name, window in response_bookings.items()},
-    }
-
-    # 9. Schedule is ready but play hasn't started yet — the organiser starts it explicitly.
-    tournament.status = models.TournamentStatus.SCHEDULING
-    notify_tournament_changed(db, tournament_id)
-    db.commit()
-
-    return ScheduleGenerationResponse(
+    run = models.ScheduleRun(
         tournament_id=tournament_id,
-        status=solver_result["status"],
-        makespan_minutes=solver_result["makespan_minutes"],
-        total_billable_hours=solver_result["total_billable_hours"],
-        total_estimated_cost=solver_result["total_cost"],
-        flat_booking_cost=flat_booking_cost,
-        savings=savings,
-        court_bookings=response_bookings,
-        scheduled_matches_count=persisted_matches_count
+        requested_by=current_user.id,
+        status="QUEUED",
+        params=job_input.model_dump(mode="json"),
     )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    dispatch_schedule_job(db, background_tasks, run, job_input)
+
+    return ScheduleRunAccepted(run_id=run.id, status=run.status)
+
+
+@router.get("/{tournament_id}/schedule-runs/{run_id}", response_model=ScheduleRunStatusResponse)
+def get_schedule_run(
+    tournament_id: str,
+    run_id: str,
+    current_user: CurrentUser = Depends(require_organiser),
+    db: Session = Depends(get_db)
+):
+    """Polled by the frontend after generate-schedule returns a run id. A run stuck in
+    QUEUED/RUNNING past STUCK_RUN_TIMEOUT is treated as failed — checked lazily here rather
+    than by any background monitor, since nothing else ever reads a run this soon after it's
+    abandoned."""
+    tournament = db.query(models.Tournament).filter(models.Tournament.id == tournament_id).first()
+    if not tournament:
+        raise HTTPException(status_code=404, detail="Tournament not found")
+    ensure_tournament_access(tournament, current_user, db)
+
+    run = db.query(models.ScheduleRun).filter(
+        models.ScheduleRun.id == run_id,
+        models.ScheduleRun.tournament_id == tournament_id,
+    ).first()
+    if not run:
+        raise HTTPException(status_code=404, detail="Schedule run not found")
+
+    if run.status in ("QUEUED", "RUNNING") and datetime.now(timezone.utc) - run.created_at > STUCK_RUN_TIMEOUT:
+        run.status = "FAILED"
+        run.error = "Timed out waiting for the scheduler."
+        run.finished_at = datetime.now(timezone.utc)
+        db.commit()
+
+    summary = None
+    if run.status == "APPLIED" and run.result:
+        result = ScheduleJobResult.model_validate(run.result)
+        court_bookings = {
+            court_id: CourtBookingWindow(**booking.model_dump())
+            for court_id, booking in result.court_bookings.items()
+        }
+        summary = ScheduleGenerationResponse(
+            tournament_id=tournament_id, status=result.status,
+            makespan_minutes=result.makespan_minutes,
+            total_billable_hours=result.total_billable_hours,
+            total_estimated_cost=result.total_estimated_cost,
+            flat_booking_cost=result.flat_booking_cost,
+            savings=result.savings,
+            court_bookings=court_bookings,
+            scheduled_matches_count=result.scheduled_matches_count,
+        )
+
+    return ScheduleRunStatusResponse(run_id=run.id, status=run.status, error=run.error, summary=summary)
 
 @router.delete("/{tournament_id}", status_code=status.HTTP_200_OK)
 def delete_tournament(
@@ -1060,6 +539,7 @@ def start_tournament(
 @router.post("/{tournament_id}/end", response_model=TournamentResponse)
 def end_tournament(
     tournament_id: str,
+    background_tasks: BackgroundTasks,
     current_user: CurrentUser = Depends(require_organiser),
     db: Session = Depends(get_db)
 ):
@@ -1113,6 +593,9 @@ def end_tournament(
     notify_tournament_changed(db, tournament_id)
     db.commit()
     db.refresh(tournament)
+    # Pre-close dump (docs/deployment_aws.md WI-5) -- a flag write, not the dump itself, so
+    # this never blocks the response even if the backup side is slow or unavailable.
+    background_tasks.add_task(trigger_backup_now)
     return tournament
 
 

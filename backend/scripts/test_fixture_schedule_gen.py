@@ -39,7 +39,8 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi import HTTPException  # noqa: E402
-from app.api import routes_tournaments as rt  # noqa: E402
+from app.services.schedule_job import compute as rt  # noqa: E402
+from app.services.schedule_job.errors import ScheduleComputationError  # noqa: E402
 from app.db import models  # noqa: E402
 from app.services.fixture_engine.datatypes import Player as EP, MatchStage  # noqa: E402
 from app.services.fixture_engine.fixture_engine import FixtureEngine  # noqa: E402
@@ -289,7 +290,7 @@ def run_fixture_case(fmt, params, case):
     t = time.perf_counter()
     try:
         ms = build()
-    except HTTPException as e:
+    except (HTTPException, ScheduleComputationError) as e:
         return dict(outcome="REJECTED_OK" if not valid else "REJECTED_VALID",
                     seconds=time.perf_counter() - t, problems=str(e.detail)[:200]), None
     except Exception as e:  # noqa: BLE001
@@ -484,7 +485,7 @@ def run_schedule_case(fmt, params, ms, courts, avail=None, precedence=(), parall
 
 
 def team_tie_games(fixtures, games_per_tie, play_all):
-    """Same expansion as _generate_team_schedule: each tie becomes N games."""
+    """Same expansion as app/services/schedule_job/apply.py's _apply_team_result: each tie becomes N games."""
     from app.services.fixture_engine.datatypes import Match
     games, precedence, parallel = [], [], []
     for f in fixtures:
@@ -633,10 +634,10 @@ def phase_schedule(quick, formats, limit):
             continue
         t0 = time.perf_counter()
         try:
-            fixtures = rt._build_team_template_matches(tour, teams, 2, None)
+            fixtures = rt._build_team_template_matches(tour.format.value, teams, 2, None)
             games, prec, par = team_tie_games(fixtures, params["games_per_tie"], params["play_all"])
             res = run_schedule_case(fmt, params, games, params["courts"], precedence=prec, parallel=par)
-        except HTTPException as e:
+        except (HTTPException, ScheduleComputationError) as e:
             res = dict(outcome="REJECTED_OK" if params["teams"] < 4 and fmt == "GROUP_KNOCKOUT" else "REJECTED_VALID",
                        seconds=time.perf_counter() - t0, problems=str(e.detail))
         except Exception as e:  # noqa: BLE001

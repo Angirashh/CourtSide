@@ -1,0 +1,64 @@
+# Builds the scheduler Lambda image (backend/scheduler_lambda/) and pushes it to ECR + updates
+# the Lambda's code (docs/deployment_aws.md WI-3). NOT runnable yet: it needs an AWS OIDC role
+# (secrets.AWS_DEPLOY_ROLE_ARN) and the ECR repo + Lambda function from deploy/aws/README.md to
+# already exist. Wire those up before relying on this, or trigger it manually once they do.
+name: Deploy scheduler Lambda
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/services/fixture_engine/**"
+      - "backend/app/services/scheduling_engine/**"
+      - "backend/app/services/schedule_job/**"
+      - "backend/scheduler_lambda/**"
+
+concurrency:
+  group: deploy-scheduler
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: courtside-scheduler
+  LAMBDA_FUNCTION_NAME: courtside-scheduler
+
+jobs:
+  deploy:
+    name: Build and deploy scheduler Lambda
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # for AWS OIDC -- see deploy/aws/README.md
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/scheduler_lambda/Dockerfile
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
+
+      - name: Update Lambda function code
+        run: |
+          aws lambda update-function-code \
+            --function-name ${{ env.LAMBDA_FUNCTION_NAME }} \
+            --image-uri ${{ steps.ecr-login.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}

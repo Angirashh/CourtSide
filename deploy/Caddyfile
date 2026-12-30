@@ -1,0 +1,12 @@
+# Automatic HTTPS for the API (docs/deployment_aws.md WI-4). $DOMAIN comes from deploy/.env,
+# e.g. courtside.in -> this serves api.courtside.in. Caddy fetches/renews the TLS cert itself
+# (Let's Encrypt) the first time it can reach this host on 80/443 with real DNS pointed at it.
+api.{$DOMAIN} {
+	encode gzip
+	reverse_proxy api:8000 {
+		# SSE (live score push, GET /public/tournaments/{id}/events) needs the response
+		# streamed through unbuffered -- Caddy's default buffering would hold each
+		# pg_notify wake-up until enough bytes accumulate, defeating the whole point.
+		flush_interval -1
+	}
+}

@@ -1,0 +1,20 @@
+# AWS Amplify Hosting build spec for the frontend (docs/deployment_aws.md WI-6). Monorepo
+# setting: appRoot points Amplify at frontend/ so it never tries to build the backend.
+version: 1
+applications:
+  - appRoot: frontend
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - npm ci
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: dist
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*

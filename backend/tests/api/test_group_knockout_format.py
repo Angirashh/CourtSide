@@ -1,6 +1,6 @@
 from app.core.security import create_access_token
 from app.db import models
-from app.api.routes_tournaments import _build_knockout_template_matches
+from app.services.schedule_job.compute import _build_knockout_template_matches
 from app.services.fixture_engine.datatypes import Player as EnginePlayer
 from app.services.fixture_engine.fixture_engine import FixtureEngine
 
@@ -37,6 +37,16 @@ def _add_player(client, headers, tournament_id, name, seed):
     return resp.json()["id"]
 
 
+def _generate_schedule(client, headers, tournament_id, payload):
+    """POSTs generate-schedule (now async -- WI-2) and polls the resulting run to completion.
+    TestClient runs BackgroundTasks synchronously before .post() returns, so by the time this
+    GET fires the run is already in a terminal state; no actual waiting happens."""
+    resp = client.post(f"{API}/tournaments/{tournament_id}/generate-schedule", json=payload, headers=headers)
+    assert resp.status_code == 202, resp.text
+    run_id = resp.json()["run_id"]
+    return client.get(f"{API}/tournaments/{tournament_id}/schedule-runs/{run_id}", headers=headers).json()
+
+
 def test_generate_schedule_rejects_too_many_groups_for_roster(client, db_session):
     """3 players can't fill 3 groups of >=2 each. The team-tournament path already rejects this
     (see _build_team_template_matches), but the individual GROUP_KNOCKOUT path had no
@@ -46,13 +56,9 @@ def test_generate_schedule_rejects_too_many_groups_for_roster(client, db_session
     for i in range(1, 4):
         _add_player(client, headers, tournament.id, f"P{i}", i)
 
-    resp = client.post(
-        f"{API}/tournaments/{tournament.id}/generate-schedule",
-        json={"start_time": "2026-01-01T09:00:00", "num_groups": 3},
-        headers=headers,
-    )
-    assert resp.status_code == 400, resp.text
-    assert "at least 2 players" in resp.json()["detail"].lower()
+    run = _generate_schedule(client, headers, tournament.id, {"start_time": "2026-01-01T09:00:00", "num_groups": 3})
+    assert run["status"] == "FAILED", run
+    assert "at least 2 players" in run["error"].lower()
 
 
 def test_knockout_bracket_pairs_adjacent_round_winners_beyond_round_one():

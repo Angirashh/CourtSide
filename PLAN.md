@@ -232,7 +232,56 @@ defer rating entirely rather than resolve it now)
   status guard whatsoever).
 
 ## Phase 4 — Hosting move
-- [ ] Specified in `docs/DEPLOYMENT_AWS.md` (doesn't exist in this repo yet — create or confirm location/contents before this phase). Independent of Phases 1–3; can ship before/after/alongside.
+Specified in `docs/deployment_aws.md` (now exists; the architecture.md pointer's `DEPLOYMENT_AWS.md`
+casing is just stale, matches this repo's other lowercase doc filenames). Independent of Phases
+1–3; can ship before/after/alongside, including while Phase 2 cleanup (2.0.3.6.6/2.0.4) sits
+paused awaiting an owner checkpoint. Owner decision (2026-12-24): Render + Vercel + Supabase are
+kept permanently as a cold backup/fallback after cutover, not deleted on a 2-week timer as the
+doc's WI-9 step 6 and open question 4 (§8) propose — revisit WI-9/WI-7's "delete render.yaml"
+step when they're actually scoped.
+
+Work through the doc's WI-1 → WI-9 in order, same discipline as every other phase here: scope
+the next WI in detail (Plan mode + Explore agents) right before building it, write → verify →
+commit, flag any place the doc's own text turns out stale against the current codebase rather
+than silently reconciling it.
+
+- [x] WI-1 — Extract the scheduling computation into a pure, DB-free, FastAPI-free function
+  (`compute_schedule`), so the same computation can later run inside a Lambda with no DB access.
+  No async job queue/Lambda/`schedule_runs` table yet — that's WI-2/WI-3.
+- [x] WI-2 — Async job + `schedule_runs` table. `generate-schedule` now returns 202 + a run id
+  immediately; a new `GET .../schedule-runs/{run_id}` is polled for the outcome. "local" backend
+  (`SCHEDULER_BACKEND=local`, the only one wired up so far) runs `compute_schedule` in a FastAPI
+  `BackgroundTasks` callback. An HMAC-signed `POST /internal/schedule-runs/{run_id}/result` also
+  exists now, unused until WI-3's Lambda backend calls it.
+- [x] WI-3 — Lambda scheduler package. `backend/scheduler_lambda/` (handler + Dockerfile), the
+  `"lambda"` backend branch wired to `boto3`, `deploy/aws/README.md` with exact CLI commands,
+  `.github/workflows/deploy-scheduler.yml` (not runnable yet -- needs the owner's AWS OIDC role).
+- [x] WI-4 — Production server on Lightsail. `deploy/` compose+Caddy+postgres.conf stack +
+  bootstrap script; removed Celery/Redis entirely; `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` made
+  configurable. Verified locally (postgres+api, no caddy/real domain) -- not provisioned for real.
+- [x] WI-5 — Backups to S3. `backup` compose service (hourly + on-trigger `pg_dump` -> S3),
+  `end_tournament` fires an immediate dump via a shared flag file, `restore.sh`/`restore-test.sh`
+  + disaster-recovery runbook in `deploy/aws/README.md`. Verified locally against a real
+  S3-API-compatible server (Adobe S3Mock) -- no real AWS account provisioned.
+- [x] WI-6 — Frontend on Amplify Hosting. `amplify.yml`, `frontend/customHttp.yml`,
+  `deploy/amplify/custom-rules.json`, and a `VITE_SSE_ORIGIN` escape hatch for the one
+  long-lived connection (public live-score SSE) in case Amplify's CDN-backed proxy can't carry
+  it -- documented as a post-deploy check, not asserted. `frontend/vercel.json` stays permanently
+  (owner decision), not deleted after cutover as the doc's own step 6 proposed.
+- [x] WI-7 — CI/CD. `ci.yml` gets the `app.main`-never-imports-`ortools` check and a new
+  `lambda-image` job (builds the Lambda image, no push, + runs the isolation test); new manual
+  `deploy-api.yml` (SSH + rebuild + poll real public `/health`) -- not runnable yet, no secrets.
+  (minus the "delete render.yaml after cutover" step and the doc's own vercel.json/deploy-to-
+  vercel teardown bullet — see owner decision above)
+- [x] WI-8 — Monitoring and cost guardrails. `/health` now checks DB connectivity;
+  a new disk-usage background task warns to logs + Sentry at 80% full; the scheduler Lambda
+  gets an optional Sentry DSN; `deploy/aws/README.md` §10 documents the AWS Budget and
+  Lightsail alarms (pure AWS-side config, not runnable here).
+- [x] WI-9 — Cutover runbook. New `deploy/CUTOVER.md`; extended `restore.sh` to accept a local
+  dump file (not just an S3 key); new `compare-row-counts.sh` gate (source vs. the real
+  compose `postgres` service). Keeps Render/Vercel/Supabase live afterward, not torn down — see
+  owner decision above. **Phase 4 (AWS hosting move) is now fully scoped and implemented,
+  WI-1 through WI-9.**
 
 ## Phase 5 — Cost
 - [ ] `schedule_runs`, `court_bookings`, `tournament_expenses` tables
@@ -3056,6 +3105,656 @@ Phase 2/3 groundwork per the 2026-12-07 deferral decision above.
     than anything above — everything so far has been purely additive. Want a checkpoint with
     the owner before deleting classes and writing a migration that drops tables, rather than
     rolling straight through.
+
+- **2026-12-24, Phase 4 (hosting move) kicked off, WI-1 done.** `docs/deployment_aws.md` now
+  exists (owner-agreed hosting plan). Scoped via Plan mode + 2 parallel Explore agents + 1 Plan
+  agent before writing anything, given the doc was written against a stale snapshot of the
+  codebase (pre-dates this file's own Phase 0 Alembic cutover and the Entry/Player/Account
+  rename). Two real mismatches found and corrected before building: the doc assumes
+  `ensure_*`/`app/db/migrations.py` still exist (they don't — deleted in Phase 0, WI-2's
+  `schedule_runs` table needs a real Alembic revision instead) and describes WI-2 persistence as
+  "placeholder Entry rows" (verified: today's route writes `LiveMatch` rows with
+  `side*_source` text columns directly, no placeholder `Entry` rows at all). Owner decision:
+  Render/Vercel/Supabase stay as a permanent cold backup, not deleted after a 2-week window —
+  changes WI-9's runbook and drops WI-7's "delete render.yaml" step (see the Phase 4 heading
+  above).
+  - **WI-1 goal**: extract the fixture-building + CP-SAT court-scheduling computation out of
+    `routes_tournaments.py` into a pure, DB-free, FastAPI-free `compute_schedule` function, so
+    the identical computation can later run inside a Lambda with no DB access (WI-3) while the
+    API keeps today's synchronous, auto-apply behavior unchanged (no async job queue yet — WI-2).
+  - **New package `backend/app/services/schedule_job/`**: `errors.py`
+    (`ScheduleComputationError`, a plain exception — this package must stay importable with no
+    `fastapi`/DB dependency), `inputs.py` (`ScheduleJobInput`/`CourtInput`/`EntryInput`/
+    `TeamInput`, pydantic/stdlib only), `outputs.py` (`ScheduleJobResult`/`MatchResult`/
+    `TeamTieResult`/`CourtBookingResult`, shaped to build `LiveMatch`/`TeamTie` rows directly —
+    not the old `Match`/placeholder-`Entry` shape the doc described), `compute.py`
+    (`compute_schedule`, plus every template builder moved verbatim from
+    `routes_tournaments.py`: `_build_group_template_matches`, `_build_swiss_template_matches`,
+    `_build_knockout_template_matches`, `default_swiss_rounds`, `TIME_GRID_MINUTES` +
+    `_round_datetime_up_to_grid`/`_round_datetime_down_to_grid`). Three builders
+    (`_build_team_template_matches`, `_build_team_friendly_template_matches`,
+    `_build_round_robin_template_matches`) took raw ORM rows (`models.Tournament`/
+    `models.TournamentTeam`/`models.Entry`) before — their signatures now take plain
+    `TeamInput`/`EntryInput` data instead, scheduling logic itself unchanged; they raise
+    `ScheduleComputationError` instead of `HTTPException`.
+  - **Lazy `ortools` — three files, not the one the doc named.** `import app.main` actually
+    pulled in `ortools` via three separate module-level imports, confirmed with
+    `python -X importtime`: `cp_sat_solver.py`, and also
+    `fixture_engine/generators/team_friendly.py` and `flexible_round_robin.py` (both use
+    `cp_model` for their own small CP-SAT assignment problems). All three moved the import
+    inside the one method that uses it. Also added `max_time_seconds: Optional[float] = None` to
+    `CourtScheduler.schedule_matches` (default stays 10.0, threaded through
+    `ScheduleJobInput.max_time_seconds` for later Lambda use, WI-3).
+  - **`routes_tournaments.py`**: `generate_tournament_schedule`/`_generate_team_schedule` keep
+    every DB-dependent guard clause and query exactly where they were; after validation they now
+    build a `ScheduleJobInput`, call `compute_schedule`, catch `ScheduleComputationError` into
+    the equivalent `HTTPException`, check `result.status` for the same 422 as before (a solver
+    infeasible outcome is a `ScheduleJobResult` with that status, not an exception — same
+    convention `CourtScheduler.schedule_matches` itself already used), then persist
+    `result.matches`/`result.ties` into `LiveMatch`/`TeamTie` rows via direct field-by-field
+    copy (no more `HTTPException` inside the builders, no more raw-ORM args). Removed ~450 lines
+    of moved logic; the file's imports of `CourtScheduler`/`FixtureEngine`/
+    `TeamFriendlyGenerator`/`FlexibleRoundRobinGenerator`/`InfeasibleQuotaError` all went with
+    them. `TIME_GRID_MINUTES`/the two grid helpers are re-exported from `compute.py` rather than
+    duplicated, since `_derive_schedule_summary` (an unrelated, unmoved function) still needs
+    them.
+  - **Tests**: fixed two existing test files whose imports pointed at the moved functions
+    (`test_group_knockout_format.py`, `test_swiss_progression.py`) — one-line import path
+    changes, functions moved verbatim so no assertion changes needed. Added
+    `tests/services/test_schedule_job_compute.py` (13 new tests: one per format's happy path
+    plus every validation-error case the old builders guarded, now asserting
+    `ScheduleComputationError` instead of `HTTPException`, calling `compute_schedule` directly
+    with no DB session anywhere in the file) and `tests/test_no_ortools_on_import.py` (subprocess
+    check, since other tests in the same run already import `ortools` directly and would
+    false-pass an in-process `sys.modules` check). Full suite: 264 passed (250 before this step +
+    14 new), zero assertion changes to any pre-existing test — confirms identical observable
+    behavior. `python -X importtime -c "import app.main" | grep -c ortools` → `0`.
+  - **Bonus fix, not strictly required**: `backend/scripts/test_fixture_schedule_gen.py` (a
+    manual, non-CI dev stress-test script) imported the moved builders straight off
+    `routes_tournaments` and expected `HTTPException` from them — fixed the import to point at
+    `schedule_job.compute`, widened its two `except` clauses to also catch
+    `ScheduleComputationError`, and fixed one call site (`_build_team_template_matches`) whose
+    first argument changed from a `Tournament` object to a plain format string. Smoke-tested
+    with `python scripts/test_fixture_schedule_gen.py all --limit 3` — passes.
+  - Also removed two imports (`timedelta`/`timezone`) from `routes_tournaments.py` that became
+    unused once all datetime arithmetic moved into `compute.py` (confirmed via `pyflakes`; one
+    pre-existing unused import, `complete_team_tie`, was left alone as out of scope).
+  - **Not done yet**: WI-2 onward (async job queue + `schedule_runs` table, Lambda package,
+    Lightsail server, S3 backups, Amplify, CI/CD, monitoring, cutover runbook) — scope each in
+    detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-2 done.** Made `POST /tournaments/{id}/generate-schedule`
+  asynchronous: it now returns `202 {run_id, status}` immediately instead of running
+  `compute_schedule` in-request, and a new `GET /tournaments/{id}/schedule-runs/{run_id}` is
+  polled for the outcome. Scoped directly (no formal Plan-mode re-entry, continuing the
+  one-step-at-a-time discipline) via a mix of direct reads of `models.py`/`config.py`/
+  `schemas/tournament.py`/`alembic/versions/`/`dependencies.py` plus two Explore agents'
+  findings, confirming the repo's hand-written-migration style, FK/PK-prefix conventions, and
+  that no HMAC-auth or `BackgroundTasks` pattern existed anywhere yet (both built fresh here).
+  - **New `ScheduleRun` model** (`models.py`, end of file near `TournamentSummary`): PK prefix
+    `SR_` (8 hex, matching the repo-wide convention — not the doc's inconsistent "12 hex"),
+    `tournament_id` FK `ondelete=CASCADE`, `requested_by` FK to `accounts.id`
+    `ondelete=SET NULL`, `status` CHECK-constrained to
+    `QUEUED/RUNNING/DONE/FAILED/APPLIED/SUPERSEDED`, `params`/`result` plain `JSON` columns (the
+    full `ScheduleJobInput`/`ScheduleJobResult`, so a run can be replayed with no other DB
+    access), `lambda_request_id` unused until WI-3. No `Tournament.schedule_runs` relationship —
+    follows the `LiveMatch`/`Match` precedent of being queried directly by `tournament_id`.
+  - **Migration `b2f1727bbf54`** (down_revision `4222e7b59fd5`, generated via `alembic revision`
+    then hand-written in the repo's established style). Verified: fresh SQLite `upgrade head` and
+    `downgrade -1`/`upgrade head` round trip; a scratch local Postgres DB (`courtside_migration_
+    scratch`, not the shared `courtside_test` DB) `upgrade head` → `compare_metadata()` → **0**
+    diffs (better than the usual 2-3 pre-existing noise diffs, since this was a genuinely fresh
+    DB); `downgrade -1`/`upgrade head` round trip on that same DB → 0 diffs again; full `pytest`
+    suite against Postgres with the new model present → 264 passed, no regressions. Scratch DB
+    dropped after. **Not yet applied to the real Supabase DB** — that needs the owner's own
+    go-ahead, same as every past migration here.
+  - **New settings** (`config.py`): `SCHEDULER_BACKEND` (default `"local"`),
+    `SCHEDULER_CALLBACK_SECRET` (dev-insecure default, must be overridden in production — same
+    pattern as `JWT_SECRET_KEY`), `SOLVER_MAX_SECONDS` (default `10.0`, threaded into
+    `ScheduleJobInput.max_time_seconds`, replacing the hardcoded default WI-1 left in place).
+  - **New schemas** (`schemas/tournament.py`): `ScheduleRunAccepted` (`{run_id, status}`, the
+    202 body) and `ScheduleRunStatusResponse` (`{run_id, status, error, summary}` — `summary` is
+    the pre-existing `ScheduleGenerationResponse`, unchanged, now the polling endpoint's terminal
+    payload instead of generate-schedule's own).
+  - **`schedule_job/apply.py`** (new): `has_recorded_result` (the "would a regenerate erase a
+    real result?" check, factored out of the route so both the route's own guard and
+    `handle_schedule_result`'s re-check use the identical logic); `apply_schedule_result`
+    (the persistence loop WI-1 left inline in the route — `_apply_individual_result`/
+    `_apply_team_result`, unchanged field-by-field `LiveMatch`/`TeamTie` construction, just moved
+    verbatim); `handle_schedule_result(db, run, result)` — the run-lifecycle state machine: a
+    non-`QUEUED`/`RUNNING` run is a no-op (covers both a duplicate callback and a run superseded
+    before its computation finished), a non-OPTIMAL/FEASIBLE result or a tournament that's no
+    longer schedulable or already has a recorded result marks the run `FAILED` with a reason,
+    otherwise it applies the result and marks `APPLIED`.
+  - **`schedule_job/backend.py`** (new): `dispatch_schedule_job` branches on
+    `settings.SCHEDULER_BACKEND` — `"local"` queues `_run_local` via FastAPI `BackgroundTasks`
+    (no Celery/Redis involved, per the doc's own wording and this file's standing note that
+    Celery is dead-but-wired and slated for WI-4 removal); `"lambda"` raises `NotImplementedError`
+    until WI-3. `_run_local` opens its own session via a module-level, monkeypatchable
+    `session_factory` (not a hardcoded `SessionLocal()` call) specifically so tests can redirect
+    it — see the test-harness note below. Catches both `ScheduleComputationError` and any
+    unexpected `Exception` at each stage, logging the latter so nothing vanishes silently into
+    FastAPI's background-task machinery, and rolls back + re-fetches the run before marking it
+    `FAILED` if `apply_schedule_result` partially wrote rows before failing.
+  - **`routes_internal.py`** (new, mounted in `main.py`): `POST
+    /internal/schedule-runs/{run_id}/result`, HMAC-SHA256-signed (`X-Schedule-Signature` header,
+    `hmac.compare_digest`), built now even though only WI-2's "local" backend exists, per the
+    doc's own itemization — so WI-3's Lambda handler just posts to an already-tested endpoint.
+    `async def` (needs `await request.body()` for the raw bytes the signature covers) — a
+    deliberate exception to CLAUDE.md's "only two routes are truly async" note; flagging here
+    rather than editing CLAUDE.md directly, since it has unrelated uncommitted changes already.
+  - **`routes_tournaments.py`**: `_generate_team_schedule` split into `_build_team_schedule_input`
+    (keeps every DB-dependent guard — match order, captain, per-team player counts — returns a
+    `ScheduleJobInput`, no `compute_schedule` call). `generate_tournament_schedule` keeps every
+    existing guard clause (status, event_formats, players/courts fetch), swaps its three
+    recorded-result queries for the shared `has_recorded_result` helper, supersedes any
+    still-`QUEUED`/`RUNNING` run for the tournament (`UPDATE ... SET status='SUPERSEDED'`, not a
+    delete — `ScheduleRun` is a permanent history like every other append-only table here),
+    inserts a `QUEUED` run with `params=job_input.model_dump(mode="json")`, dispatches it, and
+    returns 202. New `GET .../schedule-runs/{run_id}` polls: lazily marks a run `FAILED` if it's
+    sat in `QUEUED`/`RUNNING` past a 15-minute `STUCK_RUN_TIMEOUT`, and builds the `summary` field
+    from `run.result` once `APPLIED`.
+  - **The hard part was the test harness, not the route.** `tests/conftest.py`'s `db_session`
+    fixture isolates each test inside one never-committed outer transaction on one `Connection`
+    (the standard SQLAlchemy "join a session into an external transaction" recipe) — but
+    `_run_local` opening a fresh `SessionLocal()` (bound to the app's real `DATABASE_URL`) landed
+    on the **actual Supabase DB** in the first test run, erroring only because `schedule_runs`
+    didn't exist there yet. Fixed by making `backend.py`'s session-opening go through a
+    module-level `session_factory` variable that `conftest.py`'s `client` fixture points at the
+    test's own `db_session` for the duration of each test (TestClient runs `BackgroundTasks`
+    synchronously before `.post()` returns, confirmed empirically, so the background computation
+    sees the test's uncommitted fixture rows with no actual waiting). That surfaced a second
+    issue: `_run_local`'s own `db.close()` — correct for its normal, production-owned session —
+    expunged every ORM object the test still held a reference to (`DetachedInstanceError` on the
+    next line of the test). Fixed with a thin `_NonClosingSession` wrapper (delegates everything,
+    swallows `.close()`) rather than removing the real `close()` production needs.
+  - **18 existing tests rewritten**, not just newly added ones, across
+    `test_court_availability.py`, `test_group_knockout_format.py`, `test_public_round_robin_
+    podium.py`, `test_round_robin_format.py`, `test_team_friendly_format.py` — every one that
+    posted to `generate-schedule` and asserted a synchronous `200`/`4xx` + JSON body now posts,
+    asserts `202`, then polls `GET .../schedule-runs/{run_id}` for the terminal `status`/`error`/
+    `summary` instead (each file got its own small polling helper, duplicating the pattern per
+    this codebase's established no-shared-test-helpers convention rather than introducing one).
+    This also surfaced that some validation (e.g. "too many groups for roster", quota checks)
+    lives inside `compute_schedule` itself, not a route-level guard — those now assert `status ==
+    "FAILED"` with the error text, where they used to assert a synchronous `400`/`422`.
+  - **New `tests/api/test_schedule_runs.py`** (8 tests): 202 + run id shape; a superseded run's
+    late-arriving result is a no-op; `handle_schedule_result` fails a run if the tournament
+    started in between or the solver was infeasible; a duplicate callback changes nothing;
+    the internal callback 401s on a bad signature and 200s + applies on a valid one; a
+    `RUNNING` run older than `STUCK_RUN_TIMEOUT` is marked `FAILED` on the next poll.
+  - Fixed a timezone bug caught by the stuck-run test: `ScheduleRun.created_at`/`finished_at` are
+    `DateTime(timezone=True)` columns, so Postgres returns them tz-aware — comparing against a
+    naive `datetime.utcnow()` raised `TypeError: can't subtract offset-naive and offset-aware
+    datetimes`. Fixed by using `datetime.now(timezone.utc)` everywhere a `ScheduleRun` timestamp
+    is compared or set (the established idiom elsewhere in `app/live/`), left the one unrelated
+    `schedule_summary.generated_at` naive-UTC string untouched (JSON field, never compared).
+  - Full backend suite: 272 passed (264 before this step, +8 new, 0 removed). `pyflakes` clean
+    (same one pre-existing unrelated unused import as WI-1, `complete_team_tie`).
+  - **Frontend**: `types/api.ts` adds `ScheduleRunAccepted`/`ScheduleRunStatusResponse`/
+    `ScheduleRunStatus`, keeps `ScheduleGenerationResponse` as the polling endpoint's `summary`
+    shape. `lib/api/tournaments.ts`'s `generateSchedule` now returns `ScheduleRunAccepted`; added
+    `getScheduleRun`. `hooks/use-tournaments.ts`: `useGenerateSchedule` no longer invalidates on
+    its own `onSuccess` (queuing isn't done); new `useScheduleRun` polls every
+    `SCHEDULE_RUN_POLL_MS` (2s, named per `use-public.ts`'s `LIVE_POLL_MS` convention) via a
+    dynamic `refetchInterval` that returns `false` once the run hits a terminal status, and
+    invalidates the tournament detail query itself at that point (moved from the mutation's
+    `onSuccess`). `components/tournament/schedule-dialog.tsx`: tracks the returned `run_id` in
+    state, drives its existing pending UI (unchanged markup) off `generate.isPending ||` a
+    non-terminal polled run, and reacts to the terminal state in a `useEffect` — `APPLIED` shows
+    the same success toast as before (now reading `run.summary`) and closes the dialog, `FAILED`
+    shows an error toast and **returns to the editable form** instead of closing (an improvement
+    over the old behavior: the organiser can retry immediately rather than reopening the dialog).
+    `npm run lint` / `lint:design` / `tsc -b` / `build` all pass — the one `lint:design` violation
+    present is in `landing-page.tsx`, pre-existing unrelated uncommitted work, not touched.
+  - **Not done yet**: WI-3 onward (Lambda scheduler package — the "lambda" backend branch is
+    still a bare `NotImplementedError`; Lightsail server; S3 backups; Amplify; CI/CD; monitoring;
+    cutover runbook) — scope each in detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-3 done.** Packaged `compute_schedule` into an AWS Lambda container
+  image and wired up the `"lambda"` backend branch WI-2 left as a `NotImplementedError`.
+  - **Finding before writing any code**: `grep` across `schedule_job/compute.py` + its own
+    imports (`inputs.py`/`outputs.py`/`errors.py`, `fixture_engine/`, `scheduling_engine/`)
+    already showed zero `app.db`/`app.api`/`app.core.config` imports -- WI-1's own design already
+    satisfied WI-3's isolation requirement; this step is almost entirely packaging, not further
+    extraction. Only `schedule_job/apply.py`/`backend.py` (WI-2's DB-touching pieces) import
+    those, and the Lambda never needs either.
+  - **Environment constraint**: this session has no `aws` CLI / credentials, so nothing in AWS
+    itself (ECR repo, Lambda function, IAM role) was actually provisioned -- `deploy/aws/README.md`
+    documents the exact commands for the owner to run themselves instead. Verified the whole
+    thing **locally** instead: AWS's own Lambda base image ships the Runtime Interface Emulator,
+    so the built image runs over plain HTTP with no AWS account (`docker run -p 9000:8080 <image>`
+    + `curl .../invocations`).
+  - **New**: `backend/scheduler_lambda/handler.py` (parses `ScheduleJobInput` from the event,
+    calls `compute_schedule`, catches `ScheduleComputationError`/any exception into
+    `ScheduleJobResult(status="ERROR", error=...)` rather than letting the invocation itself
+    fail, POSTs the signed result to `event["callback_url"]` via `httpx` with a 3-attempt
+    backoff retry, HMAC-SHA256 over the raw body using `SCHEDULER_CALLBACK_SECRET` -- the same
+    scheme `routes_internal.py` already verified in WI-2); `Dockerfile` (`FROM
+    public.ecr.aws/lambda/python:3.11`, build context must be `backend/` since it `COPY`s
+    sibling `app/services/{fixture_engine,scheduling_engine,schedule_job}` plus empty
+    `app/__init__.py`/`app/services/__init__.py` so the import path matches the main app
+    exactly); `requirements-lambda.txt` (`ortools`, `networkx`, `pydantic`, `httpx` -- no
+    FastAPI/SQLAlchemy/pandas in the app's own code, though see the pandas finding below).
+  - **Docker build fix**: pip's resolver initially picked `numpy==2.4.6` (satisfies `ortools`'s
+    `numpy>=2.0.2`), which has no prebuilt aarch64-manylinux wheel yet, forcing a from-source
+    build the minimal Lambda image has no compiler for (`Unknown compiler(s): [gcc, clang, ...]`).
+    Fixed with `pip install --only-binary=:all:` in the Dockerfile (forces pip to pick whatever
+    version actually ships a wheel, rather than a hardcoded pin that goes stale) -- confirmed via
+    `pip download numpy --only-binary=:all:` that `numpy-2.2.6` is the newest wheel-available
+    version for this platform.
+  - **Finding, not a bug**: `ortools` itself declares `pandas` as a hard dependency (`pip show
+    ortools` -> `Requires: ... pandas ...`), so `pandas` ends up in the Lambda image regardless of
+    this codebase's own imports -- the doc's claim that the image keeps "FastAPI, SQLAlchemy and
+    pandas... out" is only partly true: FastAPI and SQLAlchemy genuinely stay out (confirmed
+    absent from the built image's installed packages), pandas does not, for reasons outside this
+    codebase's control.
+  - `outputs.py`: added `error: Optional[str] = None` to `ScheduleJobResult` (every existing
+    caller leaves it unset -- pure addition). `apply.py`'s `handle_schedule_result` now prefers
+    `result.error` over its canned `FAILED` message when the Lambda sets one.
+  - `schedule_job/backend.py`: `dispatch_schedule_job` signature changed to take `db` and the
+    `ScheduleRun` object (not just its id), needed so the new `_invoke_lambda` can write
+    `run.lambda_request_id` and commit within the same request. `_invoke_lambda` does an async
+    (`InvocationType="Event"`, fire-and-forget) `boto3` Lambda invoke -- the Lambda's own `httpx`
+    POST back to `routes_internal.py` is what actually resolves the run later, not this call.
+    `routes_tournaments.py`'s call site updated to match. New settings:
+    `SCHEDULER_LAMBDA_NAME`/`SCHEDULER_CALLBACK_URL`/`AWS_REGION` (`config.py`). New dependency:
+    `boto3` (`requirements.txt` -- the main app's, not the Lambda's own `requirements-lambda.txt`,
+    which never calls AWS APIs itself).
+  - **New tests**: `tests/services/test_schedule_job_backend.py` (2 tests -- lambda branch
+    invokes with the right event shape and stores `lambda_request_id`; unknown backend raises)
+    and `tests/test_lambda_package_isolation.py` (1 test, subprocess-based like
+    `test_no_ortools_on_import.py` -- blocks `app.db`/`app.api`/`app.core.config` via a
+    `sys.meta_path` finder, then imports `app.services.schedule_job.compute` and runs
+    `compute_schedule` on a tiny fixed input, proving the Lambda's actual import graph never
+    touches anything DB/FastAPI-shaped). Full suite: 275 passed (272 before, +3 new, 0 removed).
+    `pyflakes` clean (same one pre-existing unrelated unused import). `ortools` still never loads
+    via `import app.main` (re-checked with `python -X importtime`).
+  - **Local Docker+RIE end-to-end verification** (stands in for the doc's own cloud acceptance
+    test, no AWS account used): built the image, ran it with RIE exposed on port 9000, started a
+    real local backend against a scratch Postgres DB with a real `Tournament`/`Court`/roster
+    `Entry` rows and a `ScheduleRun` row, then `curl`'d the RIE endpoint with a real
+    `ScheduleJobInput` event. Confirmed both paths: (1) a valid 2-entry KNOCKOUT input ->
+    `{"run_id":...,"status":"OPTIMAL"}`, and the DB's `ScheduleRun` row moved to `APPLIED` with a
+    real `LiveMatch` row persisted (`side1_entry1_id=P1`, `side2_entry1_id=P2`, correct court and
+    scheduled time); (2) a deliberately unsupported `format` -> `{"status":"ERROR"}`, and the run
+    moved to `FAILED` with the real message (`"Unsupported tournament format"`) rather than a
+    crashed invocation. First attempt at (1) surfaced a genuine FK violation
+    (`live_matches_side1_entry1_id_fkey`) because the manual test skipped inserting real `Entry`
+    rows for the roster referenced in the hand-built `job_input` -- an artifact of the simplified
+    test fixture, not a bug in the handler/callback chain; fixed by inserting the missing `Entry`
+    rows and re-running. All scratch resources (container, image, local uvicorn process, scratch
+    Postgres DB, temp event files) cleaned up afterward.
+  - **New**: `deploy/aws/README.md` (exact `aws ecr create-repository`/lifecycle-policy/IAM
+    role+policy/`aws lambda create-function`/`put-function-event-invoke-config` commands, region
+    `ap-south-1`, arm64, 2048 MB, 600s timeout, `MaximumRetryAttempts=1`, no VPC/DB access for the
+    execution role; also documents the local Docker+RIE recipe above as a repeatable test anyone
+    can run without an AWS account) and `.github/workflows/deploy-scheduler.yml` (manual
+    `workflow_dispatch` + push-to-`main` on the relevant paths, buildx arm64, ECR push via GitHub
+    OIDC, `aws lambda update-function-code`, matching `ci.yml`'s job/step style) -- **flagged, not
+    hidden**: this workflow cannot actually run until the owner adds a real AWS OIDC deploy role
+    (`secrets.AWS_DEPLOY_ROLE_ARN`) and the ECR repo/Lambda function from the README exist; its
+    own header comment says so.
+  - **Not done yet**: WI-4 onward (Lightsail production server; S3 backups; Amplify frontend
+    hosting; the rest of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in
+    detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-4 done.** Built the Lightsail host stack (compose + Caddy + tuned
+  Postgres) and removed Celery/Redis from the codebase entirely.
+  - **Environment constraint** (same as WI-3): no real Lightsail/Ubuntu box, domain, or AWS
+    account in this session -- the instance, DNS, and TLS cert issuance couldn't be exercised.
+    Everything else was built and verified locally; `bootstrap.sh` is only syntax-checked
+    (`bash -n`), not run against a real host.
+  - **Three deliberate deviations from the doc's literal text, flagged up front in the plan**:
+    (1) the prod `api` service keeps `backend/Dockerfile`'s own default `CMD` (`alembic upgrade
+    head && uvicorn ...`) instead of the doc's bare `command: uvicorn ...` override, which would
+    have silently skipped migrations on every deploy; (2) `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`
+    *code-level defaults* stay at the pre-existing hardcoded values (10/20), not the doc's
+    "default 5" -- Render is still live production (owner decision: kept as permanent fallback),
+    so shrinking the global default would have silently changed its pool behaviour today; the
+    1GB-box tuning (5/5) is set only in Lightsail's own `deploy/.env.example`; (3) the doc's
+    `SCHEDULER_CALLBACK_URL` example (`.../api/internal/...`) is wrong -- `routes_internal.py`
+    is mounted under `API_V1_STR` (`/api/v1`), confirmed by reading both files, so the real path
+    is `/api/v1/internal/schedule-runs/{run_id}/result`; `deploy/.env.example` uses the corrected
+    path with a comment explaining why.
+  - **New**: `deploy/scripts/bootstrap.sh` (idempotent: swapfile, Docker Engine+compose plugin,
+    unattended-upgrades, `/opt/courtside` git checkout, `deploy/.env` scaffolding);
+    `deploy/docker-compose.prod.yml` (`postgres`/`api`/`caddy` only -- `backup` is WI-5, noted in
+    a comment, not built here); `deploy/Caddyfile` (`flush_interval -1`, needed so the SSE live-
+    push stream isn't buffered by the reverse proxy); `deploy/postgres.conf` (the doc's exact
+    1GB-box tuning); `deploy/.env.example`.
+  - `backend/app/core/config.py`: added `DB_POOL_SIZE`/`DB_MAX_OVERFLOW` settings (defaults
+    10/20, see deviation #2 above); removed the `CELERY_BROKER_URL` setting.
+    `backend/app/db/session.py`'s Postgres branch now reads both instead of hardcoding them.
+  - **Celery/Redis removed**: deleted `backend/app/worker/` (`celery_app.py`,
+    `tasks_scheduling.py` -- confirmed via `grep` beforehand that nothing outside those two files
+    and `config.py` referenced either); dropped `celery`/`redis` from `requirements.txt`; dropped
+    the `CELERY_BROKER_URL` block from `backend/.env.example`. Rewrote `backend/docker-compose.yml`
+    (local dev only) to drop the `redis`/`celery_worker` services and add a local
+    `postgres:16-alpine` service instead (named volume, healthcheck) -- `web` now points
+    `DATABASE_URL` at it rather than the stale SQLite default; also dropped the obsolete
+    top-level `version:` compose key while rewriting the file.
+  - **`CLAUDE.md`**: corrected 5 Celery/Redis mentions (one more than the 4 originally spotted --
+    the required-env-vars list at what's now line 99 also named `CELERY_BROKER_URL`), replacing
+    them with accurate descriptions of `schedule_job/`'s local/Lambda dispatch and the new
+    Lightsail env vars; added `schedule_job/`/`scheduler_lambda/` to the folder-structure tree in
+    place of the deleted `worker/` line. Left the rest of `CLAUDE.md`'s pre-existing staleness
+    (e.g. "SQLite for local dev/tests", "no Alembic" under `db/migrations.py`, both predating
+    Phase 0) untouched -- out of this step's scope, a separate cleanup.
+  - **Local verification, no real host/domain/AWS account**: `docker compose -f
+    deploy/docker-compose.prod.yml config` parses and interpolates correctly against a throwaway
+    `.env`; started `postgres` alone and confirmed `postgres.conf` actually took effect
+    (`SHOW max_connections` -> 30, `shared_buffers` -> 128MB, `work_mem` -> 4MB); built and
+    started `api` against it (no `caddy`, which needs a real domain for ACME) and confirmed all
+    13 Alembic migrations ran clean, `GET /health` returned `{"status":"healthy"}` from inside
+    the container, and the LISTEN connection was genuinely established (`SELECT ... FROM
+    pg_stat_activity WHERE query ILIKE '%LISTEN%'` showed an idle `LISTEN tournament_updates`
+    connection) -- satisfies all three of the doc's acceptance bullets except the TLS/domain
+    part itself. First attempt at this hit a real bug in the throwaway test `.env` (not the
+    compose file): `DATABASE_URL`/`LISTEN_DATABASE_URL` still had the `.env.example`'s
+    `<same password as POSTGRES_PASSWORD>` placeholder text, so `api` failed to authenticate --
+    fixed by substituting the real test password and confirming the Dockerfile/compose/config
+    wiring itself was correct the whole time. Separately validated `deploy/Caddyfile` with
+    `caddy validate --adapter caddyfile` (valid, auto-HTTPS + redirect configured as expected)
+    and the rewritten `backend/docker-compose.yml` (local dev) end-to-end -- built, ran
+    migrations against the new local Postgres service, served `/health`, torn down cleanly.
+  - Full backend suite: 275 passed (unchanged from WI-3, no regressions from removing
+    Celery/Redis). `pyflakes` clean on `config.py`/`session.py`. `app.main` still imports with
+    zero `ortools` in its import graph (re-checked with `python -X importtime`).
+  - **Not done yet**: WI-5 onward (S3 backups -- the `backup` compose service and
+    `BACKUP_S3_BUCKET` env var are deliberately not in this step; Amplify frontend hosting; rest
+    of CI/CD; monitoring/cost guardrails; cutover runbook) -- scope each in detail right before
+    building it, same as always.
+
+- **2026-12-25, Phase 4 WI-5 done.** Added the `backup` compose service (hourly `pg_dump` -> S3,
+  plus an immediate dump on tournament close) and the restore/disaster-recovery tooling.
+  - **Same environment constraint as WI-3/WI-4** (no real AWS account) -- but this step's core
+    logic (`aws s3`/`aws s3api`) genuinely *can* be exercised locally, unlike WI-3/4's AWS-only
+    pieces. Verified against [Adobe's S3Mock](https://github.com/adobe/S3Mock) (`adobe/s3mock`),
+    a real S3-API-compatible server -- stronger than syntax-checking alone. (MinIO was tried
+    first; both `minio/minio` and `quay.io/minio/minio` refused to pull in this sandbox for an
+    unrelated registry-access reason -- S3Mock worked immediately.)
+  - **Doc staleness found and fixed**: the doc's restore-test row-count table names
+    (`tournaments`/`athletes`/`players`/`matches`) predate a Phase 2/3 migration (outside this
+    AWS work) that renamed `athletes`->`players` (global registry) and `players`->`entries`
+    (roster slot), and is retiring `matches` (`LegacyMatch`) in favour of
+    `live_matches`/`matches_v2` -- confirmed by reading `models.py`'s own docstrings on both.
+    `restore-test.sh` prints the real current tables instead:
+    `tournaments`/`players`/`entries`/`live_matches`/`matches_v2`.
+  - **A real security gap in the doc's own design, caught and fixed before it shipped**: the
+    doc's §4 says the server's IAM user (`courtside-server`) gets `s3:PutObject` only --
+    deliberately no `GetObject`/`ListBucket`/`DeleteObject`, so a compromised API/backup
+    container can't read or wipe backup history -- and that "the restore scripts run with the
+    owner's credentials... not the server's." The original plan for this step (written before
+    re-reading that section closely) would have had `restore.sh`/`restore-test.sh` source
+    `deploy/.env` for AWS credentials too, silently reusing `courtside-server`'s write-only keys
+    -- which would have just made every restore attempt fail with AccessDenied, or worse,
+    pushed toward widening that user's permissions to make restores "work," undoing the
+    intended isolation. Fixed properly: both scripts `unset AWS_ACCESS_KEY_ID
+    AWS_SECRET_ACCESS_KEY` right after sourcing `.env` (for `POSTGRES_*`/`BACKUP_S3_BUCKET`
+    only) and rely on whatever restore credentials are exported ambient in the shell -- the
+    owner's own AWS CLI config, or a new, narrower `courtside-restore` user
+    (`s3:GetObject`/`ListBucket` only). Also noticed WI-4 never actually wrote the
+    `aws iam create-user`/`create-access-key`/`put-user-policy` commands for `courtside-server`
+    itself (the doc named it, but the README only ever said "an IAM user/role" vaguely) --
+    added those to `deploy/aws/README.md` section 6 while already there for the S3 policy.
+  - **New**: `backend/app/services/backup_trigger.py` (`trigger_backup_now()` -- no-op unless
+    `BACKUP_TRIGGER_PATH` is set, touches a flag file, catches `OSError` so a failure never
+    raises); `end_tournament` (`routes_tournaments.py`) now takes `BackgroundTasks` and fires it
+    right before returning, after everything else has already committed -- never blocks the
+    response. New settings `BACKUP_S3_BUCKET`/`BACKUP_TRIGGER_PATH` (`config.py`, both default
+    `""` -- disabled for local dev/tests). New `deploy/backup/{Dockerfile,backup.sh}`
+    (`FROM postgres:16-alpine` + `apk add bash aws-cli` -- real AWS CLI v2, confirmed via
+    `aws --version` inside the built image); `backup.sh once|loop` -- `loop` is the container's
+    only process, a 30s poll checking the trigger file and the calendar hour, not real cron (a
+    deliberate simplification over the doc's "running cron" -- one mechanism instead of two,
+    easier to test, flagged rather than hidden). New `deploy/scripts/restore.sh` (into the real
+    running postgres) and `restore-test.sh` (into a disposable throwaway container, always torn
+    down). `deploy/docker-compose.prod.yml` gets the `backup` service plus a `backup_triggers`
+    named volume shared with `api`.
+  - **Real bug caught during local verification, not just a paper check**: `backup.sh`'s first
+    version ran `pg_dump -U "$POSTGRES_USER" ...` with no password supplied at all -- it forgot
+    `pg_dump`/`pg_restore` need `PGPASSWORD` (or a `.pgpass` file) for non-interactive auth;
+    `POSTGRES_PASSWORD` alone (already present via `env_file: .env`) isn't enough on its own.
+    Fixed with one line (`export PGPASSWORD="${POSTGRES_PASSWORD:-}"`) -- would otherwise have
+    hung/failed silently on a real box waiting on a password prompt that never comes.
+  - **Local verification, genuinely exercised, not just syntax-checked**: built the backup
+    image; ran `backup.sh once` against the WI-4 local Postgres+API stack (seeded one
+    tournament/player/entry row by hand) and S3Mock, and confirmed the dump object actually
+    landed (`aws s3 ls` showed real byte sizes); piped that exact object through
+    `pg_restore --clean --if-exists --no-owner` into a second disposable container and got back
+    matching row counts (`tournaments=1`, `players=1`, `entries=1`, `live_matches=0`,
+    `matches_v2=0`) -- proves the whole dump/restore pipeline, not just that each half runs
+    without erroring. Separately ran the `backup` container in real `loop` mode with a shared
+    Docker volume: it dumped once on startup (hourly check), then a second container touched
+    the trigger file and the loop picked it up and dumped again within the 30s poll window,
+    consuming (deleting) the file afterward -- confirmed via `docker logs` and a volume listing.
+    Also confirmed `trigger_backup_now()` itself, run in an isolated Python container against
+    the same shared volume, actually creates the flag file the backup loop is watching for --
+    the full API-touches-file -> backup-container-notices chain, not just each half in
+    isolation. `bash -n` on all three scripts. All scratch containers/volumes/images (S3Mock,
+    the backup image, throwaway postgres containers, the WI-4 stack) cleaned up afterward.
+  - Full backend suite: 278 passed (275 before, +3 new -- `trigger_backup_now`'s no-op/touch/
+    missing-parent-dir cases, `tests/services/test_backup_trigger.py` -- 0 removed). `pyflakes`
+    clean (same one pre-existing unrelated unused import). Also fixed a stale doc-comment in
+    `tests/services/test_schedule_job_backend.py` pointing at a `scheduler_lambda/README.md`
+    that was never created in WI-3 -- corrected to point at `deploy/aws/README.md` section 7,
+    where that content actually lives.
+  - **Not done yet**: WI-6 onward (Amplify frontend hosting; rest of CI/CD; monitoring/cost
+    guardrails; cutover runbook) -- scope each in detail right before building it, same as
+    always.
+
+- **2026-12-25, Phase 4 WI-6 done.** Moved the frontend's hosting config to AWS Amplify, keeping
+  Vercel's current behaviour byte-for-byte unchanged unless/until something is actually proven
+  necessary to differ.
+  - **Same environment constraint as WI-3/4/5** (no real AWS account) -- no Amplify app was
+    actually created. Everything that doesn't need one got built and genuinely verified instead
+    of just written from the doc's text.
+  - **Owner decision applied consistently**: the doc's own WI-6 step 6 ("keep `vercel.json`
+    until cutover verified, then delete it") is the same kind of teardown step already dropped
+    for WI-7 (`render.yaml`) and WI-9 -- dropped here too, for the same reason (Render/Vercel/
+    Supabase are a permanent fallback, not a 2-week one). `frontend/vercel.json` untouched.
+  - **Real design decision, not just config-copying**: Amplify's rewrites/redirects are an
+    app-level setting (`aws amplify update-app --custom-rules`), not a file Amplify reads from
+    the repo the way `vercel.json` is for Vercel -- confirmed this before writing anything, so
+    `deploy/amplify/custom-rules.json` is documented as applied via a CLI command
+    (`deploy/aws/README.md` §9) rather than assumed to be auto-detected. Custom response headers
+    *are* genuinely auto-detected (`frontend/customHttp.yml`, Amplify's real convention) -- the
+    two mechanisms aren't parallel, and treating them as if they were would have silently
+    produced a no-op rewrites file sitting unused in the repo.
+  - **The SSE question answered with an escape hatch, not a guess**: Amplify Hosting's rewrite
+    proxy is CloudFront-backed, a well-documented shaky fit for long-lived streaming connections
+    in general, but asserting *this* app would definitely buffer/cut the public live page's
+    `EventSource` would have been guessing -- there's no way to produce that signal without a
+    real deployed app. Added one optional env var, `VITE_SSE_ORIGIN` (`use-public.ts`), read only
+    by `useLiveTournamentEvents`; unset (the default), the SSE URL is byte-identical to today's
+    relative path, so Vercel's current behaviour is provably unaffected. `deploy/aws/README.md`
+    §9 documents the real post-deploy check (watch the live page for a real score update) and
+    exactly how to flip the var if push genuinely doesn't arrive.
+  - **New**: `amplify.yml` (repo root, the doc's exact build spec); `frontend/customHttp.yml`
+    (no-cache on `index.html`/`sw.js`); `deploy/amplify/custom-rules.json` (the doc's own two
+    rules, copied rather than re-derived, verbatim from AWS's standard SPA template).
+  - **Genuinely verified, not just syntax-checked**: `amplify.yml`/`customHttp.yml` parse as
+    valid YAML, `custom-rules.json` as valid JSON (all three via a one-line Python parse).
+    **Tested the SPA-fallback regex for real** (Node's actual regex engine, not a hand-trace) —
+    side by side against `vercel.json`'s current pattern across 10 representative paths (root,
+    an app route, JS/PNG/woff2/ico/txt/webmanifest static assets) and got identical routing
+    decisions for every one once both were given a realistic leading-slash path (an initial
+    empty-string test case showed a difference, traced to the test input itself being
+    unrealistic -- Amplify always sees a leading `/`, Vercel's pattern just happens to also
+    match the empty string -- not a real behavioural gap once corrected). `cd frontend && npm
+    run build` succeeds with the `use-public.ts` change, `dist/sw.js` still generated correctly
+    by the PWA plugin; `npx oxlint src/hooks/use-public.ts` clean; the one `lint:design`
+    violation present (`landing-page.tsx`) is the same pre-existing unrelated uncommitted file
+    flagged in WI-2's and WI-4's notes, not touched here either. `VITE_SSE_ORIGIN`'s unset
+    behaviour (`${undefined ?? ''}` -> `''`) was confirmed by reading the logic and the
+    successful build/type-check, not a live dev-server click-through -- the string
+    interpolation is simple enough that this is a reasonable verification bar, not a shortcut.
+  - **No backend changes this step** -- nothing to run in `backend/tests`.
+  - **Not done yet**: WI-7 onward (rest of CI/CD; monitoring/cost guardrails; cutover runbook)
+    -- scope each in detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-7 done.** Extended `ci.yml` with the two checks this phase has only
+  ever run by hand so far, and added the one deploy workflow that didn't exist yet
+  (`deploy-api.yml` -- the Lambda already had `deploy-scheduler.yml` since WI-3, and Amplify
+  auto-builds on push per WI-6, so neither needed anything new here).
+  - **Owner decision applied once more, for the last time this phase**: the doc's closing
+    bullet ("delete `render.yaml` and the `deploy-to-vercel` skill references, if the owner
+    agrees") was already conditional on an agreement that was never given -- dropped, same as
+    WI-6's `vercel.json` and WI-9's teardown step. Nothing deleted.
+  - **`ci.yml`**: the existing `backend` job gets one new step running the exact
+    `python -X importtime -c "import app.main" | grep -c ortools` check I've run by hand after
+    every prior WI in this phase -- it belongs in CI, not in my own habit of re-checking it
+    manually each time. New `lambda-image` job (independent of the existing two): sets up QEMU +
+    buildx (the real Lambda is arm64, cross-building from the amd64 GitHub runner needs it),
+    builds `backend/scheduler_lambda/Dockerfile` with `push: false` -- this is exactly the kind
+    of check that would have caught WI-3's numpy-wheel build failure automatically instead of by
+    hand -- then runs `tests/test_lambda_package_isolation.py` standalone (already covered by
+    the `backend` job's full suite too; doc wants it grouped with the image build as one
+    self-contained "is the Lambda shippable" concern, and the overlap costs nothing real).
+  - **New `.github/workflows/deploy-api.yml`**: `workflow_dispatch` only, header comment warns
+    never to run it during a live tournament (restarting `api` drops in-flight requests and any
+    open SSE connections). One SSH step (`appleboy/ssh-action`) does `git pull --ff-only &&
+    docker compose -f deploy/docker-compose.prod.yml up -d --build api`; a second step polls
+    `https://api.<LIGHTSAIL_API_DOMAIN>/health` for up to 60s **from the runner itself, not over
+    SSH** -- `api` publishes no port to the host at all (confirmed by reading
+    `deploy/docker-compose.prod.yml`: only `caddy` does), so the real public path through
+    Caddy/TLS is both the simplest check to write and the most meaningful one (it's what every
+    real client actually hits). Needs `LIGHTSAIL_HOST`/`LIGHTSAIL_USER`/`LIGHTSAIL_SSH_KEY`
+    secrets and a `LIGHTSAIL_API_DOMAIN` repo variable, none of which exist yet -- flagged in the
+    header comment exactly like `deploy-scheduler.yml` already flags its own missing
+    `AWS_DEPLOY_ROLE_ARN`.
+  - **Genuinely verified, not just read**: both new/changed workflow YAML files parse correctly
+    (one-line Python parse, same bar `deploy-scheduler.yml` got in WI-3). Ran the exact
+    `importtime`/`ortools` command the new CI step runs -- `0` references, confirming the check
+    is correctly written and currently passing, not just assumed to pass. Built the Lambda image
+    with the literal `docker buildx build --platform linux/arm64 -f
+    backend/scheduler_lambda/Dockerfile backend` command the new job runs (no push) -- succeeded
+    cleanly post-WI-3's `--only-binary=:all:` fix, confirming that fix still holds under a real
+    arm64 cross-build, not just the amd64 build I ran in WI-3. Ran
+    `pytest backend/tests/test_lambda_package_isolation.py` standalone -- 1 passed, matching
+    exactly what the new job does. Full backend suite: 278 passed, unchanged (no backend source
+    changes this step). Cleaned up the dangling buildx image afterward.
+  - **Not done yet**: WI-8 onward (monitoring/cost guardrails; cutover runbook) -- scope each in
+    detail right before building it, same as always.
+
+- **2026-12-25, Phase 4 WI-8 done.** Five small, mostly-unrelated guardrails from the doc.
+  Three are real code (buildable/testable here); two are pure AWS-side config (documented, not
+  runnable -- same bar as every AWS CLI command this phase).
+  - **Deviation from the doc, deliberate**: the doc puts the disk-usage warning in a cron line
+    inside the `backup` container. I put it in the **API container** instead, as a fourth
+    `asyncio` background task in `main.py`'s lifespan (alongside `run_listener`,
+    `run_delta_flush_loop`, `point_buffer.run_periodic_flush`) -- the `backup` container is
+    bare `postgres:16-alpine` + `aws-cli`, no Python, no Sentry SDK; reporting to Sentry from
+    there would mean hand-rolling Sentry's HTTP ingest protocol in bash with no real account to
+    verify it against, which is exactly the kind of unverifiable build this whole phase has
+    avoided. The API container already has a working, already-initialized `sentry_sdk`. The
+    doc's own wording ("a cron line... *or a separate tiny script*") already allows this. New
+    `app/services/disk_monitor.py`: `disk_usage_percent()` (stdlib `shutil.disk_usage`, no
+    subprocess) and `_check_once()` (pure function, testable without a real asyncio loop) --
+    warns to logs + `sentry_sdk.capture_message` at 80% full, with an hourly re-alert cooldown
+    (same dedup idea as WI-5's `backup.sh`) so a slow fill doesn't flood Sentry every 10-minute
+    poll.
+  - **`/health` now checks DB connectivity** (`main.py`): runs `SELECT 1` via the same
+    `app.api.dependencies.get_db` every other route uses; 503 + `{"status":"unhealthy",
+    "database":"error"}` on any DB exception, 200 + `{"status":"healthy","database":"ok"}`
+    otherwise. This is a real improvement, not just a doc-compliance checkbox: WI-7's
+    `deploy-api.yml` polls this exact endpoint with `curl -sf`, which already treats any
+    non-2xx as failure -- so a DB-down box will now correctly fail that deploy's health poll
+    instead of reporting healthy while unable to serve a single real request.
+  - **Optional Sentry in the Lambda handler** (`scheduler_lambda/handler.py` +
+    `requirements-lambda.txt`): module-level conditional init on `SENTRY_DSN`/
+    `SENTRY_ENVIRONMENT` env vars, same shape as `main.py`'s own; `capture_exception` added to
+    the handler's catch-all branch only (not the `ScheduleComputationError` branch, which is
+    already a normal, informative outcome reported back to the caller, not an operational
+    problem). `sentry-sdk` added to `requirements-lambda.txt` -- pure Python, no native
+    extensions, confirmed it doesn't disturb WI-3's arm64-wheel constraint (see verification).
+  - **AWS Budgets + Lightsail alarms** -- `deploy/aws/README.md` §10, plus two new JSON files
+    (`deploy/aws/budget.json`, `budget-notifications.json`: a $15/month COST budget with four
+    notifications -- ACTUAL at 50/80/100%, FORECASTED at 100% -- each with an `<owner-email>`
+    placeholder subscriber, never a real email committed) and the two `aws lightsail put-alarm`
+    commands (CPU > 80% for 10 min via 2×300s datapoints; status-check-failed on 1 datapoint),
+    plus `aws lightsail create-contact-method` first since alarms need a confirmed contact.
+    Also noted in README §4 that `SENTRY_DSN`/`SENTRY_ENVIRONMENT` can optionally be added to
+    the Lambda's `--environment` Variables map. `SENTRY_ENVIRONMENT=production` itself needed no
+    change -- already set in `.env.example` since WI-4.
+  - **Genuinely verified, not just read**: `disk_usage_percent("/")` against the real machine
+    returned a real, plausible value (not mocked). Full `test_disk_monitor.py` (5 tests) and
+    `test_health.py` (2 tests) pass, including the cooldown-doesn't-realert and
+    DB-exception-returns-503 cases via monkeypatching/dependency override. Rebuilt the Lambda
+    image with the exact `docker buildx build --platform linux/arm64 -f
+    backend/scheduler_lambda/Dockerfile backend` command WI-7's CI job runs -- `sentry-sdk`
+    installed cleanly from a wheel, arm64 build still succeeds. Re-ran
+    `test_lambda_package_isolation.py` standalone -- still 1 passed (handler.py isn't touched
+    by that test, but confirms no regression). Validated both new JSON files with
+    `python3 -m json.tool`. Brought up the real WI-4 compose stack locally (`docker compose -f
+    deploy/docker-compose.prod.yml up -d --build api`) and confirmed `/health` returns the new
+    `{"status":"healthy","database":"ok"}` shape against a real Postgres container, then tore
+    it down (`down -v`) and deleted the throwaway `deploy/.env` used for the test. Also compared
+    `df /` on the host against `docker compose exec api df /` as planned -- **honest caveat**:
+    this machine is a Mac, so Docker Desktop runs containers inside its own Linux VM with a
+    virtual disk, not literally the Mac's own filesystem; the two numbers happened to be close
+    but that's an artifact of Docker Desktop's VM sizing, not proof of the overlay2-shares-the-
+    host-disk claim, which only actually holds on a real Linux host (Lightsail) where
+    `/var/lib/docker` lives on the same partition as `/`. Flagging this rather than overstating
+    what the comparison showed. Full backend suite: 285 passed (278 + 7 new), zero regressions.
+  - **Not done yet**: WI-9 (cutover runbook) -- scope it in detail right before building it,
+    same as always.
+
+- **2026-12-25, Phase 4 WI-9 done -- Phase 4 is now complete (WI-1 through WI-9).** Mostly a
+  runbook, not code, but reading it against what WI-1 through WI-8 actually built surfaced two
+  real gaps worth fixing rather than papering over in prose.
+  - **`restore.sh` (WI-5) only ever accepted an S3 key.** WI-9's own step 3 says "restore.sh
+    with the local file" -- the final pre-cutover Supabase dump never touches S3, so the
+    script genuinely couldn't do what the runbook needed. Extended it: the argument is now
+    captured and, if it's an existing local file, resolved to an absolute path *before* the
+    script's `cd` into `deploy/` (a relative path would otherwise be checked against the wrong
+    directory) -- then restores directly via `cat file | docker compose exec ... pg_restore`,
+    skipping the S3 machinery entirely. `latest`/an S3 key still work exactly as before.
+  - **No script compared row counts against a live source** -- `restore-test.sh` only ever
+    printed counts for its own throwaway target, never a source-vs-target diff. New
+    `compare-row-counts.sh`. Real topology constraint that shaped it: the compose stack's
+    `postgres` service publishes no port to the host at all (`docker-compose.prod.yml`'s own
+    comment says so), so there's no plain connection string for "the target" the way there is
+    for Supabase -- it takes one `SOURCE_URL` argument only, and reaches the target the same
+    way `restore.sh`/`restore-test.sh` already do (`docker compose exec`). The source side
+    needs no `psql` installed on the host either -- runs through a disposable
+    `postgres:16-alpine` container, `restore-test.sh`'s own established convention for one-off
+    operations. Exits non-zero on any mismatch -- a real gate, not just a printout.
+  - **New `deploy/CUTOVER.md`** -- a one-time operational runbook, deliberately a separate file
+    from `deploy/aws/README.md` (an ongoing AWS-setup reference) and from this PLAN.md (the
+    implementation log): six steps mirroring the doc's own structure, with the two scripts
+    above wired into step 3, and a concrete detail the doc's `$SUPABASE_SESSION_URL`
+    placeholder glossed over -- this app already has that exact value configured, today, as
+    `LISTEN_DATABASE_URL` in Render's environment (per `CLAUDE.md`'s own gotcha on the two
+    Supabase pooler ports), so there's nothing new to go looking for at cutover time.
+  - **Owner decision applied for the last time this phase**: step 6 keeps Render/Vercel/
+    Supabase indefinitely rather than the doc's original 2-week-then-delete, closing the doc's
+    own open question 4 and noting its acceptance-checklist line about deleting
+    `render.yaml`/`vercel.json` now simply never fires.
+  - **Genuinely verified the actual data-migration core end to end, not just read it** -- the
+    highest-risk part of this WI: started a disposable `postgres:16-alpine` container standing
+    in for "Supabase," ran real Alembic migrations against it to get the real schema (not a
+    hand-rolled stub), seeded `tournaments`/`players` rows. Dumped it with the runbook's exact
+    `docker run --rm postgres:16-alpine pg_dump -Fc --no-owner --no-acl ...` command. Brought
+    up the real `docker-compose.prod.yml` stack locally (same throwaway `.env` pattern as
+    WI-8's verification) and restored into it with the newly-extended
+    `restore.sh <local-file>` -- confirmed the data landed via a direct row count, not just a
+    "command exited 0". Ran `compare-row-counts.sh` against the stand-in and got a clean
+    all-tables match, exit 0. Then deliberately broke parity -- inserted one more row into the
+    stand-in after the dump (simulating the freeze not holding) -- and confirmed the script
+    reported `players 4 3 <-- MISMATCH` and exited 1, proving the gate actually gates. One
+    local-sandbox-only wrinkle, noted for whoever reads this later: reaching the stand-in's
+    host-published port from inside a fresh `docker run` container needed
+    `host.docker.internal`, not `localhost` -- irrelevant to the real runbook, where
+    `$SUPABASE_SESSION_URL` is a public hostname reachable from any container with internet
+    egress. Both compose stack and stand-in torn down afterward (`down -v` / `docker rm -f`),
+    throwaway `.env` and dump file deleted. `bash -n` on both scripts. Full backend suite: 285
+    passed, unchanged (no backend source changes this step).
+  - **Phase 4 (AWS hosting move) is done.** WI-1 through WI-9 are all implemented, verified as
+    far as a sandbox with no real AWS/Supabase account allows, and committed. What's left is
+    for the owner to actually run the AWS CLI commands in `deploy/aws/README.md` against a real
+    account, then follow `deploy/CUTOVER.md` once that's live.
 
 ---
 

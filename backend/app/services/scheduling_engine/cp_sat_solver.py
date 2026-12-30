@@ -1,7 +1,6 @@
 import collections
 import math
 from typing import List, Dict, Any, Optional, Tuple
-from ortools.sat.python import cp_model
 from app.services.fixture_engine.datatypes import Match, MatchStage
 
 
@@ -17,7 +16,12 @@ class CourtScheduler:
         court_available_from: Optional[Dict[int, int]] = None,
         match_precedence: Optional[List[Tuple[str, str]]] = None,
         allow_overlap_pairs: Optional[List[Tuple[str, str]]] = None,
+        max_time_seconds: Optional[float] = None,
     ) -> Dict[str, Any]:
+        # Imported lazily so `ortools` only loads when a schedule is actually being computed —
+        # importing this module (or anything that imports it, like `app.main`) must not pull in
+        # ortools, since the AWS deploy moves this computation to a separate Lambda package.
+        from ortools.sat.python import cp_model
         """
         Assigns matches to courts and time slots.
         Optimizes for both tournament duration (makespan) and court rental cost
@@ -309,7 +313,9 @@ class CourtScheduler:
 
         # 6. Solve
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = 10.0
+        solver.parameters.max_time_in_seconds = (
+            max_time_seconds if max_time_seconds is not None else 10.0
+        )
         status = solver.Solve(model)
 
         # 7. Structure Output with Booking Plan

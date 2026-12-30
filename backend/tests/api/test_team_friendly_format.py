@@ -77,10 +77,16 @@ def _add_player(client, headers, tournament_id, name, team=None):
 
 
 def _generate(client, tournament_id, headers, matches_per_player=None):
+    """POSTs generate-schedule (now async -- WI-2) and polls the resulting run to completion.
+    TestClient runs BackgroundTasks synchronously before .post() returns, so by the time the
+    GET fires the run is already in a terminal state; no actual waiting happens."""
     payload = {"start_time": "2026-01-01T09:00:00"}
     if matches_per_player is not None:
         payload["matches_per_player"] = matches_per_player
-    return client.post(f"{API}/tournaments/{tournament_id}/generate-schedule", json=payload, headers=headers)
+    resp = client.post(f"{API}/tournaments/{tournament_id}/generate-schedule", json=payload, headers=headers)
+    assert resp.status_code == 202, resp.text
+    run_id = resp.json()["run_id"]
+    return client.get(f"{API}/tournaments/{tournament_id}/schedule-runs/{run_id}", headers=headers).json()
 
 
 def _bulk_assign(client, tournament_id, headers, assignments):
@@ -151,8 +157,8 @@ def test_bulk_team_assignment_blocked_once_tournament_in_progress(client, db_ses
     b1 = _add_player(client, headers, tournament.id, "B1", team="B")
     _add_player(client, headers, tournament.id, "B2", team="B")
 
-    gen = _generate(client, tournament.id, headers, matches_per_player=2)
-    assert gen.status_code == 200, gen.text
+    run = _generate(client, tournament.id, headers, matches_per_player=2)
+    assert run["status"] == "APPLIED", run
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text
 
@@ -178,9 +184,9 @@ def test_generate_schedule_requires_matches_per_player(client, db_session):
     _add_player(client, headers, tournament.id, "A1", team="A")
     _add_player(client, headers, tournament.id, "B1", team="B")
 
-    resp = _generate(client, tournament.id, headers)  # no matches_per_player
-    assert resp.status_code == 400
-    assert "matches" in resp.json()["detail"].lower()
+    run = _generate(client, tournament.id, headers)  # no matches_per_player
+    assert run["status"] == "FAILED", run
+    assert "matches" in run["error"].lower()
 
 
 def test_generate_schedule_requires_team_assignment(client, db_session):
@@ -189,9 +195,9 @@ def test_generate_schedule_requires_team_assignment(client, db_session):
     _add_player(client, headers, tournament.id, "P1")
     _add_player(client, headers, tournament.id, "P2")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=2)
-    assert resp.status_code == 400
-    assert "team" in resp.json()["detail"].lower()
+    run = _generate(client, tournament.id, headers, matches_per_player=2)
+    assert run["status"] == "FAILED", run
+    assert "team" in run["error"].lower()
 
 
 def test_generate_schedule_rejects_too_few_players_per_team(client, db_session):
@@ -200,9 +206,9 @@ def test_generate_schedule_rejects_too_few_players_per_team(client, db_session):
     _add_player(client, headers, tournament.id, "A1", team="A")
     _add_player(client, headers, tournament.id, "B1", team="B")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=1)
-    assert resp.status_code == 400
-    assert "at least 2 players" in resp.json()["detail"].lower()
+    run = _generate(client, tournament.id, headers, matches_per_player=1)
+    assert run["status"] == "FAILED", run
+    assert "at least 2 players" in run["error"].lower()
 
 
 def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
@@ -215,8 +221,8 @@ def test_generate_schedule_allows_unequal_team_sizes(client, db_session):
 
     # Smaller team (B, 2 players) gets exactly `matches_per_player` each; the larger team (A, 3
     # players) splits that same total (4) as evenly as possible: one A player plays 2, two play 1.
-    resp = _generate(client, tournament.id, headers, matches_per_player=2)
-    assert resp.status_code == 200, resp.text
+    run = _generate(client, tournament.id, headers, matches_per_player=2)
+    assert run["status"] == "APPLIED", run
 
     matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 4
@@ -243,9 +249,9 @@ def test_generate_schedule_rejects_quota_exceeding_team_size(client, db_session)
     for name in ["B1", "B2"]:
         _add_player(client, headers, tournament.id, name, team="B")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=3)  # only 2 players per team
-    assert resp.status_code == 400
-    assert "isn't possible" in resp.json()["detail"].lower()
+    run = _generate(client, tournament.id, headers, matches_per_player=3)  # only 2 players per team
+    assert run["status"] == "FAILED", run
+    assert "isn't possible" in run["error"].lower()
 
 
 def test_generate_schedule_rejects_quota_exceeding_larger_team_size(client, db_session):
@@ -258,9 +264,9 @@ def test_generate_schedule_rejects_quota_exceeding_larger_team_size(client, db_s
 
     # The smaller team (A, 2 players) can't each face 6 distinct opponents when the other team
     # (B) only has 5 players.
-    resp = _generate(client, tournament.id, headers, matches_per_player=6)
-    assert resp.status_code == 400
-    assert "isn't possible" in resp.json()["detail"].lower()
+    run = _generate(client, tournament.id, headers, matches_per_player=6)
+    assert run["status"] == "FAILED", run
+    assert "isn't possible" in run["error"].lower()
 
 
 def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
@@ -272,8 +278,8 @@ def test_generate_schedule_produces_valid_crossover_matches(client, db_session):
     for name in ["B1", "B2", "B3", "B4"]:
         _add_player(client, headers, tournament.id, name, team="B")
 
-    resp = _generate(client, tournament.id, headers, matches_per_player=3)
-    assert resp.status_code == 200, resp.text
+    run = _generate(client, tournament.id, headers, matches_per_player=3)
+    assert run["status"] == "APPLIED", run
 
     matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
     assert len(matches) == 12  # 4 players/side * 3 matches each = 12 cross-team edges
@@ -304,8 +310,8 @@ def test_regenerating_schedule_can_produce_a_different_draw(client, db_session):
 
     seen_pairings = set()
     for _ in range(6):
-        resp = _generate(client, tournament.id, headers, matches_per_player=3)
-        assert resp.status_code == 200, resp.text
+        run = _generate(client, tournament.id, headers, matches_per_player=3)
+        assert run["status"] == "APPLIED", run
         matches = db_session.query(models.LiveMatch).filter(models.LiveMatch.tournament_id == tournament.id).all()
         assert len(matches) == 15
         seen_pairings.add(frozenset((m.player1_id, m.player2_id) for m in matches))
@@ -342,8 +348,8 @@ def test_full_team_friendly_lifecycle_updates_career_stats(client, db_session, m
         )
         assert resp.status_code == 200, resp.text
 
-    gen = _generate(client, tournament.id, headers, matches_per_player=2)
-    assert gen.status_code == 200, gen.text
+    run = _generate(client, tournament.id, headers, matches_per_player=2)
+    assert run["status"] == "APPLIED", run
 
     start = client.post(f"{API}/tournaments/{tournament.id}/start", headers=headers)
     assert start.status_code == 200, start.text

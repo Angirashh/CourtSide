@@ -84,12 +84,21 @@ export function usePublicHubStats() {
 // different data -- this one refreshes the REST-visible structural truth (final scores,
 // bracket progression, standings), the other carries one match's ephemeral live game-state.
 // Neither can stand in for the other; both stay.
+// Unset (the default) keeps this request on the same relative path as everything else, proxied
+// by whatever rewrite is in front (Vercel today). Amplify's rewrite proxy is CDN-backed
+// (CloudFront), which is a known-shaky fit for a long-lived connection like this one --
+// docs/deployment_aws.md WI-6 asks to check this for real after deploying, not guess. If the
+// public live page stops getting pushed updates there, set VITE_SSE_ORIGIN to
+// "https://api.<domain>" (and add that Amplify domain to the backend's CORS_ORIGINS) to send
+// just this one connection straight to the API, bypassing the proxy entirely.
+const SSE_ORIGIN = import.meta.env.VITE_SSE_ORIGIN as string | undefined
+
 export function useLiveTournamentEvents(id: string | undefined, enabled: boolean = true) {
   const queryClient = useQueryClient()
 
   useEffect(() => {
     if (!id || !enabled) return
-    const source = new EventSource(`/api/v1/public/tournaments/${id}/events`)
+    const source = new EventSource(`${SSE_ORIGIN ?? ''}/api/v1/public/tournaments/${id}/events`)
     source.addEventListener('update', () => {
       queryClient.invalidateQueries({ queryKey: publicKeys.tournament(id) })
       queryClient.invalidateQueries({ queryKey: publicKeys.standings(id) })
