@@ -1,5 +1,15 @@
 {
   "rewrites": [
+    {
+      "source": "/api/:path*",
+      "has": [{ "type": "host", "value": "courtsidesport.com" }],
+      "destination": "https://api.courtsidesport.com/api/:path*"
+    },
+    {
+      "source": "/api/:path*",
+      "has": [{ "type": "host", "value": "www.courtsidesport.com" }],
+      "destination": "https://api.courtsidesport.com/api/:path*"
+    },
     { "source": "/api/:path*", "destination": "https://courtside-0dl1.onrender.com/api/:path*" },
     { "source": "/((?!assets/|.*\\..*).*)", "destination": "/index.html" }
   ],
