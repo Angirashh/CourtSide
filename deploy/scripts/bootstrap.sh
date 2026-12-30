@@ -4,7 +4,7 @@
 # checks whether it already happened before doing anything.
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/Angirashh/tournament_organiser.git}"
+REPO_URL="${REPO_URL:-https://github.com/Angirashh/CourtSide.git}"
 APP_DIR="/opt/courtside"
 SWAPFILE="/swapfile"
 SWAP_SIZE_GB=2
