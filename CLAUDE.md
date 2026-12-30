@@ -29,7 +29,9 @@ public, no-login tournament page with live score updates.
 ## 2. Tech stack
 
 **Backend** (`backend/`) — Python 3.11, FastAPI, SQLAlchemy (sync), Pydantic v2 (`pydantic-settings`).
-- DB: Postgres in production (Supabase), SQLite for local dev/tests (`DATABASE_URL`).
+- DB: Postgres everywhere (`DATABASE_URL`) — Lightsail Postgres 17 in production, Supabase on the
+  backup stack (see Hosting), a local Postgres for dev/tests. Schema is managed by Alembic
+  (`backend/alembic/`).
 - Scheduling: Google OR-Tools (`ortools`) CP-SAT solver + `networkx`.
 - Async jobs: no persistent worker/broker. Schedule generation (`app/services/schedule_job/`) is
   a pure `compute_schedule` function dispatched either by a FastAPI `BackgroundTasks` callback in
@@ -42,7 +44,8 @@ public, no-login tournament page with live score updates.
 - Realtime: Postgres `LISTEN`/`NOTIFY` fanned out over SSE (see Architecture).
 - Error tracking: Sentry (`sentry-sdk[fastapi]`), only initializes if `SENTRY_DSN` is set.
 - File import: `pandas` + `openpyxl` for Excel/CSV roster uploads.
-- Testing: `pytest` (backend/tests/), in-memory SQLite via `StaticPool`.
+- Testing: `pytest` (backend/tests/) against a real Postgres (`TEST_DATABASE_URL`, default
+  `postgresql://localhost:5432/courtside_test`); CI runs a Postgres service container.
 
 **Frontend** (`frontend/`) — React 19 + TypeScript + Vite 8.
 - Styling: Tailwind CSS v4 (`@tailwindcss/vite`, CSS-first `@theme` tokens in `src/index.css`), Radix UI
@@ -58,9 +61,27 @@ public, no-login tournament page with live score updates.
 - Lint: `oxlint` (not ESLint). Build: `tsc -b && vite build`.
 - Toasts: `sonner`.
 
-**Hosting**: Backend on Render (`render.yaml`, Docker, `backend/Dockerfile`, free plan — sleeps after 15 min
-idle). Frontend on Vercel (`frontend/vercel.json` rewrites `/api/*` to the Render backend and SPA-routes
-everything else to `index.html`). Deploys from the `main` branch.
+**Hosting**: two stacks run side by side. Both use the same Vercel project and build, and the same
+Google OAuth client ID. Which backend a request reaches depends only on the domain it came in on
+(host-conditional rewrites in `frontend/vercel.json`).
+
+*Production (AWS)*: `https://courtsidesport.com` (+ `www`). Live since 2026-12-30.
+- Frontend: Vercel; `/api/*` on these two hosts is proxied to `https://api.courtsidesport.com`.
+- Backend: one AWS Lightsail instance (ap-south-1, `/opt/courtside`) running
+  `deploy/docker-compose.prod.yml`: `postgres` (17-alpine, no published ports), `api`
+  (`backend/Dockerfile`), `caddy` (TLS for `api.courtsidesport.com`, `deploy/Caddyfile`), and `backup`
+  (hourly `pg_dump` → S3 bucket `courtside-backups-<account-id>`).
+- Scheduling: AWS Lambda `courtside-scheduler` (`backend/scheduler_lambda/`, arm64 image in ECR).
+- Setup/ops reference: `deploy/aws/README.md`; restore: `deploy/scripts/restore.sh`; the one-time
+  migration procedure: `deploy/CUTOVER.md`; design: `docs/deployment_aws.md`.
+- DNS: BigRock. `@` and `www` → Vercel, `api` → the Lightsail static IP.
+
+*Backup (Render + Supabase)*: `https://courtside-psi.vercel.app`. Kept permanently as a cold
+fallback (owner decision) — do not delete `render.yaml` or the Render/Supabase projects.
+- Frontend: the same Vercel project; every host not matched above falls through to the Render rule.
+- Backend: Render (`render.yaml`, `backend/Dockerfile`, free plan — sleeps after 15 min idle).
+- DB: Supabase Postgres. Its data is frozen as of the 2026-12-30 migration — production writes go
+  only to Lightsail, so the two databases drift apart from then on.
 
 ## 3. How to run it
 
@@ -72,10 +93,10 @@ python -m pytest tests                 # full suite
 python -m pytest tests/api/test_match_score_correction.py   # single file
 python -m pytest tests -k test_name    # single test by name
 ```
-No Alembic/migration tool — `Base.metadata.create_all()` runs at startup for new tables, plus a series of
-hand-written idempotent `ensure_*` column-patch functions in `app/db/migrations.py` (called from
-`main.py`'s lifespan) for columns added after a table already existed in production. New columns need a
-matching `ensure_*` function, not just a model change.
+Schema changes go through Alembic (`backend/alembic/versions/`): `alembic revision -m "..."`, then
+`alembic upgrade head`. The app no longer creates or patches tables at startup. In deployed
+environments the container's `CMD` runs `alembic upgrade head` before starting uvicorn
+(`backend/Dockerfile`), so a deploy applies pending migrations.
 
 **Frontend** (from `frontend/`):
 ```
@@ -89,11 +110,24 @@ No frontend test runner is configured (no Jest/Vitest in `package.json`); `front
 Playwright-driven manual verification scripts (`drive.mjs`, `drive-operator.mjs`) that screenshot flows,
 not a `test` script wired into CI.
 
-**CI** (`.github/workflows/ci.yml`): on push/PR to `main`/`dev` — backend job runs `pytest tests`; frontend
-job runs `npm run lint && npm run build`. No E2E/Playwright step in CI.
+**CI** (`.github/workflows/ci.yml`): on push/PR to `main`/`dev` — backend job runs `pytest tests` and
+fails if `app.main`'s import graph pulls in `ortools`; `lambda-image` job builds the scheduler Lambda image
+(arm64, no push) and runs `tests/test_lambda_package_isolation.py`; frontend job runs
+`npm run lint && npm run build`. No E2E/Playwright step in CI.
 
-**Deploy**: push to `main` — Render auto-deploys the backend (`buildFilter: backend/**`), Vercel deploys the
-frontend. No manual deploy command in this repo.
+**Deploy** — what a merge to `main` does on each stack:
+- *Frontend (both stacks)*: Vercel deploys automatically. One build serves both domains.
+- *Production backend (Lightsail)*: **not automatic** — one click: GitHub → Actions → "Deploy API to
+  Lightsail" → Run workflow (`.github/workflows/deploy-api.yml`; SSHes in with a deploy-only key, pulls
+  `main`, rebuilds `api`, waits for `/health`). Manual fallback from the Lightsail browser console:
+  `cd /opt/courtside && git pull --ff-only && cd deploy && sudo docker compose -f
+  docker-compose.prod.yml up -d --build api`. Restarting `api` drops open SSE connections — never deploy
+  during a live tournament.
+- *Production scheduler (Lambda)*: `.github/workflows/deploy-scheduler.yml` runs on pushes touching
+  `fixture_engine/`, `scheduling_engine/`, `schedule_job/` or `scheduler_lambda/` (or manually), but only
+  works once the `AWS_DEPLOY_ROLE_ARN` repo secret exists (not set up yet).
+- *Backup backend (Render)*: auto-deploys on any `backend/**` change (`render.yaml` `buildFilter`), and
+  so applies new Alembic migrations to Supabase on its own.
 
 **Required env vars** — backend (`backend/.env`, see `backend/.env.example`):
 `DATABASE_URL`, `JWT_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `MSG91_AUTH_KEY`,
@@ -117,7 +151,6 @@ backend/
                           phone.py (phone normalization, dormant OTP path)
     db/
       models.py          SQLAlchemy models (single source of truth for the schema)
-      migrations.py      Idempotent ALTER-TABLE patches run at startup (no Alembic)
       session.py         Engine/SessionLocal setup
     api/                 routes_*.py — one FastAPI router per resource; dependencies.py (auth/DB deps)
     schemas/             Pydantic request/response models, one file per resource
@@ -158,7 +191,11 @@ frontend/
   .verify/                Manual Playwright screenshot-driven verification scripts, not CI tests
 
 docs/API_REFERENCE.md     Authoritative endpoint list + realtime push architecture — read this first
-render.yaml                Render deploy blueprint (backend only)
+backend/alembic/          Alembic migrations (schema source of truth for deployed DBs)
+deploy/                   Production (Lightsail) stack: docker-compose.prod.yml, Caddyfile, postgres.conf,
+                          backup/ (hourly pg_dump → S3), scripts/ (bootstrap, restore, row-count compare),
+                          aws/ (IAM/budget JSON + setup README), CUTOVER.md (one-time migration runbook)
+render.yaml               Backup stack's Render blueprint (backend only) — keep, see Hosting
 ```
 
 Not part of the app (gitignored, skip when exploring): `Tournament-Hub/` (a separate nested git repo/side
@@ -166,8 +203,10 @@ project), `Test Data/` (scratch CSVs), `brag-output/` (generated promo-video art
 
 ## 5. Architecture
 
-**Request flow**: Vercel-hosted SPA → axios (`baseURL: /api/v1`) → Vercel rewrite → FastAPI on Render →
-SQLAlchemy sync session → Postgres (Supabase). All routes live under `settings.API_V1_STR` (`/api/v1`),
+**Request flow** (production): Vercel-hosted SPA on `courtsidesport.com` → axios (`baseURL: /api/v1`) →
+Vercel rewrite → Caddy on Lightsail (`api.courtsidesport.com`) → FastAPI → SQLAlchemy sync session →
+Lightsail Postgres. (Backup stack: `courtside-psi.vercel.app` → Vercel rewrite → FastAPI on Render →
+Supabase.) All routes live under `settings.API_V1_STR` (`/api/v1`),
 mounted in `main.py`. Auth is a bearer JWT decoded per-request in `api/dependencies.py`
 (`get_current_user`), carrying `role` and, for operators, a `tournament_id` the token is scoped to.
 Authorization for tournament-scoped actions goes through `ensure_tournament_access()` in the same file.
@@ -182,7 +221,7 @@ to in-process `asyncio.Queue`s per tournament. The public SSE route
 `useLiveTournamentEvents` (`use-public.ts`) opens an `EventSource` and invalidates the relevant React
 Query keys on every message (the message carries no payload — it's just a wake-up). Everything not on
 this push path falls back to interval polling (see `docs/API_REFERENCE.md` for exact intervals per hook).
-This whole mechanism no-ops on SQLite (local dev) since `pg_notify` doesn't exist there.
+If `LISTEN_DATABASE_URL` is unset, the listener never starts and the frontend's polling carries the app.
 
 **Key data flows:**
 
@@ -262,9 +301,11 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
   scale; no live route currently calls it.
 - **Sentry** — error/perf tracking, initialized conditionally in `app/main.py` on `SENTRY_DSN` presence
   (10% trace sampling). Backend only; no frontend Sentry integration found.
-- **Supabase Postgres** — production DB, accessed two ways: `DATABASE_URL` (transaction-mode pooler, port
-  6543, normal request traffic) and `LISTEN_DATABASE_URL` (session-mode pooler, port 5432, dedicated to
-  the `live_listener` background task — transaction pooling can't hold a `LISTEN` connection open).
+- **Postgres** — production is the `postgres` container on Lightsail, where `DATABASE_URL` and
+  `LISTEN_DATABASE_URL` both point straight at it (no pooler). The backup stack uses **Supabase Postgres**,
+  accessed two ways: `DATABASE_URL` (transaction-mode pooler, port 6543, normal request traffic) and
+  `LISTEN_DATABASE_URL` (session-mode pooler, port 5432, dedicated to the `live_listener` background task —
+  transaction pooling can't hold a `LISTEN` connection open).
 - **AWS Lambda scheduler** (`SCHEDULER_BACKEND=lambda`, prod) — `backend/scheduler_lambda/` packages
   `schedule_job/compute.py` into a container image; the API invokes it via `boto3`
   (`AWS_REGION`/`SCHEDULER_LAMBDA_NAME`), and it POSTs its HMAC-signed result back to
@@ -295,9 +336,8 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
   explaining *why* a non-obvious decision was made (migration ordering, pooler port choices, cache
   invalidation timing) rather than restating what the code does — match this style rather than terse code
   with no comments.
-- **Idempotent schema patches**: any new DB column must ship with both a `models.py` change and a new
-  `ensure_*` function in `db/migrations.py`, called from `main.py`'s lifespan — `create_all()` alone will
-  not add it to an already-deployed Postgres table.
+- **Schema changes ship as Alembic migrations**: any model change needs a matching revision in
+  `backend/alembic/versions/` — the app never creates or alters tables itself.
 - **Pure logic kept out of the DB layer**: `services/fixture_engine/` and parts of `standings.py` operate
   on plain dataclasses (`services/fixture_engine/datatypes.py`), not SQLAlchemy models, so bracket/standing
   logic is unit-testable without a DB (see `tests/services/`).
@@ -317,7 +357,7 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
   `docs/deployment_aws.md` WI-1/WI-2/WI-3. There is no Celery/Redis in this codebase any more.
 - **MSG91 OTP phone sign-in is dormant** — fully implemented (`otp_service.py`, `phone.py`,
   config vars) but no current route path uses it; Google sign-in is the live player-auth method.
-- **Realtime push degrades gracefully** — if `LISTEN_DATABASE_URL` is unset (true for local SQLite dev),
+- **Realtime push degrades gracefully** — if `LISTEN_DATABASE_URL` is unset (often true in local dev),
   live push is silently off and the frontend's polling backstops carry the whole app; this is intentional,
   not broken.
 - Frontend brand/design system was recently repainted (charcoal + "ember" orange, Hanken Grotesk,
@@ -327,8 +367,8 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
 
 ## 10. Gotchas
 
-- **Two Supabase connection strings, not one**: `DATABASE_URL` must be the transaction-mode pooler (port
-  6543); `LISTEN_DATABASE_URL` must be the session-mode pooler (port 5432). Using the wrong one for
+- **Two Supabase connection strings, not one** (backup stack only): `DATABASE_URL` must be the
+  transaction-mode pooler (port 6543); `LISTEN_DATABASE_URL` must be the session-mode pooler (port 5432). Using the wrong one for
   `LISTEN_DATABASE_URL` breaks live push silently (it just reconnects forever) rather than erroring loudly.
 - **`User` uniqueness is per-role, not global**: the same email/phone can have both an ORGANISER account
   and a PLAYER account (see the comment on `ix_users_email_role` in `models.py`) — don't assume one
@@ -344,17 +384,25 @@ OperatorAssignment` and `1—N Tournament` (as organiser).
 - **`is_walkover` vs `is_no_result` vs `is_bye`** on `Match` are three distinct "no real result" reasons
   with different downstream behavior (`is_no_result` matches are excluded from standings/stats entirely
   and are only valid for ROUND_ROBIN/CROSSOVER, which have no bracket to break).
-- **No Alembic** — forgetting to add an `ensure_*` migration function for a new column will work fine
-  against a fresh SQLite DB (tests, local dev) and then fail against the live Postgres DB, which already
-  has the table. This asymmetry can hide a missing migration until deploy.
+- **Migrations reach the two stacks at different times** — Render auto-deploys any `backend/**` change and
+  runs `alembic upgrade head` on Supabase straight away; Lightsail only migrates when someone deploys it by
+  hand. Keep migrations backward-compatible with the code already running on the stack that hasn't
+  deployed yet.
+- **Production backend deploys are manual** — merging to `main` updates the frontend on both domains
+  right away, but the Lightsail API keeps running the old code until it's redeployed. A frontend change
+  that needs a new API endpoint will break on `courtsidesport.com` until then.
+- **Lightsail and Supabase use the same Postgres major version (17)** — the dump/restore and backup
+  tooling (`postgres:17-alpine`) must match the server, or `pg_dump` aborts with a version mismatch.
+- **Rewrite order in `frontend/vercel.json` matters** — Vercel uses the first match, so the
+  `courtsidesport.com` host rules must stay above the catch-all Render rule.
 - **`frontend/.env.example` is stale** — it doesn't list `VITE_GOOGLE_CLIENT_ID`, the one env var the
   frontend actually reads (`import.meta.env.VITE_GOOGLE_CLIENT_ID`), even though it's required for
   player sign-in to work.
 - **`Tournament-Hub/` at the repo root is an unrelated nested project** (own `.git`, pnpm workspace,
   Replit config) — gitignored and explicitly called out in `.gitignore` as not part of this app; don't
   explore it when answering questions about "the codebase."
-- **render.yaml only deploys the backend**; the frontend's deploy config lives separately in
-  `frontend/vercel.json` — there is no single top-level deploy manifest for the whole app.
+- **No single deploy manifest** — production backend is `deploy/docker-compose.prod.yml` (+ the scheduler
+  Lambda), backup backend is `render.yaml`, and the frontend for both is `frontend/vercel.json`.
 
 ## 11. UI work: follow the Courtside design system
 
