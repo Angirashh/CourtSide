@@ -19,15 +19,27 @@ are the app's own *runtime* identities and shouldn't be used for setup:
 
 ```bash
 aws iam create-user --user-name courtside-setup
-aws iam put-user-policy --user-name courtside-setup \
-  --policy-name courtside-setup-policy \
+# A managed policy, not inline -- inline user policies cap out at 2,048 characters, which this
+# one exceeds; managed policies allow 6,144 and are reusable/versioned besides.
+aws iam create-policy --policy-name courtside-setup-policy \
   --policy-document file://deploy/aws/iam-setup-policy.json
+aws iam attach-user-policy --user-name courtside-setup \
+  --policy-arn arn:aws:iam::<ACCOUNT_ID>:policy/courtside-setup-policy
 aws iam create-access-key --user-name courtside-setup
 ```
 
-(The first two commands need to be run by *someone* with IAM access already — i.e. you,
-logged in as root or an admin, the one time before this user exists. Everything after that can
-run as `courtside-setup`.)
+To apply a change to `iam-setup-policy.json` later, create a new policy version rather than
+re-running `create-policy` (which will fail — the name already exists):
+```bash
+aws iam create-policy-version --policy-arn arn:aws:iam::<ACCOUNT_ID>:policy/courtside-setup-policy \
+  --policy-document file://deploy/aws/iam-setup-policy.json --set-as-default
+```
+
+(`create-user`, `create-policy` and `attach-user-policy` all need to be run by *someone* with
+IAM access already — i.e. you, logged in as root or an admin, before `courtside-setup` has any
+permissions of its own. Deliberately not granted to `courtside-setup` itself: it would
+otherwise be able to attach a broader policy to itself later and escalate its own access.
+Everything from §1 onward can run as `courtside-setup`.)
 
 `deploy/aws/iam-setup-policy.json` scopes what it reasonably can to resource names starting
 `courtside-*` (the IAM role/user, ECR repo, Lambda function, and S3 bucket this whole doc

@@ -18,7 +18,9 @@
         "ecr:UploadLayerPart",
         "ecr:CompleteLayerUpload",
         "ecr:PutImage",
-        "ecr:BatchGetImage"
+        "ecr:BatchGetImage",
+        "ecr:PutLifecyclePolicy",
+        "ecr:SetRepositoryPolicy"
       ],
       "Resource": "arn:aws:ecr:*:*:repository/courtside-*"
     },
@@ -65,7 +67,10 @@
         "s3:GetBucketLocation",
         "s3:ListBucket",
         "s3:PutObject",
-        "s3:GetObject"
+        "s3:GetObject",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutBucketPublicAccessBlock"
       ],
       "Resource": [
         "arn:aws:s3:::courtside-backups-*",
@@ -76,10 +81,14 @@
       "Sid": "LightsailSetup",
       "Effect": "Allow",
       "Action": [
+        "lightsail:GetBlueprints",
+        "lightsail:GetBundles",
         "lightsail:CreateInstances",
         "lightsail:GetInstance",
         "lightsail:GetInstances",
         "lightsail:OpenInstancePublicPorts",
+        "lightsail:PutInstancePublicPorts",
+        "lightsail:CloseInstancePublicPorts",
         "lightsail:PutAlarm",
         "lightsail:CreateContactMethod",
         "lightsail:GetContactMethods",

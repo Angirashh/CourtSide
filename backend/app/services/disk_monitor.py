@@ -52,7 +52,11 @@ async def run_disk_monitor() -> None:
     """Background task (docs/deployment_aws.md WI-8), started alongside the other three in
     app/main.py's lifespan. The Lightsail host has one disk shared by Postgres data, backups
     in flight and Docker's own storage, so / filling up is the single signal that matters."""
-    last_alert_at = 0.0
+    # -inf, not 0.0: time.monotonic()'s epoch is platform-defined and can legitimately be a
+    # small number early in a process's life (caught on a real, freshly-booted GitHub Actions
+    # runner, where it was well under REALERT_INTERVAL_SECONDS -- a 0.0 sentinel made the very
+    # first check collide with the cooldown and silently skip the alert).
+    last_alert_at = float("-inf")
     while True:
         last_alert_at = _check_once(last_alert_at)
         await asyncio.sleep(CHECK_INTERVAL_SECONDS)
