@@ -352,19 +352,20 @@ enough for S3Mock.
 Run these from the **repository root** (paths below are relative to it):
 
 ```bash
-aws amplify create-app --name courtside-frontend --repository https://github.com/Angirashh/tournament_organiser \
+aws amplify create-app --name courtside-frontend --repository https://github.com/Angirashh/CourtSide \
   --access-token <a GitHub PAT with repo access, or connect via the console instead> \
   --build-spec file://amplify.yml
 
 APP_ID=<the appId the above prints>
 aws amplify create-branch --app-id "$APP_ID" --branch-name main --enable-auto-build
 
-# VITE_GOOGLE_CLIENT_ID must match the backend's GOOGLE_CLIENT_ID (deploy/.env) exactly.
+# VITE_GOOGLE_CLIENT_ID must match the backend's GOOGLE_CLIENT_ID (deploy/.env) exactly --
+# already the real value for this deployment.
 aws amplify update-branch --app-id "$APP_ID" --branch-name main \
-  --environment-variables VITE_GOOGLE_CLIENT_ID=<same value as backend GOOGLE_CLIENT_ID>
+  --environment-variables VITE_GOOGLE_CLIENT_ID=4081692257-9nlns1qt44r97nhj4a8cq03taqlmeh7a.apps.googleusercontent.com
 
 # Rewrites/redirects aren't read from the repo -- apply deploy/amplify/custom-rules.json
-# directly (fill in the real domain first, both occurrences of <your-domain>):
+# directly (already filled in with the real api.courtsidesport.com domain):
 aws amplify update-app --app-id "$APP_ID" --custom-rules file://deploy/amplify/custom-rules.json
 ```
 
