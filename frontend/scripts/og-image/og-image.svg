@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="630" viewBox="0 0 1200 630">
+  <!--
+    Source for public/og-image.png (the link-preview card). Render with:
+      node scripts/og-image/render.mjs
+    Colours mirror tokens in src/index.css: ink #121212, court-cream #f7f3eb,
+    ember-500 #ff6538. Update both together if the palette changes.
+    Everything that matters sits inside the central 630x630 square (x 285-915), because some apps
+    crop link previews to a square. Only decoration and the domain sit outside it.
+  -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="38%" r="55%">
+      <stop offset="0" stop-color="#ff6538" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#ff6538" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Ground -->
+  <rect width="1200" height="630" fill="#121212"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+
+  <!-- Court-line motif in the side bands (decorative, fine to crop) -->
+  <g stroke="#f7f3eb" stroke-opacity="0.07" stroke-width="3" fill="none">
+    <path d="M40 -10 L-60 640"/>
+    <path d="M140 -10 L40 640"/>
+    <path d="M220 -10 L120 640"/>
+    <path d="M1060 -10 L1160 640"/>
+    <path d="M980 -10 L1080 640"/>
+    <path d="M1160 -10 L1260 640"/>
+  </g>
+
+  <!-- Full brand lockup (figure + wordmark), the official artwork, not re-typeset -->
+  <image x="340" y="105" width="520" height="225.7" xlink:href="../../public/images/brand/courtside-wordmark.svg"/>
+
+  <!-- Subtitle -->
+  <text x="600" y="395" text-anchor="middle" font-family="Hanken Grotesk, sans-serif" font-size="30" font-weight="600" fill="#f7f3eb" fill-opacity="0.75">Badminton tournaments &amp; rankings</text>
+
+  <!-- Headline -->
+  <text x="600" y="490" text-anchor="middle" font-family="Hanken Grotesk, sans-serif" font-size="64" font-weight="800" letter-spacing="-1.5" fill="#f7f3eb">Play. Compete. <tspan fill="#ff6538">Climb.</tspan></text>
+
+  <!-- Domain -->
+  <text x="1160" y="598" text-anchor="end" font-family="Hanken Grotesk, sans-serif" font-size="22" font-weight="600" fill="#f7f3eb" fill-opacity="0.65">courtsidesport.com</text>
+</svg>

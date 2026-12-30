@@ -1,7 +1,7 @@
 {
   "name": "Courtside",
   "short_name": "Courtside",
-  "description": "Run badminton tournaments: fixtures, live scoring, standings, and an operator view for the courts.",
+  "description": "Join tournaments, play opponents at your level, follow live scores and climb the rankings.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#121212",
