@@ -7,7 +7,6 @@ import { useScrollToTop } from '@/hooks/use-scroll-to-top'
 import { BrandMark, BrandWatermark, BrandWordmark } from '@/components/brand/logo'
 import { StickyNextMatchBar } from '@/components/public/sticky-next-match-bar'
 import { OfflineBanner } from '@/components/ui/offline-banner'
-import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
@@ -162,10 +161,9 @@ function Sidebar() {
   const isPlayer = useAuthStore((s) => s.user?.role === 'PLAYER')
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-nav hidden w-64 flex-col bg-navy-900 px-5 py-6 text-cream-50 lg:flex">
-      <div className="flex items-center justify-between gap-2">
+    <aside className="fixed inset-y-0 left-0 z-nav hidden w-64 flex-col border-r border-white/10 bg-ink-deep px-5 py-6 text-cream-50 lg:flex">
+      <div className="flex items-center">
         <Brand />
-        <HighContrastToggle />
       </div>
 
       <nav className="mt-12 flex flex-1 flex-col gap-1" aria-label="Sidebar navigation">
@@ -183,8 +181,8 @@ function Sidebar() {
                   isActive
                     ? 'text-court-cream'
                     : showSignedOut
-                      ? 'text-cream-50 hover:bg-navy-800'
-                      : 'text-cream-200/80 hover:bg-navy-800 hover:text-cream-50'
+                      ? 'text-cream-50 hover:bg-white/5'
+                      : 'text-cream-200/80 hover:bg-white/5 hover:text-cream-50'
                 )
               }
             >
@@ -203,7 +201,7 @@ function Sidebar() {
                       <span
                         className={cn(
                           'absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-ember-500 ring-2',
-                          isActive ? 'ring-ink-card' : 'ring-navy-900'
+                          isActive ? 'ring-ink-card' : 'ring-ink-deep'
                         )}
                         aria-hidden="true"
                       />
@@ -225,18 +223,13 @@ function Topbar() {
   const liveCount = (tournaments ?? []).filter((t) => t.status === 'IN_PROGRESS').length
 
   return (
-    <header className="nav-glass sticky top-0 z-nav flex h-16 items-center justify-between border-b border-white/15 px-4 sm:px-6 lg:h-[72px] lg:px-10">
+    <header className="nav-glass sticky top-0 z-nav flex h-16 items-center justify-between border-b border-white/10 px-4 sm:px-6 lg:h-[72px] lg:justify-end lg:px-10">
       <NavLink to="/" className="flex items-end lg:hidden" aria-label="Courtside home">
         <BrandMark />
         <BrandWordmark size={26} className="-ml-2.5" />
       </NavLink>
-      <div className="hidden items-end lg:flex">
-        <BrandMark />
-        <BrandWordmark size={26} className="-ml-2.5" />
-      </div>
 
       <div className="flex items-center gap-3">
-        <HighContrastToggle />
         {liveCount > 0 && (
           <div className="flex items-center gap-1.5 text-xs font-bold text-signal">
             <span className="relative flex size-2">
@@ -250,9 +243,9 @@ function Topbar() {
         )}
         <Link
           to="/login?role=operator"
-          className="inline-flex items-center gap-2 border border-white/15 bg-white/5 px-3.5 py-2 font-sans text-xs font-bold text-court-cream transition hover:border-signal"
+          className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-ink-card/75 px-4 py-2 font-sans text-xs font-bold text-court-cream transition-colors hover:border-ember-500/60 hover:bg-ink-card"
         >
-          <UserCog className="size-4" aria-hidden="true" />
+          <UserCog className="size-4 text-ember-400" aria-hidden="true" />
           <span className="hidden sm:inline">Join as operator</span>
         </Link>
       </div>

@@ -4,7 +4,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useScrollToTop } from '@/hooks/use-scroll-to-top'
 import { BrandMark, BrandWordmark } from '@/components/brand/logo'
 import { OfflineBanner } from '@/components/ui/offline-banner'
-import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 
 export function OperatorShell() {
@@ -29,7 +28,6 @@ export function OperatorShell() {
             <p className="mt-0.5 text-[11px] text-cream-200/60">{user?.name}</p>
           </div>
           <div className="flex items-center gap-2">
-            <HighContrastToggle />
             <button
               onClick={() => {
                 clearSession()

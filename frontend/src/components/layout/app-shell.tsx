@@ -8,7 +8,6 @@ import { cn, initials } from '@/lib/utils'
 import { OrganiserApprovalsBell } from './organiser-approvals-bell'
 import { SkipToContent } from '@/components/ui/skip-to-content'
 import { OfflineBanner } from '@/components/ui/offline-banner'
-import { HighContrastToggle } from '@/components/ui/high-contrast-toggle'
 
 const organiserNav = [
   { to: '/organiser', label: 'Tournaments', icon: Trophy, end: true },
@@ -31,13 +30,10 @@ export function AppShell() {
       <SkipToContent />
       {/* Desktop sidebar */}
       <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-nav lg:flex lg:w-64 lg:flex-col">
-        <div className="flex grow flex-col gap-y-6 bg-atmosphere px-6 py-8">
+        <div className="flex grow flex-col gap-y-6 border-r border-white/10 bg-ink-deep px-6 py-8">
           <div className="flex items-center justify-between gap-2">
             <Brand />
-            <div className="flex items-center gap-1.5">
-              <HighContrastToggle />
-              <OrganiserApprovalsBell />
-            </div>
+            <OrganiserApprovalsBell />
           </div>
           <nav aria-label="Main navigation" className="flex flex-1 flex-col gap-1">
             {organiserNav.map((item) => (
@@ -76,7 +72,6 @@ export function AppShell() {
       <header className="nav-glass sticky top-0 z-nav flex items-center justify-between border-b border-white/15 px-4 py-3 lg:hidden">
         <Brand compact />
         <div className="flex items-center gap-2">
-          <HighContrastToggle />
           <OrganiserApprovalsBell compact />
           <button
             onClick={handleLogout}

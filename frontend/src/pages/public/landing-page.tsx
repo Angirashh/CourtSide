@@ -88,22 +88,23 @@ export function LandingPage() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-10">
       {shouldPlayIntro && !introDone && <BrandIntro onDone={() => setIntroDone(true)} />}
+      <BrandHero liveTournaments={live} hasOpenRegistration={openForRegistration.length > 0} />
+
       {live.length > 0 && (
-        <section className="bg-live-band -mx-4 -mt-7 border-b border-white/10 px-4 py-7 sm:-mx-6 sm:px-6 lg:-mx-10 lg:-mt-9 lg:px-10 lg:py-9">
+        <section id="live-now" className="scroll-mt-20 lg:scroll-mt-24">
           <LiveSectionHeading count={live.length} />
-          <div className="divide-y divide-white/10">
+          <div className="space-y-4">
             {live.map((t) => (
-              <div key={t.id} className="py-6 first:pt-0 last:pb-0">
+              <div
+                key={t.id}
+                className="overflow-hidden rounded-2xl border border-white/10 bg-live-band p-4 shadow-lg sm:p-6"
+              >
                 <OnCourtCard tournament={t} />
               </div>
             ))}
           </div>
         </section>
       )}
-
-      {/* When nothing is live, keep the brand hero consistent and render every open-registration
-          tournament uniformly as cards under Claim your spot below. */}
-      {live.length === 0 && <BrandHero hasOpenRegistration={openForRegistration.length > 0} />}
 
       {openForRegistration.length > 0 && (
         <section id="open-registration">
@@ -162,17 +163,30 @@ export function LandingPage() {
   )
 }
 
-/** Consistent brand hero shown whenever no tournament is currently live. */
-function BrandHero({ hasOpenRegistration }: { hasOpenRegistration: boolean }) {
+/** Always-on brand hero; surfaces a quiet inline live status line above the eyebrow when live. */
+function BrandHero({
+  liveTournaments,
+  hasOpenRegistration,
+}: {
+  liveTournaments: PublicTournamentSummary[]
+  hasOpenRegistration: boolean
+}) {
+  const hasLive = liveTournaments.length > 0
+
   return (
     <section className="relative -mx-4 -mt-7 overflow-hidden bg-ink sm:-mx-6 lg:-mx-10 lg:-mt-9">
       <div
-        className="relative bg-cover bg-center px-4 py-10 sm:px-6 sm:py-14 lg:px-10 lg:py-16"
+        className={
+          hasLive
+            ? 'relative bg-cover bg-center px-4 py-8 sm:px-6 sm:py-10 lg:px-10 lg:py-12'
+            : 'relative bg-cover bg-center px-4 py-10 sm:px-6 sm:py-14 lg:px-10 lg:py-16'
+        }
         style={{ backgroundImage: "url('/images/hero-rackets.jpg')" }}
       >
         <div className="absolute inset-0 bg-gradient-to-r from-ink via-ink/90 to-ink/20" />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-b from-transparent to-ink" />
         <div className="relative max-w-lg">
+          {hasLive && <HeroLiveStrip tournaments={liveTournaments} />}
           <p className="font-mono text-[11px] uppercase tracking-[.2em] text-ember-500">For the love of badminton</p>
           <h1 className="mt-2.5 font-display text-4xl leading-[0.95] tracking-tight text-court-cream sm:text-5xl">
             Every rally.
@@ -186,7 +200,7 @@ function BrandHero({ hasOpenRegistration }: { hasOpenRegistration: boolean }) {
           <p className="mt-2.5 text-xs font-semibold text-court-cream/60">
             Live brackets · Courtside scores · Player stats
           </p>
-          <Button asChild variant={hasOpenRegistration ? 'outline' : 'primary'} size="lg" className="mt-5 w-fit">
+          <Button asChild variant={hasLive || hasOpenRegistration ? 'outline' : 'primary'} size="lg" className="mt-5 w-fit">
             <Link to="/tournaments">
               Browse calendar <ArrowRight className="size-4" />
             </Link>
@@ -194,6 +208,40 @@ function BrandHero({ hasOpenRegistration }: { hasOpenRegistration: boolean }) {
         </div>
       </div>
     </section>
+  )
+}
+
+function HeroLiveStrip({ tournaments }: { tournaments: PublicTournamentSummary[] }) {
+  const first = tournaments[0]
+  const totalCourts = tournaments.reduce((sum, t) => sum + (t.court_queues?.length ?? 0), 0)
+  const headline = tournaments.length === 1 ? `${first.name} is live` : `${tournaments.length} tournaments live`
+
+  function jumpToLive() {
+    document.getElementById('live-now')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={jumpToLive}
+      className="group mb-4 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember-500"
+    >
+      <span className="relative flex size-2 shrink-0">
+        <span className="absolute inline-flex size-full animate-ping rounded-full bg-signal opacity-75 motion-reduce:animate-none" />
+        <span className="relative inline-flex size-2 rounded-full bg-signal" />
+      </span>
+      <span className="min-w-0 truncate text-xs font-semibold text-court-cream/90">{headline}</span>
+      {totalCourts > 0 && (
+        <span className="shrink-0 text-xs text-court-cream/60">
+          · {totalCourts} {totalCourts === 1 ? 'court' : 'courts'}
+        </span>
+      )}
+      <span className="shrink-0 text-court-cream/60" aria-hidden="true">—</span>
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-ember-400 transition-colors group-hover:text-ember-500">
+        Watch
+        <ArrowRight className="size-3.5 transition-transform duration-fast group-hover:translate-x-0.5" aria-hidden="true" />
+      </span>
+    </button>
   )
 }
 
