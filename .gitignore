@@ -30,6 +30,15 @@ frontend/.verify/screenshots/
 backend/scripts_output/
 backend/stress_results/
 Test Data/
+# Promo-video output from the brag skill (not part of the app)
+brag-output/
+
+# Platform binaries the impeccable skill downloads into each skill folder (~16 MB each)
+.agents/skills/impeccable/scripts/bin/
+.claude/skills/impeccable/scripts/bin/
+.github/skills/impeccable/scripts/bin/
+# Stray archive left in the deploy-to-vercel skill folder
+.agents/skills/deploy-to-vercel/Archive.zip
 
 # The repo contains only frontend/ and backend/
 Tournament-Hub/
