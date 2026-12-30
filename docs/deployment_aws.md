@@ -167,7 +167,7 @@ Read these before changing anything:
    - Enable unattended-upgrades.
    - `/opt/courtside` = git checkout of the repo; `/opt/courtside/deploy/.env` with mode `600`.
 3. **`deploy/docker-compose.prod.yml`**. Services:
-   - `postgres`: `postgres:16-alpine`, a named volume, `command: postgres -c config_file=/etc/postgresql/postgresql.conf` mounting `deploy/postgres.conf`, and a healthcheck with `pg_isready`. **No published ports.**
+   - `postgres`: `postgres:17-alpine`, a named volume, `command: postgres -c config_file=/etc/postgresql/postgresql.conf` mounting `deploy/postgres.conf`, and a healthcheck with `pg_isready`. **No published ports.**
    - `api`: build `./backend`, `command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips='*'`, `depends_on: postgres (healthy)`, env from `.env`, `restart: unless-stopped`, `mem_limit: 450m`.
    - `caddy`: `caddy:2-alpine`, ports 80 and 443, mounting `deploy/Caddyfile` plus volumes for `/data` and `/config`.
    - `backup`: see WI-5.
@@ -223,7 +223,7 @@ Read these before changing anything:
    - **Versioning on.**
    - Lifecycle: expire objects under `pg/` after 30 days, and noncurrent versions after 7 days.
    - Default encryption SSE-S3.
-2. **`backup` compose service:** a small image (`postgres:16-alpine` + `aws-cli`) running cron.
+2. **`backup` compose service:** a small image (`postgres:17-alpine` + `aws-cli`) running cron.
    - **Hourly:** `pg_dump -Fc -h postgres -U $POSTGRES_USER $POSTGRES_DB | aws s3 cp - s3://$BACKUP_S3_BUCKET/pg/$(date -u +%Y/%m/%d/%H%M).dump`
    - Exit non-zero on failure and report to Sentry, or at least to the container logs.
 3. **Pre-close dump:** when a tournament is ended (`POST /tournaments/{id}/end`), trigger an immediate dump. A simple way is a `backup-now` file flag the backup container watches, or calling the same script with `docker compose exec backup /backup.sh` from a deploy hook. Pick whichever is simpler, but it must not block the request.
