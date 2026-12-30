@@ -32,7 +32,7 @@ No host install of `pg_dump` needed: run it through a disposable container, the 
 convention `deploy/scripts/restore-test.sh` already established for one-off operations:
 
 ```bash
-docker run --rm postgres:16-alpine pg_dump -Fc --no-owner --no-acl "$SUPABASE_SESSION_URL" \
+docker run --rm postgres:17-alpine pg_dump -Fc --no-owner --no-acl "$SUPABASE_SESSION_URL" \
   > supabase-final.dump
 ```
 

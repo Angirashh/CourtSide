@@ -10,7 +10,7 @@
 # port to the host or beyond (see docker-compose.prod.yml), so there's no plain connection
 # string for it to begin with -- it's only ever reached via `docker compose exec`, the same way
 # restore.sh/restore-test.sh already do. No psql/pg_dump install assumed on the host itself for
-# the source side either: it runs through a disposable postgres:16-alpine container, the same
+# the source side either: it runs through a disposable postgres:17-alpine container, the same
 # convention restore-test.sh already established for one-off operations.
 #   ./scripts/compare-row-counts.sh "$SOURCE_URL" [table ...]
 # With no tables given, checks the same five restore-test.sh already checks.
@@ -33,7 +33,7 @@ cd "$(dirname "$0")/.."   # deploy/
 set -a; source .env; set +a
 
 count_source() {
-  docker run --rm postgres:16-alpine psql "$SOURCE_URL" -tAc "SELECT count(*) FROM $1"
+  docker run --rm postgres:17-alpine psql "$SOURCE_URL" -tAc "SELECT count(*) FROM $1"
 }
 
 count_target() {

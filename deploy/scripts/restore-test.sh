@@ -49,7 +49,7 @@ docker volume create "$VOLUME_NAME" >/dev/null
 docker run -d --name "$CONTAINER_NAME" \
   -e POSTGRES_DB="$POSTGRES_DB" -e POSTGRES_USER="$POSTGRES_USER" -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
   -v "$VOLUME_NAME":/var/lib/postgresql/data \
-  postgres:16-alpine >/dev/null
+  postgres:17-alpine >/dev/null
 
 echo "restore-test: waiting for it to accept connections"
 for _ in $(seq 1 30); do

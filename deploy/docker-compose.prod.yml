@@ -4,7 +4,7 @@
 # Needs deploy/.env populated first (copy deploy/.env.example, fill in real values, chmod 600).
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     env_file:
       - .env
     environment:
